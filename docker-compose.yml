@@ -1,0 +1,43 @@
+# Rosenweg Passwort: passwort.rosenweg4303.ch
+# Vor dem Start .env anlegen (siehe .env.beispiel). Der Rosenweg-Proxy leitet
+# https://passwort.rosenweg4303.ch auf Port 3000 dieses Containers.
+services:
+  passwort:
+    image: ghcr.io/rosenweg/rosenweg-passwort:latest
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://passwort:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD fehlt}@db:5432/passwort
+      OIDC_ISSUER: ${OIDC_ISSUER:-https://authentik.rosenweg4303.ch/application/o/passwort/}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-passwort}
+      OIDC_ISSUER_INTERN: ${OIDC_ISSUER_INTERN:-}
+      OEFFENTLICHE_ADRESSE: https://passwort.rosenweg4303.ch
+      TRUST_PROXY: ${TRUST_PROXY:-loopback, uniquelocal}
+    ports:
+      - "${PORT_AUSSEN:-3000}:3000"
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: passwort
+      POSTGRES_USER: passwort
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD fehlt}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U passwort -d passwort"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  db:

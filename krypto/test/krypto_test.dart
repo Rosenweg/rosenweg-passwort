@@ -202,6 +202,16 @@ void main() {
       final e = Eintrag.fromJson({'titel': 'A', 'neuesFeld': {'x': 1}});
       expect(e.toJson()['neuesFeld'], {'x': 1});
     });
+    test('Passwort-Verlauf: neuestes zuerst, höchstens 10', () {
+      final e = Eintrag(passwort: 'neu');
+      for (var i = 0; i < 12; i++) {
+        e.verlaufHinzufuegen('alt$i', DateTime.utc(2026, 1, i + 1));
+      }
+      final z = Eintrag.fromJson(e.toJson());
+      expect(z.verlauf.length, 10);
+      expect(z.verlauf.first.passwort, 'alt11');
+      expect(z.verlauf.first.bis, DateTime.utc(2026, 1, 12));
+    });
     test('Suche über alle Wörter', () {
       final e = Eintrag(titel: 'Bank Zürich', benutzer: 'stefan', urls: ['https://bank.example']);
       expect(e.passt('bank STEF'), isTrue);

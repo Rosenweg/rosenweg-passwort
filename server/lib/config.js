@@ -13,7 +13,7 @@ function lesen(env = process.env) {
       clientId: env.OIDC_CLIENT_ID || 'passwort',
       // Weitere Clients, deren Tokens gelten (z. B. rosenweg-apps für die Android-App), kommagetrennt.
       weitereClients: (env.OIDC_WEITERE_CLIENTS || '').split(',').map((s) => s.trim()).filter(Boolean),
-      scopes: env.OIDC_SCOPES || 'openid email profile',
+      scopes: env.OIDC_SCOPES || 'openid email profile offline_access',
       // Interne Adresse für JWKS/Userinfo, falls der Container die öffentliche nicht erreicht.
       internerIssuer: env.OIDC_ISSUER_INTERN ? env.OIDC_ISSUER_INTERN.replace(/\/?$/, '/') : null,
     },

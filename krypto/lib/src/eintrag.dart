@@ -12,8 +12,10 @@ class Eintrag {
     List<String>? urls,
     this.notiz = '',
     this.totp = '',
+    List<AltesPasswort>? verlauf,
     Map<String, Object?>? weitere,
   }) : urls = urls ?? [],
+       verlauf = verlauf ?? [],
        weitere = weitere ?? {};
 
   String titel;
@@ -22,9 +24,18 @@ class Eintrag {
   List<String> urls;
   String notiz;
   String totp;
+
+  /// Frühere Passwörter (neuestes zuerst, höchstens [verlaufMax]).
+  final List<AltesPasswort> verlauf;
   final Map<String, Object?> weitere;
 
-  static const _bekannt = {'v', 'titel', 'benutzer', 'passwort', 'urls', 'notiz', 'totp'};
+  static const verlaufMax = 10;
+  static const _bekannt = {'v', 'titel', 'benutzer', 'passwort', 'urls', 'notiz', 'totp', 'verlauf'};
+
+  void verlaufHinzufuegen(String passwort, DateTime bis) {
+    verlauf.insert(0, AltesPasswort(passwort, bis.toUtc()));
+    if (verlauf.length > verlaufMax) verlauf.removeRange(verlaufMax, verlauf.length);
+  }
 
   Map<String, Object?> toJson() => {
     ...weitere,
@@ -35,6 +46,7 @@ class Eintrag {
     'urls': urls,
     'notiz': notiz,
     'totp': totp,
+    if (verlauf.isNotEmpty) 'verlauf': [for (final v in verlauf) v.toJson()],
   };
 
   factory Eintrag.fromJson(Map<String, Object?> j) {
@@ -46,6 +58,10 @@ class Eintrag {
       urls: [for (final u in (j['urls'] is List ? j['urls'] as List : const [])) if (u is String) u],
       notiz: s('notiz'),
       totp: s('totp'),
+      verlauf: [
+        for (final v in (j['verlauf'] is List ? j['verlauf'] as List : const []))
+          if (v is Map && v['passwort'] is String) AltesPasswort.fromJson(v.cast<String, Object?>()),
+      ],
       weitere: {for (final e in j.entries) if (!_bekannt.contains(e.key)) e.key: e.value},
     );
   }
@@ -59,4 +75,16 @@ class Eintrag {
     final heu = [titel, benutzer, ...urls, notiz].join('\n').toLowerCase();
     return woerter.every(heu.contains);
   }
+}
+
+class AltesPasswort {
+  AltesPasswort(this.passwort, this.bis);
+  final String passwort;
+
+  /// Bis wann es galt.
+  final DateTime bis;
+
+  Map<String, Object?> toJson() => {'passwort': passwort, 'bis': bis.toIso8601String()};
+  factory AltesPasswort.fromJson(Map<String, Object?> j) =>
+      AltesPasswort(j['passwort'] as String, DateTime.tryParse(j['bis'] as String? ?? '') ?? DateTime.utc(2000));
 }

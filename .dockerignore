@@ -1,0 +1,9 @@
+**/node_modules
+**/.dart_tool
+**/build
+**/.git
+server/test
+krypto/test
+app/test
+*.log
+.env

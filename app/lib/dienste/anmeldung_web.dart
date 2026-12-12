@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:crypto/crypto.dart';
+import 'package:http/http.dart' as http;
+import 'package:web/web.dart' as web;
+
+import 'anmeldung.dart';
+
+Anmeldung erstellen(OidcEinstellungen e) => WebAnmeldung(e);
+
+String _b64url(List<int> b) => base64Url.encode(b).replaceAll('=', '');
+List<int> _zufall(int n) {
+  final r = Random.secure();
+  return List<int>.generate(n, (_) => r.nextInt(256));
+}
+
+class WebAnmeldung implements Anmeldung {
+  WebAnmeldung(this.e, {http.Client? client}) : _http = client ?? http.Client();
+
+  final OidcEinstellungen e;
+  final http.Client _http;
+  static const _speicher = 'rosenweg-passwort.pkce';
+
+  Map<String, dynamic>? _discovery;
+  String? _access;
+  String? _refresh;
+  DateTime _ablauf = DateTime.fromMillisecondsSinceEpoch(0);
+
+  String get _ruecksprung => '${web.window.location.origin}/';
+
+  Future<Map<String, dynamic>> _entdecken() async {
+    if (_discovery != null) return _discovery!;
+    final r = await _http.get(Uri.parse('${e.issuer}.well-known/openid-configuration'));
+    if (r.statusCode != 200) throw AnmeldeFehler('authentik ist nicht erreichbar (${r.statusCode}).');
+    return _discovery = jsonDecode(r.body) as Map<String, dynamic>;
+  }
+
+  @override
+  Future<void> anmelden() async {
+    final d = await _entdecken();
+    final verifier = _b64url(_zufall(32));
+    final state = _b64url(_zufall(16));
+    final challenge = _b64url(sha256.convert(ascii.encode(verifier)).bytes);
+    web.window.sessionStorage.setItem(_speicher, jsonEncode({'v': verifier, 's': state}));
+    final ziel = Uri.parse(d['authorization_endpoint'] as String).replace(queryParameters: {
+      'response_type': 'code',
+      'client_id': e.clientId,
+      'redirect_uri': _ruecksprung,
+      'scope': e.scopes,
+      'state': state,
+      'code_challenge': challenge,
+      'code_challenge_method': 'S256',
+    });
+    web.window.location.assign(ziel.toString());
+  }
+
+  @override
+  Future<bool> beimStart() async {
+    final q = Uri.base.queryParameters;
+    if (!q.containsKey('code') && !q.containsKey('error')) return false;
+    // Adresse sofort säubern, damit der Code nicht in der Chronik bleibt.
+    web.window.history.replaceState(null, '', '/');
+    final gemerkt = web.window.sessionStorage.getItem(_speicher);
+    web.window.sessionStorage.removeItem(_speicher);
+    if (q.containsKey('error')) throw AnmeldeFehler('Anmeldung abgebrochen: ${q['error_description'] ?? q['error']}');
+    if (gemerkt == null) return false;
+    final m = jsonDecode(gemerkt) as Map<String, dynamic>;
+    if (m['s'] != q['state']) throw AnmeldeFehler('Anmeldung ungültig (state). Bitte nochmals anmelden.');
+    await _token({
+      'grant_type': 'authorization_code',
+      'code': q['code']!,
+      'redirect_uri': _ruecksprung,
+      'client_id': e.clientId,
+      'code_verifier': m['v'] as String,
+    });
+    return true;
+  }
+
+  Future<void> _token(Map<String, String> form) async {
+    final d = await _entdecken();
+    final r = await _http.post(Uri.parse(d['token_endpoint'] as String), body: form);
+    if (r.statusCode != 200) {
+      _access = _refresh = null;
+      throw AnmeldeFehler('authentik hat die Anmeldung nicht bestätigt (${r.statusCode}).');
+    }
+    final j = jsonDecode(r.body) as Map<String, dynamic>;
+    _access = j['access_token'] as String;
+    _refresh = (j['refresh_token'] as String?) ?? _refresh;
+    final s = (j['expires_in'] as num?)?.toInt() ?? 300;
+    _ablauf = DateTime.now().add(Duration(seconds: s));
+  }
+
+  @override
+  Future<String?> zugangsToken() async {
+    if (_access == null) return null;
+    if (DateTime.now().isAfter(_ablauf.subtract(const Duration(seconds: 30)))) {
+      if (_refresh == null) return null;
+      try {
+        await _token({'grant_type': 'refresh_token', 'refresh_token': _refresh!, 'client_id': e.clientId});
+      } on AnmeldeFehler {
+        return null;
+      }
+    }
+    return _access;
+  }
+
+  @override
+  void abmelden() {
+    _access = _refresh = null;
+  }
+}

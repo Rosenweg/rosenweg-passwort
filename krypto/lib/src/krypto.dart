@@ -400,7 +400,9 @@ class Krypto {
       throw KryptoFehler('Tresorzugang lässt sich nicht öffnen');
     }
     final erwartet = _zugangInhalt(tresorId, version, meinKonto, Uint8List(0));
-    if (inhalt.length != erwartet.length + 32 || !sodium.memcmp(inhalt.sublist(0, erwartet.length), erwartet)) {
+    if (inhalt.length != erwartet.length + 32) throw KryptoFehler('Tresorzugang gehört nicht zu diesem Tresor');
+    final kopfGleich = sodium.memcmp(inhalt.sublist(0, erwartet.length), erwartet);
+    if (!kopfGleich) {
       throw KryptoFehler('Tresorzugang gehört nicht zu diesem Tresor');
     }
     return Tresorschluessel(tresorId, version, SecureKey.fromList(sodium, inhalt.sublist(erwartet.length)));

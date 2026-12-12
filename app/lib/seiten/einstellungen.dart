@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import 'package:flutter/material.dart';
+import 'package:rosenweg_basis/rosenweg_basis.dart';
+
+import '../app_info.dart';
+import '../dienste/passkey.dart';
+import '../dienste/tresor_dienst.dart';
+import '../werkzeuge.dart';
+import 'code_pdf.dart';
+
+/// Sperrzeit in Minuten (nur für diese Sitzung; Standard 5).
+final ValueNotifier<int> sperrMinuten = ValueNotifier(5);
+
+Future<void> passkeyEinrichten(BuildContext context, TresorDienst d) async {
+  try {
+    await d.passkeyEinrichten('Passkey im Browser');
+    if (context.mounted) zeigeMeldung(context, 'Passkey eingerichtet. Ab jetzt entsperrst du damit.');
+  } on PasskeyFehler catch (e) {
+    if (context.mounted) zeigeMeldung(context, e.meldung, fehler: true);
+  } catch (e) {
+    if (context.mounted) zeigeMeldung(context, TresorDienst.fehlerText(e), fehler: true);
+  }
+}
+
+Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) => Navigator.push(
+  context,
+  MaterialPageRoute<void>(
+    builder: (_) => ListenableBuilder(
+      listenable: d,
+      builder: (context, _) => RosenwegEinstellungenSeite(app: passwortApp, abschnitte: [
+        EinstellungsAbschnitt(
+          titel: 'Geräte und Passkeys',
+          symbol: Icons.devices,
+          erklaerung: 'Damit öffnest du deinen Tresor. Entferne Geräte, die du nicht mehr hast.',
+          zeilen: [
+            for (final g in d.geraete)
+              ListTile(
+                leading: Icon(g['art'] == 'passkey' ? Icons.fingerprint : Icons.smartphone),
+                title: Text((g['name'] as String?)?.isNotEmpty == true ? g['name'] as String : 'Gerät'),
+                subtitle: Text('Zuletzt benutzt ${datumZeit(DateTime.parse(g['zuletztGesehen'] as String).toLocal())}'),
+                trailing: IconButton(
+                  tooltip: 'Entfernen',
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: () async {
+                    if (!await frage(context, 'Entfernen?', 'Mit diesem Passkey bzw. Gerät lässt sich der Tresor danach nicht mehr öffnen.',
+                        ja: 'Entfernen', gefaehrlich: true)) {
+                      return;
+                    }
+                    try {
+                      await d.geraetEntfernen(g['id'] as String);
+                    } catch (e) {
+                      if (context.mounted) zeigeMeldung(context, TresorDienst.fehlerText(e), fehler: true);
+                    }
+                  },
+                ),
+              ),
+            if (d.geraete.isEmpty) const ListTile(title: Text('Noch keine. Ohne Passkey brauchst du zum Entsperren den Wiederherstellungscode.')),
+            if (d.passkeys.verfuegbar)
+              EinstellungsLink(titel: 'Passkey hinzufügen', symbol: Icons.add, onTap: () => passkeyEinrichten(context, d)),
+          ],
+        ),
+        EinstellungsAbschnitt(
+          titel: 'Wiederherstellungscode',
+          symbol: Icons.receipt_long_outlined,
+          erklaerung: 'Erstellst du einen neuen Code, gilt der alte nicht mehr.',
+          zeilen: [
+            EinstellungsLink(titel: 'Neuen Code erstellen', symbol: Icons.autorenew, onTap: () => _neuerCode(context, d)),
+          ],
+        ),
+        EinstellungsAbschnitt(
+          titel: 'Sicherheit',
+          symbol: Icons.lock_clock_outlined,
+          zeilen: [
+            ValueListenableBuilder(
+              valueListenable: sperrMinuten,
+              builder: (_, m, _) => EinstellungsAuswahl<int>(
+                titel: 'Automatisch sperren',
+                untertitel: 'Nach so langer Zeit ohne Bedienung wird der Tresor gesperrt.',
+                wert: m,
+                optionen: const {1: 'nach 1 Minute', 5: 'nach 5 Minuten', 15: 'nach 15 Minuten', 60: 'nach 1 Stunde'},
+                onChanged: (v) => sperrMinuten.value = v,
+              ),
+            ),
+            EinstellungsLink(titel: 'Protokoll', untertitel: 'Was mit deinem Konto passiert ist (ohne Inhalte)', symbol: Icons.history,
+                onTap: () => _protokoll(context, d)),
+          ],
+        ),
+      ]),
+    ),
+  ),
+);
+
+Future<void> _neuerCode(BuildContext context, TresorDienst d) async {
+  if (!await frage(context, 'Neuer Wiederherstellungscode', 'Der bisherige Code gilt danach nicht mehr. Weiter?', ja: 'Neuen Code erstellen')) return;
+  try {
+    final code = await d.neuerCode();
+    if (!context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (c) => AlertDialog(
+        title: const Text('Dein neuer Code'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text('Drucke ihn aus oder schreibe ihn ab. Der alte Code gilt nicht mehr.'),
+          const SizedBox(height: 12),
+          SelectableText(code, key: const Key('neuer-code'), style: const TextStyle(fontFamily: 'monospace', fontSize: 18, fontWeight: FontWeight.bold)),
+        ]),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              final pdf = await codeBlatt(code: code, name: d.nutzerName, datum: DateTime.now());
+              if (c.mounted) await dateiSpeichern(c, DateiDaten(name: 'Rosenweg-Passwort-Wiederherstellungscode.pdf', bytes: pdf));
+            },
+            child: const Text('Als PDF'),
+          ),
+          FilledButton(onPressed: () => Navigator.pop(c), child: const Text('Aufbewahrt')),
+        ],
+      ),
+    );
+  } catch (e) {
+    if (context.mounted) zeigeMeldung(context, TresorDienst.fehlerText(e), fehler: true);
+  }
+}
+
+const _aktionen = {
+  'konto_eingerichtet': 'Tresor eingerichtet',
+  'geraet_angemeldet': 'Gerät/Passkey hinzugefügt',
+  'geraet_entfernt': 'Gerät/Passkey entfernt',
+  'wiederherstellungscode_neu': 'Neuer Wiederherstellungscode',
+  'eintrag_angelegt': 'Eintrag angelegt',
+  'eintrag_geaendert': 'Eintrag geändert',
+  'eintrag_geloescht': 'Eintrag in den Papierkorb',
+  'eintrag_wiederhergestellt': 'Eintrag wiederhergestellt',
+};
+
+Future<void> _protokoll(BuildContext context, TresorDienst d) async {
+  try {
+    final p = await d.api.protokoll();
+    if (!context.mounted) return;
+    await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => Scaffold(
+      appBar: AppBar(title: const Text('Protokoll')),
+      body: ListView(children: [
+        for (final e in p)
+          ListTile(
+            title: Text(_aktionen[e['aktion']] ?? e['aktion'] as String),
+            subtitle: Text(datumZeit(DateTime.parse(e['zeit'] as String).toLocal())),
+          ),
+      ]),
+    )));
+  } catch (e) {
+    if (context.mounted) zeigeMeldung(context, TresorDienst.fehlerText(e), fehler: true);
+  }
+}

@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Anmeldung über authentik (OIDC). Im Browser ein eigener PKCE-Ablauf mit dem
+// Client «passwort» (eigene Adresse passwort.rosenweg4303.ch, strenge CSP –
+// darum nicht die Website-Sitzung wie in den anderen Web-Apps). Die Tokens
+// liegen nur im Arbeitsspeicher. Android/Desktop folgen in Etappe 3
+// (rosenweg_basis, Rosenweg Gerät).
+import 'anmeldung_stub.dart' if (dart.library.js_interop) 'anmeldung_web.dart' as plattform;
+
+class OidcEinstellungen {
+  const OidcEinstellungen({required this.issuer, required this.clientId, required this.scopes});
+  final String issuer;
+  final String clientId;
+  final String scopes;
+
+  factory OidcEinstellungen.fromJson(Map<String, dynamic> j) =>
+      OidcEinstellungen(issuer: j['issuer'] as String, clientId: j['clientId'] as String, scopes: j['scopes'] as String);
+}
+
+class AnmeldeFehler implements Exception {
+  AnmeldeFehler(this.meldung);
+  final String meldung;
+  @override
+  String toString() => meldung;
+}
+
+abstract class Anmeldung {
+  /// Verarbeitet die Rückkehr von authentik. true = angemeldet.
+  Future<bool> beimStart();
+
+  /// Zur Anmeldung bei authentik (verlässt im Browser die Seite).
+  Future<void> anmelden();
+
+  /// Gültiges Access-Token (erneuert bei Bedarf) oder null.
+  Future<String?> zugangsToken();
+
+  /// Tokens vergessen.
+  void abmelden();
+
+  factory Anmeldung(OidcEinstellungen e) => plattform.erstellen(e);
+}

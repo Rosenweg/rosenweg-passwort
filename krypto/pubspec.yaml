@@ -4,11 +4,11 @@ version: 0.1.0
 publish_to: none
 
 environment:
-  sdk: ^3.9.0
+  sdk: ^3.14.3
 
 dependencies:
-  sodium: any
+  sodium: ^4.1.5+1
 
 dev_dependencies:
-  test: any
-  lints: any
+  test: ^1.34.0
+  lints: ^6.1.0
