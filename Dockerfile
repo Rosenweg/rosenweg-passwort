@@ -3,7 +3,21 @@
 # Die Datenbank (PostgreSQL) läuft getrennt, siehe docker-compose.yml.
 
 # ── Stufe 1: Flutter-Web-Build ──────────────────────────────────────────────
-FROM ghcr.io/cirruslabs/flutter:3.50.3 AS web
+# Offizielles Flutter-Archiv (mit Prüfsumme); fertige Flutter-Images gibt es
+# für 3.50 nicht. git braucht pub für rosenweg_basis, make/gcc die Bauhooks.
+FROM debian:trixie-slim AS web
+ARG FLUTTER_VERSION=3.50.3
+ARG FLUTTER_SHA256=2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl git unzip xz-utils make gcc libc6-dev \
+ && rm -rf /var/lib/apt/lists/* \
+ && curl -fsSL -o /tmp/flutter.tar.xz \
+      https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz \
+ && echo "${FLUTTER_SHA256}  /tmp/flutter.tar.xz" | sha256sum -c - \
+ && tar -xJf /tmp/flutter.tar.xz -C /opt && rm /tmp/flutter.tar.xz \
+ && git config --global --add safe.directory /opt/flutter
+ENV PATH=/opt/flutter/bin:$PATH
+RUN flutter --disable-analytics && flutter precache --web --no-android --no-ios
 WORKDIR /src
 COPY krypto/ krypto/
 COPY app/ app/
