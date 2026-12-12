@@ -23,10 +23,10 @@ docker manifest inspect ghcr.io/rosenweg/rosenweg-passwort:latest >/dev/null && 
 
 Freie CT-Nummer und freie Adresse in `100.64.2.x` wählen und **vorher prüfen**
 (`pvesh get /cluster/resources --type vm`, `docs/infrastruktur.md`,
-`ping`). Vorschlag: CT 147, `100.64.2.65`.
+`ping`). Ausgerollt am 12.12.2026: **CT 152 «passwort», `100.64.2.65`, pve1, HA** (CT 147 war belegt).
 
 ```bash
-CT=147; IP=100.64.2.65
+CT=152; IP=100.64.2.65
 pveam update && pveam available --section system | grep debian-13
 pct create $CT local:vztmpl/debian-13-standard_*_amd64.tar.zst \
   --hostname passwort --unprivileged 1 --features nesting=1,keyctl=1 \
