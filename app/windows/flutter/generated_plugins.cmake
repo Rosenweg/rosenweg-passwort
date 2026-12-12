@@ -9,11 +9,8 @@ list(APPEND FLUTTER_PLUGIN_LIST
   firebase_core
   flutter_secure_storage_windows
   printing
-  screen_retriever_windows
-  tray_manager
   url_launcher_windows
   share_plus
-  window_manager
 )
 
 list(APPEND FLUTTER_FFI_PLUGIN_LIST

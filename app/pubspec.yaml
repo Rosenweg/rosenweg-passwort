@@ -9,15 +9,14 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  flutter_localizations:
-    sdk: flutter
+  material_ui: ^1.13.0
   passwort_krypto:
     path: ../krypto
   sodium: ^4.1.5+1
   rosenweg_basis:
     git:
       url: https://github.com/Rosenweg/rosenweg-basis.git
-      ref: v0.17.0
+      ref: v0.18.0
   http: ^1.7.0
   crypto: ^3.0.8
   web: ^1.1.2

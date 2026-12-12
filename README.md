@@ -128,6 +128,8 @@ cp .env.beispiel .env   # POSTGRES_PASSWORD setzen
 docker compose up -d --build
 ```
 
+Im Rosenweg-Betrieb läuft der Dienst in einem eigenen LXC mit dem fertigen Image aus GHCR (Workflow `Image`). Anleitung, Compose-Datei und authentik-Blueprint: [`betrieb/AUSROLLEN.md`](betrieb/AUSROLLEN.md).
+
 | Variable | Standard | Bedeutung |
 |---|---|---|
 | `DATABASE_URL` | – | PostgreSQL |
@@ -136,9 +138,9 @@ docker compose up -d --build
 | `OIDC_WEITERE_CLIENTS` | leer | weitere Clients, deren Tokens gelten (später Android) |
 | `OIDC_SCOPES` | `openid email profile offline_access` | |
 | `OIDC_ISSUER_INTERN` | leer | interne Adresse für JWKS, falls die öffentliche nicht erreichbar ist |
-| `TRUST_PROXY` | `loopback, uniquelocal` | Rosenweg-Proxy |
+| `TRUST_PROXY` | `loopback, uniquelocal` | Adressen der vorgeschalteten Proxys (Express `trust proxy`). Im Rosenweg-Betrieb `100.64.2.40` (edge-traefik; 100.64.0.0/10 ist CGNAT und zählt nicht als `uniquelocal`) |
 
-**authentik:** Anwendung + OAuth2-Provider «Passwort» (Slug `passwort`), Client-Typ *public*, Redirect-URI `https://passwort.rosenweg4303.ch/`, Scopes `openid email profile offline_access`, Signatur RS256. authentik muss CORS für diese Herkunft am Token-Endpunkt erlauben (macht es für registrierte Redirect-URIs).
+**authentik:** Anwendung + OAuth2-Provider «Passwort» (Slug `passwort`, Blueprint `betrieb/authentik-passwort.yaml`), Client-Typ *public*, Redirect-URI `https://passwort.rosenweg4303.ch/`, Scopes `openid email profile offline_access`, Signatur RS256. authentik muss CORS für diese Herkunft am Token-Endpunkt erlauben (macht es für registrierte Redirect-URIs).
 
 **Proxy:** `passwort.rosenweg4303.ch` → Container Port 3000. Die Sicherheits-Header (CSP usw.) setzt der Server selbst; der Proxy darf sie nicht überschreiben.
 
@@ -148,7 +150,7 @@ docker compose up -d --build
 
 - **Eigene Anmeldung im Web statt Website-Sitzung:** Die anderen Rosenweg-Web-Apps nutzen die Sitzung der Website (`js/authentik-auth.js`, Inline-Skript). Das passt nicht zu einer eigenen Adresse und einer strengen CSP. Darum hier ein eigener PKCE-Ablauf mit dem Client `passwort`; die Tokens liegen nur im Arbeitsspeicher.
 - **Web in Etappe 1 ohne Handy:** Die Freigabe einer Web-Sitzung per Handy kommt mit der App (Etappe 3). Bis dahin entsperrt das Web mit Passkey (PRF) oder mit dem Wiederherstellungscode.
-- **`package:flutter/material.dart`:** Seit Flutter 3.47 ist `material_ui` vorgesehen. `rosenweg_basis` v0.17.0 baut aber noch auf `flutter/material.dart` (eigener `ThemeData`-Typ), beides lässt sich nicht mischen. Umstellung, sobald rosenweg-basis umgestellt ist (Hinweis in `app/analysis_options.yaml`).
+- **`material_ui`:** Material kommt aus `package:material_ui` (Flutter ≥ 3.47), passend zu rosenweg-basis v0.18.0. Die indirekten Pakete, die `flutter pub outdated` noch als älter zeigt, hält rosenweg-basis bewusst zurück (siehe dessen CHANGELOG).
 - **Neueste Versionen:** Node 24, PostgreSQL 18 (Volume auf `/var/lib/postgresql`, neues Layout ab 18), Express 5, alle Pakete auf aktuellem Stable. `embedded-postgres` (nur für Tests) gibt es ausschliesslich mit «beta»-Kennung; verwendet wird die neueste.
 - **Android:** `applicationId` `ch.rosenweg4303.passwort`, `minSdk 26` wie die übrigen Rosenweg-Apps.
 - **App-Symbole für Android/Desktop** fehlen noch (Etappe 3, `werkzeug/logo/app-symbole.sh` braucht ImageMagick). Web-Symbole und Logo sind da.

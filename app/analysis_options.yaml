@@ -1,12 +1,6 @@
 include: package:flutter_lints/flutter.yaml
 
 analyzer:
-  errors:
-    # Vorübergehend: rosenweg_basis v0.17.0 baut auf package:flutter/material.dart
-    # (ThemeData, Widgets). material_ui hat eigene, nicht austauschbare Typen;
-    # sobald rosenweg-basis auf material_ui umgestellt ist, hier entfernen und
-    # alle Importe auf package:material_ui/material_ui.dart umstellen.
-    deprecated_member_use: ignore
   exclude:
     - build/**
     - android/**
