@@ -1,0 +1,24 @@
+{
+  "name": "rosenweg-passwort-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "API-Server des Rosenweg-Passwortmanagers: speichert nur verschlüsselte Daten",
+  "license": "GPL-3.0-or-later",
+  "main": "server.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test --test-concurrency=1 test/"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "jose": "^6.3.1",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "embedded-postgres": "^19.0.0-beta.20",
+    "libsodium-wrappers-sumo": "^0.8.4"
+  }
+}

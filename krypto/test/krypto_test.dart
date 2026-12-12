@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:passwort_krypto/passwort_krypto.dart';
+import 'package:sodium/sodium_sumo.dart';
+import 'package:test/test.dart';
+
+/// Kleine Argon2-Parameter, damit die Tests schnell laufen.
+const schnell = Argon2Parameter(ops: 1, mem: 8 * 1024 * 1024);
+
+void main() {
+  late SodiumSumo sodium;
+  late Krypto k;
+  late Map<String, dynamic> v;
+
+  setUpAll(() async {
+    sodium = await SodiumSumoInit.init();
+    k = Krypto(sodium);
+    v = jsonDecode(File('test/testvektoren.json').readAsStringSync()) as Map<String, dynamic>;
+  });
+
+  /// Krypto mit vorgegebenem «Zufall» für die Testvektoren.
+  Krypto mitZufall(List<Uint8List> folge) {
+    final q = [...folge];
+    return Krypto(sodium, zufall: (n) {
+      final b = q.removeAt(0);
+      expect(b.length, n);
+      return b;
+    });
+  }
+
+  group('Testvektoren', () {
+    test('Kontoschlüssel und Prüfcode', () {
+      final kv = v['konto'];
+      final konto = k.kontoschluesselAus(ausHex(kv['geheimnis']));
+      expect(hex(konto.boxPublic), kv['boxPublic']);
+      expect(hex(konto.signPublic), kv['signPublic']);
+      final o = k.oeffentlich(konto, kv['kontoId']);
+      expect(hex(o.signatur), kv['signatur']);
+      expect(k.pruefcode(konto.boxPublic, konto.signPublic), kv['pruefcode']);
+      k.oeffentlichePruefen(o);
+    });
+
+    test('Wiederherstellungscode', () {
+      final kv = v['konto'], w = v['wiederherstellung'];
+      expect(k.codeAus(ausHex(w['codeBytes'])), w['code']);
+      expect(hex(k.codeLesen(w['code'])), w['codeBytes']);
+      final p = Argon2Parameter(ops: w['ops'], mem: w['mem']);
+      expect(hex(k.codeSchluessel(ausHex(w['codeBytes']), ausHex(w['salz']), p).extractBytes()), w['schluessel']);
+      final konto = k.kontoschluesselAus(ausHex(kv['geheimnis']));
+      final kz = mitZufall([ausHex(w['salz']), ausHex(w['nonce'])]);
+      final wh = kz.wiederherstellungErstellen(konto, kv['kontoId'], ausHex(w['codeBytes']), parameter: p);
+      expect(hex(wh.umschlag), w['umschlag']);
+      final zurueck = k.wiederherstellen(wh, kv['kontoId'], w['code']);
+      expect(hex(zurueck.signPublic), kv['signPublic']);
+    });
+
+    test('Geräteschlüssel', () {
+      final kv = v['konto'], g = v['geraet'];
+      final konto = k.kontoschluesselAus(ausHex(kv['geheimnis']));
+      final schl = SecureKey.fromList(sodium, ausHex(g['schluessel']));
+      final u = mitZufall([ausHex(g['nonce'])]).fuerGeraet(konto, schl, kv['kontoId'], g['geraetId']);
+      expect(hex(u), g['umschlag']);
+      expect(hex(k.vonGeraet(u, schl, kv['kontoId'], g['geraetId']).boxPublic), kv['boxPublic']);
+    });
+
+    test('Passkey-PRF', () {
+      final p = v['passkey'];
+      expect(hex(k.passkeyPrfSalz), p['prfSalz']);
+      expect(hex(k.passkeySchluessel(ausHex(p['prfAusgabe'])).extractBytes()), p['schluessel']);
+    });
+
+    test('Tresorname und Eintrag', () {
+      final t = v['tresor'];
+      final ts = Tresorschluessel(t['tresorId'], t['version'], SecureKey.fromList(sodium, ausHex(t['schluessel'])));
+      final name = mitZufall([ausHex(t['nameNonce'])]).tresornameVerschluesseln(ts, t['name']);
+      expect(hex(name), t['nameUmschlag']);
+      expect(k.tresornameEntschluesseln(ts, name), t['name']);
+      final daten = jsonDecode(t['eintragKlartext']) as Map<String, Object?>;
+      final e = mitZufall([ausHex(t['eintragNonce'])]).eintragVerschluesseln(ts, t['eintragId'], daten);
+      expect(hex(e), t['eintragUmschlag']);
+      expect(jsonEncode(k.eintragEntschluesseln(ts, t['eintragId'], e)), t['eintragKlartext']);
+    });
+
+    test('Tresorzugang (versiegelt, signiert)', () {
+      final kv = v['konto'], t = v['tresor'], z = v['zugang'];
+      final konto = k.kontoschluesselAus(ausHex(kv['geheimnis']));
+      final o = k.oeffentlich(konto, kv['kontoId']);
+      final zugang = TresorZugang(versiegelt: ausHex(z['versiegelt']), signatur: ausHex(z['signatur']), vonKonto: z['vonKonto']);
+      final ts = k.zugangOeffnen(
+        zugang: zugang, tresorId: t['tresorId'], version: t['version'], ich: konto, meinKonto: kv['kontoId'], signierer: o);
+      expect(hex(ts.schluessel.extractBytes()), t['schluessel']);
+    });
+  });
+
+  group('Manipulation wird erkannt', () {
+    late Kontoschluessel konto;
+    late OeffentlicheSchluessel o;
+    const kontoId = '11111111-2222-4333-8444-555555555555';
+    const tresorId = '22222222-3333-4444-8555-666666666666';
+    setUp(() {
+      konto = k.neueKontoschluessel();
+      o = k.oeffentlich(konto, kontoId);
+    });
+
+    test('Eintrag in anderen Eintrag oder Tresor verschoben', () {
+      final t = k.neuerTresorschluessel(tresorId, 1);
+      final e1 = k.neueId(), e2 = k.neueId();
+      final u = k.eintragVerschluesseln(t, e1, Eintrag(passwort: 'geheim').toJson());
+      expect(() => k.eintragEntschluesseln(t, e2, u), throwsA(isA<KryptoFehler>()));
+      final anderer = Tresorschluessel(k.neueId(), 1, t.schluessel);
+      expect(() => k.eintragEntschluesseln(anderer, e1, u), throwsA(isA<KryptoFehler>()));
+      final alteVersion = Tresorschluessel(tresorId, 2, t.schluessel);
+      expect(() => k.eintragEntschluesseln(alteVersion, e1, u), throwsA(isA<KryptoFehler>()));
+    });
+
+    test('verändertes Byte', () {
+      final t = k.neuerTresorschluessel(tresorId, 1);
+      final id = k.neueId();
+      final u = k.eintragVerschluesseln(t, id, {'a': 1});
+      for (final i in [0, 5, 30, u.length - 1]) {
+        final kaputt = Uint8List.fromList(u)..[i] ^= 1;
+        expect(() => k.eintragEntschluesseln(t, id, kaputt), throwsA(isA<KryptoFehler>()), reason: 'Byte $i');
+      }
+    });
+
+    test('Einträge sind auf 256 Bytes aufgefüllt', () {
+      final t = k.neuerTresorschluessel(tresorId, 1);
+      final a = k.eintragVerschluesseln(t, k.neueId(), Eintrag(passwort: 'x').toJson());
+      final b = k.eintragVerschluesseln(t, k.neueId(), Eintrag(passwort: 'x' * 60).toJson());
+      expect(a.length, b.length);
+      expect((a.length - 1 - 24 - 16) % 256, 0);
+    });
+
+    test('Tresorzugang: falsche Signatur, fremder Empfänger, andere Version', () {
+      final t = k.neuerTresorschluessel(tresorId, 1);
+      final z = k.zugangErstellen(tresor: t, fuer: o, von: konto, vonKonto: kontoId);
+      expect(
+        k.zugangOeffnen(zugang: z, tresorId: tresorId, version: 1, ich: konto, meinKonto: kontoId, signierer: o)
+            .schluessel.extractBytes(),
+        t.schluessel.extractBytes(),
+      );
+      // Server schiebt einen selbst versiegelten Schlüssel unter (ohne gültige Signatur)
+      final boese = k.neueKontoschluessel();
+      final boeseO = k.oeffentlich(boese, '99999999-2222-4333-8444-555555555555');
+      final untergeschoben = k.zugangErstellen(tresor: k.neuerTresorschluessel(tresorId, 1), fuer: o, von: boese, vonKonto: kontoId);
+      expect(() => k.zugangOeffnen(zugang: untergeschoben, tresorId: tresorId, version: 1, ich: konto, meinKonto: kontoId, signierer: o),
+          throwsA(isA<KryptoFehler>()));
+      expect(() => k.zugangOeffnen(zugang: z, tresorId: tresorId, version: 1, ich: konto, meinKonto: kontoId, signierer: boeseO),
+          throwsA(isA<KryptoFehler>()));
+      expect(() => k.zugangOeffnen(zugang: z, tresorId: tresorId, version: 2, ich: konto, meinKonto: kontoId, signierer: o),
+          throwsA(isA<KryptoFehler>()));
+      expect(() => k.zugangOeffnen(zugang: z, tresorId: k.neueId(), version: 1, ich: konto, meinKonto: kontoId, signierer: o),
+          throwsA(isA<KryptoFehler>()));
+    });
+
+    test('vertauschte öffentliche Schlüssel', () {
+      final fremd = k.oeffentlich(k.neueKontoschluessel(), kontoId);
+      final gemischt = OeffentlicheSchluessel(kontoId: kontoId, box: fremd.box, sign: o.sign, signatur: o.signatur);
+      expect(() => k.oeffentlichePruefen(gemischt), throwsA(isA<KryptoFehler>()));
+      final andereId = OeffentlicheSchluessel(kontoId: k.neueId(), box: o.box, sign: o.sign, signatur: o.signatur);
+      expect(() => k.oeffentlichePruefen(andereId), throwsA(isA<KryptoFehler>()));
+    });
+  });
+
+  group('Wiederherstellungscode', () {
+    test('Einrichtung und Wiederherstellung', () {
+      final kontoId = k.neueId();
+      final e = k.einrichten(kontoId, parameter: schnell);
+      expect(e.code, matches(RegExp(r'^([0-9A-HJKMNP-TV-Z]{4}-){6}[0-9A-HJKMNP-TV-Z]{4}$')));
+      final w = k.wiederherstellen(e.wiederherstellung, kontoId, e.code.toLowerCase().replaceAll('-', ' '));
+      expect(w.boxPublic, e.schluessel.boxPublic);
+      expect(() => k.wiederherstellen(e.wiederherstellung, k.neueId(), e.code), throwsA(isA<KryptoFehler>()));
+    });
+
+    test('Tippfehler werden erkannt, O/I/L verziehen', () {
+      final bytes = k.zufall(16);
+      final code = k.codeAus(bytes);
+      expect(k.codeLesen(code.replaceAll('0', 'O').replaceAll('1', 'l')), bytes);
+      var gefunden = 0;
+      for (var i = 0; i < 28; i++) {
+        final ohne = code.replaceAll('-', '');
+        final z = ohne[i] == 'A' ? 'B' : 'A';
+        final falsch = ohne.substring(0, i) + z + ohne.substring(i + 1);
+        try {
+          k.codeLesen(falsch);
+        } on FormatFehler {
+          gefunden++;
+        }
+      }
+      // 10 Prüfbits: einzelne Tippfehler fast immer erkannt
+      expect(gefunden, greaterThanOrEqualTo(26));
+      expect(() => k.codeLesen('ABCD'), throwsA(isA<FormatFehler>()));
+      expect(() => k.codeLesen('${code.substring(0, 33)}U'), throwsA(isA<FormatFehler>()));
+    });
+  });
+
+  group('Eintrag', () {
+    test('unbekannte Felder bleiben erhalten', () {
+      final e = Eintrag.fromJson({'titel': 'A', 'neuesFeld': {'x': 1}});
+      expect(e.toJson()['neuesFeld'], {'x': 1});
+    });
+    test('Passwort-Verlauf: neuestes zuerst, höchstens 10', () {
+      final e = Eintrag(passwort: 'neu');
+      for (var i = 0; i < 12; i++) {
+        e.verlaufHinzufuegen('alt$i', DateTime.utc(2026, 1, i + 1));
+      }
+      final z = Eintrag.fromJson(e.toJson());
+      expect(z.verlauf.length, 10);
+      expect(z.verlauf.first.passwort, 'alt11');
+      expect(z.verlauf.first.bis, DateTime.utc(2026, 1, 12));
+    });
+    test('Suche über alle Wörter', () {
+      final e = Eintrag(titel: 'Bank Zürich', benutzer: 'stefan', urls: ['https://bank.example']);
+      expect(e.passt('bank STEF'), isTrue);
+      expect(e.passt('bank peter'), isFalse);
+      expect(e.passt('  '), isTrue);
+    });
+  });
+
+  group('Kodierung', () {
+    test('UUID hin und zurück', () {
+      final id = k.neueId();
+      expect(uuidText(uuidBytes(id)), id);
+      expect(id[14], '4');
+    });
+    test('Base32', () {
+      for (var n = 1; n < 20; n++) {
+        final b = k.zufall(n);
+        expect(ausBase32(base32(b), n), b);
+      }
+    });
+  });
+}

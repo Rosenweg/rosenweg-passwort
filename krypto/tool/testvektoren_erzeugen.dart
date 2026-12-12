@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Erzeugt test/testvektoren.json aus festen Eingaben. Nur bei einer bewussten
+// Formatänderung neu laufen lassen (dann formatVersion erhöhen!):
+//   dart run tool/testvektoren_erzeugen.dart
+// Die Vektoren prüft test/krypto_test.dart (Dart) und unabhängig davon
+// server/test/krypto-vektoren.test.js (libsodium.js).
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:passwort_krypto/passwort_krypto.dart';
+import 'package:sodium/sodium_sumo.dart';
+
+Uint8List folge(int start, int n) => Uint8List.fromList([for (var i = 0; i < n; i++) (start + i) & 0xff]);
+
+Future<void> main() async {
+  final sodium = await SodiumSumoInit.init();
+  final warteschlange = <Uint8List>[];
+  Uint8List zufall(int n) {
+    final b = warteschlange.removeAt(0);
+    if (b.length != n) throw StateError('Zufall: erwartet $n, vorgegeben ${b.length}');
+    return b;
+  }
+
+  final k = Krypto(sodium, zufall: zufall);
+
+  const kontoId = '6f1d2c3b-4a59-4e8d-9c7b-1a2b3c4d5e6f';
+  final geheimnis = folge(0x10, 32);
+  final konto = k.kontoschluesselAus(geheimnis);
+  final oeff = k.oeffentlich(konto, kontoId);
+
+  final codeBytes = folge(0xa0, 16);
+  final salz = folge(0x30, 16);
+  const param = Argon2Parameter(ops: 2, mem: 16 * 1024 * 1024);
+  final nonceWh = folge(0x40, 24);
+  warteschlange..add(salz)..add(nonceWh);
+  final wh = k.wiederherstellungErstellen(konto, kontoId, codeBytes, parameter: param);
+  final codeSchl = k.codeSchluessel(codeBytes, salz, param);
+
+  const geraetId = '0c7f9b1e-2d3a-4b5c-8d6e-7f8091a2b3c4';
+  final geraeteSchl = folge(0x60, 32);
+  final nonceGeraet = folge(0x70, 24);
+  warteschlange.add(nonceGeraet);
+  final geraetUmschlag = k.fuerGeraet(konto, SecureKey.fromList(sodium, geraeteSchl), kontoId, geraetId);
+
+  final prf = folge(0x80, 32);
+  final passkeySchl = k.passkeySchluessel(prf);
+
+  const tresorId = '3b2a1908-f7e6-4d5c-ab9a-8f7e6d5c4b3a';
+  const version = 1;
+  final tresorSchl = folge(0xc0, 32);
+  final t = Tresorschluessel(tresorId, version, SecureKey.fromList(sodium, tresorSchl));
+  final nonceName = folge(0xe0, 24);
+  warteschlange.add(nonceName);
+  final nameUmschlag = k.tresornameVerschluesseln(t, 'Persönlich');
+
+  const eintragId = '9a8b7c6d-5e4f-4a3b-9c2d-1e0f2a3b4c5d';
+  final eintrag = Eintrag(
+    titel: 'Rosenweg Portal',
+    benutzer: 'stefan',
+    passwort: 'Korrekt-Pferd-Batterie-Heftklammer',
+    urls: ['https://rosenweg4303.ch'],
+    notiz: 'Grüsse aus dem Rosenweg',
+  ).toJson();
+  final nonceEintrag = folge(0xf0, 24);
+  warteschlange.add(nonceEintrag);
+  final eintragUmschlag = k.eintragVerschluesseln(t, eintragId, eintrag);
+
+  final zugang = k.zugangErstellen(tresor: t, fuer: oeff, von: konto, vonKonto: kontoId);
+
+  final vektoren = {
+    'hinweis': 'Feste Testvektoren, erzeugt mit tool/testvektoren_erzeugen.dart. Nicht von Hand ändern.',
+    'formatVersion': formatVersion,
+    'konto': {
+      'kontoId': kontoId,
+      'geheimnis': hex(geheimnis),
+      'boxPublic': hex(konto.boxPublic),
+      'signPublic': hex(konto.signPublic),
+      'signatur': hex(oeff.signatur),
+      'pruefcode': k.pruefcode(konto.boxPublic, konto.signPublic),
+    },
+    'wiederherstellung': {
+      'codeBytes': hex(codeBytes),
+      'code': k.codeAus(codeBytes),
+      'salz': hex(salz),
+      'ops': param.ops,
+      'mem': param.mem,
+      'schluessel': hex(codeSchl.extractBytes()),
+      'nonce': hex(nonceWh),
+      'aad': utf8.decode(Krypto.zusatzdaten('wiederherstellung', [kontoId])),
+      'umschlag': hex(wh.umschlag),
+    },
+    'geraet': {
+      'geraetId': geraetId,
+      'schluessel': hex(geraeteSchl),
+      'nonce': hex(nonceGeraet),
+      'aad': utf8.decode(Krypto.zusatzdaten('geraet', [kontoId, geraetId])),
+      'umschlag': hex(geraetUmschlag),
+    },
+    'passkey': {
+      'prfSalz': hex(k.passkeyPrfSalz),
+      'prfAusgabe': hex(prf),
+      'schluessel': hex(passkeySchl.extractBytes()),
+    },
+    'tresor': {
+      'tresorId': tresorId,
+      'version': version,
+      'schluessel': hex(tresorSchl),
+      'name': 'Persönlich',
+      'nameNonce': hex(nonceName),
+      'nameAad': utf8.decode(Krypto.zusatzdaten('tresorname', [tresorId, version])),
+      'nameUmschlag': hex(nameUmschlag),
+      'eintragId': eintragId,
+      'eintragKlartext': jsonEncode(eintrag),
+      'eintragNonce': hex(nonceEintrag),
+      'eintragAad': utf8.decode(Krypto.zusatzdaten('eintrag', [tresorId, eintragId, version])),
+      'eintragUmschlag': hex(eintragUmschlag),
+    },
+    'zugang': {
+      'versiegelt': hex(zugang.versiegelt),
+      'signatur': hex(zugang.signatur),
+      'vonKonto': zugang.vonKonto,
+      'signText': hex(verbinden([Krypto.zusatzdaten('tresorzugang', [tresorId, version, kontoId]), zugang.versiegelt])),
+      'inhalt': hex(verbinden([
+        Uint8List.fromList([formatVersion]), uuidBytes(tresorId), u32(version), uuidBytes(kontoId), tresorSchl,
+      ])),
+    },
+  };
+  if (warteschlange.isNotEmpty) throw StateError('Zufall nicht aufgebraucht');
+  File('test/testvektoren.json').writeAsStringSync('${const JsonEncoder.withIndent('  ').convert(vektoren)}\n');
+  stdout.writeln('test/testvektoren.json geschrieben');
+}

@@ -1,0 +1,447 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Krypto-Schicht des Rosenweg-Passwortmanagers. Nur Bausteine aus libsodium,
+// keine eigenen Verfahren. Das Format ist in docs/krypto.md beschrieben; jede
+// Änderung daran braucht eine neue Formatversion und neue Testvektoren.
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:sodium/sodium_sumo.dart';
+
+import 'kodierung.dart';
+
+/// Formatversion aller Umschläge und Zusatzdaten.
+const formatVersion = 1;
+
+/// Präfix der Zusatzdaten (AAD) und signierten Texte.
+const _praefix = 'rwpw1';
+
+/// Kontext für crypto_kdf (genau 8 Zeichen).
+const _kdfKonto = 'rwkonto1';
+const _kdfPasskey = 'rwpasky1';
+
+/// Entschlüsseln oder Prüfen fehlgeschlagen: falscher Schlüssel, veränderte
+/// Daten oder vertauschte IDs. Bewusst ohne Einzelheiten.
+class KryptoFehler implements Exception {
+  KryptoFehler(this.meldung);
+  final String meldung;
+  @override
+  String toString() => 'KryptoFehler: $meldung';
+}
+
+/// Argon2id-Parameter für den Wiederherstellungscode. Der Code hat 128 Bit
+/// Zufall, darum reicht ein mittlerer Aufwand; die Werte liegen beim Konto,
+/// damit sie später erhöht werden können.
+class Argon2Parameter {
+  const Argon2Parameter({required this.ops, required this.mem});
+  final int ops;
+  final int mem;
+
+  static const standard = Argon2Parameter(ops: 3, mem: 64 * 1024 * 1024);
+
+  Map<String, Object> toJson() => {'ops': ops, 'mem': mem};
+  factory Argon2Parameter.fromJson(Map<String, Object?> j) =>
+      Argon2Parameter(ops: j['ops'] as int, mem: j['mem'] as int);
+}
+
+/// Das Kontoschlüsselpaar: X25519 (Verschlüsseln) und Ed25519 (Signieren),
+/// beide aus einem 32-Byte-Kontogeheimnis abgeleitet. Nur das Geheimnis wird
+/// (verschlüsselt) gespeichert.
+class Kontoschluessel {
+  Kontoschluessel._(this.geheimnis, this.box, this.sign);
+
+  final SecureKey geheimnis;
+  final KeyPair box;
+  final KeyPair sign;
+
+  Uint8List get boxPublic => box.publicKey;
+  Uint8List get signPublic => sign.publicKey;
+
+  void vernichten() {
+    geheimnis.dispose();
+    box.secretKey.dispose();
+    sign.secretKey.dispose();
+  }
+}
+
+/// Öffentliche Schlüssel eines Kontos, wie sie der Server ausliefert.
+class OeffentlicheSchluessel {
+  const OeffentlicheSchluessel({required this.kontoId, required this.box, required this.sign, required this.signatur});
+  final String kontoId;
+  final Uint8List box;
+  final Uint8List sign;
+
+  /// Ed25519-Signatur des Kontos über seine eigenen Schlüssel.
+  final Uint8List signatur;
+}
+
+/// Was bei der Einrichtung beim Server landet (alles ausser [code]).
+class Einrichtung {
+  Einrichtung({
+    required this.schluessel,
+    required this.code,
+    required this.oeffentlich,
+    required this.wiederherstellung,
+  });
+
+  final Kontoschluessel schluessel;
+
+  /// Wiederherstellungscode zum Ausdrucken – NIE an den Server.
+  final String code;
+  final OeffentlicheSchluessel oeffentlich;
+  final Wiederherstellung wiederherstellung;
+}
+
+/// Kontogeheimnis, verschlüsselt mit dem Schlüssel aus dem Wiederherstellungscode.
+class Wiederherstellung {
+  const Wiederherstellung({required this.salz, required this.parameter, required this.umschlag});
+  final Uint8List salz;
+  final Argon2Parameter parameter;
+  final Uint8List umschlag;
+}
+
+/// Tresorschlüssel für ein Mitglied: versiegelt mit dessen X25519-Schlüssel und
+/// signiert von dem Konto, das den Zugriff gegeben hat.
+class TresorZugang {
+  const TresorZugang({required this.versiegelt, required this.signatur, required this.vonKonto});
+  final Uint8List versiegelt;
+  final Uint8List signatur;
+  final String vonKonto;
+}
+
+/// Ein geöffneter Tresorschlüssel mit seiner Version.
+class Tresorschluessel {
+  Tresorschluessel(this.tresorId, this.version, this.schluessel);
+  final String tresorId;
+  final int version;
+  final SecureKey schluessel;
+  void vernichten() => schluessel.dispose();
+}
+
+class Krypto {
+  /// [zufall] nur für Tests (Testvektoren); sonst libsodium randombytes.
+  Krypto(this.sodium, {Uint8List Function(int laenge)? zufall})
+    : _zufall = zufall ?? ((n) => sodium.randombytes.buf(n));
+
+  final SodiumSumo sodium;
+  final Uint8List Function(int) _zufall;
+
+  Aead get _aead => sodium.crypto.aeadXChaCha20Poly1305IETF;
+
+  Uint8List zufall(int n) => _zufall(n);
+  String neueId() => uuidV4(_zufall(16));
+
+  // ───────────────────────── Umschlag (AEAD) ─────────────────────────
+  //
+  // Format: 1 Byte Version | 24 Byte Nonce | Chiffrat mit 16 Byte Tag.
+  // Die Zusatzdaten (AAD) sind 'rwpw1|<zweck>|<id>|<id>…' und werden NICHT
+  // mitgespeichert: wer entschlüsselt, setzt sie aus dem Zusammenhang ein.
+  // So kann der Server keinen Umschlag an eine andere Stelle verschieben.
+
+  static Uint8List zusatzdaten(String zweck, List<Object> teile) =>
+      utf8Bytes([_praefix, zweck, ...teile.map((t) => '$t')].join('|'));
+
+  Uint8List verschluesseln(SecureKey schluessel, Uint8List klartext, Uint8List aad) {
+    final nonce = _zufall(_aead.nonceBytes);
+    final c = _aead.encrypt(message: klartext, nonce: nonce, key: schluessel, additionalData: aad);
+    return verbinden([Uint8List.fromList([formatVersion]), nonce, c]);
+  }
+
+  Uint8List entschluesseln(SecureKey schluessel, Uint8List umschlag, Uint8List aad) {
+    final n = _aead.nonceBytes;
+    if (umschlag.length < 1 + n + _aead.aBytes || umschlag[0] != formatVersion) {
+      throw KryptoFehler('Umschlag ungültig');
+    }
+    try {
+      return _aead.decrypt(
+        cipherText: umschlag.sublist(1 + n),
+        nonce: umschlag.sublist(1, 1 + n),
+        key: schluessel,
+        additionalData: aad,
+      );
+    } on SodiumException {
+      throw KryptoFehler('Entschlüsseln fehlgeschlagen');
+    }
+  }
+
+  // ───────────────────────── Kontoschlüssel ─────────────────────────
+
+  Kontoschluessel kontoschluesselAus(Uint8List geheimnis) {
+    if (geheimnis.length != 32) throw KryptoFehler('Kontogeheimnis braucht 32 Bytes');
+    final g = SecureKey.fromList(sodium, geheimnis);
+    final boxSeed = sodium.crypto.kdf.deriveFromKey(masterKey: g, context: _kdfKonto, subkeyId: BigInt.one, subkeyLen: 32);
+    final signSeed = sodium.crypto.kdf.deriveFromKey(masterKey: g, context: _kdfKonto, subkeyId: BigInt.two, subkeyLen: 32);
+    try {
+      return Kontoschluessel._(g, sodium.crypto.box.seedKeyPair(boxSeed), sodium.crypto.sign.seedKeyPair(signSeed));
+    } finally {
+      boxSeed.dispose();
+      signSeed.dispose();
+    }
+  }
+
+  Kontoschluessel neueKontoschluessel() => kontoschluesselAus(_zufall(32));
+
+  Uint8List _schluesselText(String kontoId, Uint8List box, Uint8List sign) => signText('kontoschluessel', [kontoId], [box, sign]);
+
+  OeffentlicheSchluessel oeffentlich(Kontoschluessel k, String kontoId) => OeffentlicheSchluessel(
+    kontoId: kontoId,
+    box: k.boxPublic,
+    sign: k.signPublic,
+    signatur: sodium.crypto.sign.detached(message: _schluesselText(kontoId, k.boxPublic, k.signPublic), secretKey: k.sign.secretKey),
+  );
+
+  /// Prüft die Selbstsignatur. Schützt nicht vor einem ganz falschen
+  /// Schlüsselpaar – dafür gibt es den [pruefcode].
+  void oeffentlichePruefen(OeffentlicheSchluessel o) {
+    if (o.box.length != 32 || o.sign.length != 32) throw KryptoFehler('Schlüssel ungültig');
+    final ok = sodium.crypto.sign.verifyDetached(
+      message: _schluesselText(o.kontoId, o.box, o.sign),
+      signature: o.signatur,
+      publicKey: o.sign,
+    );
+    if (!ok) throw KryptoFehler('Signatur der Kontoschlüssel ungültig');
+  }
+
+  /// Prüfcode (Sicherheitsnummer): 6 Gruppen à 5 Ziffern aus dem Hash der
+  /// öffentlichen Schlüssel. Zwei Personen vergleichen ihn beim Freischalten.
+  String pruefcode(Uint8List box, Uint8List sign) {
+    final h = sodium.crypto.genericHash(message: verbinden([zusatzdaten('pruefcode', const []), box, sign]), outLen: 30);
+    final gruppen = <String>[];
+    for (var i = 0; i < 30; i += 5) {
+      var v = 0;
+      for (var j = 0; j < 5; j++) {
+        v = v * 256 + h[i + j];
+      }
+      gruppen.add((v % 100000).toString().padLeft(5, '0'));
+    }
+    return gruppen.join(' ');
+  }
+
+  // ───────────────────────── Wiederherstellungscode ─────────────────────────
+  //
+  // 16 Byte Zufall → 26 Crockford-Zeichen, dazu 2 Prüfzeichen (10 Bit aus
+  // BLAKE2b) = 28 Zeichen in 7 Vierergruppen.
+
+  String codeAus(Uint8List bytes16) {
+    if (bytes16.length != 16) throw KryptoFehler('Code braucht 16 Bytes');
+    final daten = base32(bytes16);
+    final h = sodium.crypto.genericHash(message: verbinden([zusatzdaten('code', const []), bytes16]), outLen: 16);
+    final pruef = crockford[h[0] >> 3] + crockford[((h[0] & 7) << 2) | (h[1] >> 6)];
+    final alle = daten + pruef;
+    return [for (var i = 0; i < alle.length; i += 4) alle.substring(i, i + 4)].join('-');
+  }
+
+  /// Liest einen eingetippten Code (Gross/Klein, Leerzeichen und Striche egal).
+  Uint8List codeLesen(String eingabe) {
+    final t = eingabe.replaceAll(RegExp(r'[\s\-]'), '').toUpperCase();
+    if (t.length != 28) throw FormatFehler('Der Code hat 28 Zeichen.');
+    final bytes = ausBase32(t.substring(0, 26), 16);
+    final normal = codeAus(bytes).replaceAll('-', '');
+    if (base32Wert(t[26]) != base32Wert(normal[26]) || base32Wert(t[27]) != base32Wert(normal[27])) {
+      throw FormatFehler('Der Code enthält einen Tippfehler.');
+    }
+    return bytes;
+  }
+
+  SecureKey codeSchluessel(Uint8List codeBytes, Uint8List salz, Argon2Parameter p) => sodium.crypto.pwhash.callRaw(
+    outLen: 32,
+    password: Int8List.fromList(codeBytes),
+    salt: salz,
+    opsLimit: p.ops,
+    memLimit: p.mem,
+    alg: CryptoPwhashAlgorithm.argon2id13,
+  );
+
+  Wiederherstellung wiederherstellungErstellen(
+    Kontoschluessel k,
+    String kontoId,
+    Uint8List codeBytes, {
+    Argon2Parameter parameter = Argon2Parameter.standard,
+  }) {
+    final salz = _zufall(sodium.crypto.pwhash.saltBytes);
+    final s = codeSchluessel(codeBytes, salz, parameter);
+    try {
+      final umschlag = verschluesseln(s, k.geheimnis.extractBytes(), zusatzdaten('wiederherstellung', [kontoId]));
+      return Wiederherstellung(salz: salz, parameter: parameter, umschlag: umschlag);
+    } finally {
+      s.dispose();
+    }
+  }
+
+  Kontoschluessel wiederherstellen(Wiederherstellung w, String kontoId, String code) {
+    final s = codeSchluessel(codeLesen(code), w.salz, w.parameter);
+    try {
+      return kontoschluesselAus(entschluesseln(s, w.umschlag, zusatzdaten('wiederherstellung', [kontoId])));
+    } on KryptoFehler {
+      throw KryptoFehler('Der Wiederherstellungscode passt nicht zu diesem Konto.');
+    } finally {
+      s.dispose();
+    }
+  }
+
+  /// Ganze Einrichtung eines neuen Kontos.
+  Einrichtung einrichten(String kontoId, {Argon2Parameter parameter = Argon2Parameter.standard}) {
+    final k = neueKontoschluessel();
+    final codeBytes = _zufall(16);
+    return Einrichtung(
+      schluessel: k,
+      code: codeAus(codeBytes),
+      oeffentlich: oeffentlich(k, kontoId),
+      wiederherstellung: wiederherstellungErstellen(k, kontoId, codeBytes, parameter: parameter),
+    );
+  }
+
+  // ───────────────────────── Signierte Anfragen ─────────────────────────
+  //
+  // Manche Änderungen am Konto signiert der Client mit dem Kontoschlüssel,
+  // damit ein übernommenes authentik-Konto allein nichts anmelden kann.
+  // Text: 'rwpw1|<zweck>|<teile…>' gefolgt von den Bytes in [anhang].
+
+  static Uint8List signText(String zweck, List<Object> teile, [List<Uint8List> anhang = const []]) =>
+      verbinden([zusatzdaten(zweck, teile), ...anhang]);
+
+  Uint8List signieren(Kontoschluessel k, String zweck, List<Object> teile, [List<Uint8List> anhang = const []]) =>
+      sodium.crypto.sign.detached(message: signText(zweck, teile, anhang), secretKey: k.sign.secretKey);
+
+  /// Signatur zum Anmelden eines Geräts oder Passkeys beim Server.
+  Uint8List geraetAnmeldungSignieren(Kontoschluessel k, String kontoId, String geraetId, String art, Uint8List umschlag,
+          [Uint8List? credentialId]) =>
+      signieren(k, 'geraet-anmelden', [kontoId, geraetId, art], [umschlag, credentialId ?? Uint8List(0)]);
+
+  /// Signatur für einen neuen Wiederherstellungscode.
+  Uint8List wiederherstellungSignieren(Kontoschluessel k, String kontoId, Wiederherstellung w) =>
+      signieren(k, 'wiederherstellung-neu', [kontoId, w.parameter.ops, w.parameter.mem], [w.salz, w.umschlag]);
+
+  // ───────────────────────── Geräte und Passkeys ─────────────────────────
+
+  /// Kontogeheimnis für ein Gerät verschlüsseln. [geraeteSchluessel] liegt im
+  /// Keystore/Schlüsselbund bzw. kommt aus dem Passkey ([passkeySchluessel]).
+  Uint8List fuerGeraet(Kontoschluessel k, SecureKey geraeteSchluessel, String kontoId, String geraetId) =>
+      verschluesseln(geraeteSchluessel, k.geheimnis.extractBytes(), zusatzdaten('geraet', [kontoId, geraetId]));
+
+  Kontoschluessel vonGeraet(Uint8List umschlag, SecureKey geraeteSchluessel, String kontoId, String geraetId) =>
+      kontoschluesselAus(entschluesseln(geraeteSchluessel, umschlag, zusatzdaten('geraet', [kontoId, geraetId])));
+
+  /// Fester PRF-Eingabewert (WebAuthn-Erweiterung prf, «first»).
+  Uint8List get passkeyPrfSalz =>
+      sodium.crypto.genericHash(message: zusatzdaten('passkey-prf', const []), outLen: 32);
+
+  /// Aus der PRF-Ausgabe (32 Bytes) den Geräteschlüssel ableiten.
+  SecureKey passkeySchluessel(Uint8List prfAusgabe) {
+    if (prfAusgabe.length != 32) throw KryptoFehler('PRF-Ausgabe braucht 32 Bytes');
+    final m = SecureKey.fromList(sodium, prfAusgabe);
+    try {
+      return sodium.crypto.kdf.deriveFromKey(masterKey: m, context: _kdfPasskey, subkeyId: BigInt.one, subkeyLen: 32);
+    } finally {
+      m.dispose();
+    }
+  }
+
+  SecureKey neuerSchluessel() => SecureKey.fromList(sodium, _zufall(32));
+
+  // ───────────────────────── Tresore ─────────────────────────
+
+  Tresorschluessel neuerTresorschluessel(String tresorId, int version) =>
+      Tresorschluessel(tresorId, version, neuerSchluessel());
+
+  /// Klartext im versiegelten Kasten: Version | Tresor-ID | Schlüsselversion |
+  /// Konto-ID des Empfängers | Schlüssel. So kann der Server einen Zugang nicht
+  /// einem anderen Tresor, einer anderen Version oder Person unterschieben.
+  Uint8List _zugangInhalt(String tresorId, int version, String fuerKonto, Uint8List schluessel) => verbinden([
+    Uint8List.fromList([formatVersion]),
+    uuidBytes(tresorId),
+    u32(version),
+    uuidBytes(fuerKonto),
+    schluessel,
+  ]);
+
+  Uint8List _zugangSignText(String tresorId, int version, String fuerKonto, Uint8List versiegelt) =>
+      signText('tresorzugang', [tresorId, version, fuerKonto], [versiegelt]);
+
+  TresorZugang zugangErstellen({
+    required Tresorschluessel tresor,
+    required OeffentlicheSchluessel fuer,
+    required Kontoschluessel von,
+    required String vonKonto,
+  }) {
+    oeffentlichePruefen(fuer);
+    final versiegelt = sodium.crypto.box.seal(
+      message: _zugangInhalt(tresor.tresorId, tresor.version, fuer.kontoId, tresor.schluessel.extractBytes()),
+      publicKey: fuer.box,
+    );
+    final signatur = sodium.crypto.sign.detached(
+      message: _zugangSignText(tresor.tresorId, tresor.version, fuer.kontoId, versiegelt),
+      secretKey: von.sign.secretKey,
+    );
+    return TresorZugang(versiegelt: versiegelt, signatur: signatur, vonKonto: vonKonto);
+  }
+
+  /// Öffnet den eigenen Zugang. [signierer] = öffentliche Schlüssel des Kontos,
+  /// das ihn ausgestellt hat (beim persönlichen Tresor das eigene).
+  Tresorschluessel zugangOeffnen({
+    required TresorZugang zugang,
+    required String tresorId,
+    required int version,
+    required Kontoschluessel ich,
+    required String meinKonto,
+    required OeffentlicheSchluessel signierer,
+  }) {
+    if (signierer.kontoId != zugang.vonKonto) throw KryptoFehler('Zugang von unerwartetem Konto');
+    final ok = sodium.crypto.sign.verifyDetached(
+      message: _zugangSignText(tresorId, version, meinKonto, zugang.versiegelt),
+      signature: zugang.signatur,
+      publicKey: signierer.sign,
+    );
+    if (!ok) throw KryptoFehler('Signatur des Tresorzugangs ungültig');
+    final Uint8List inhalt;
+    try {
+      inhalt = sodium.crypto.box.sealOpen(cipherText: zugang.versiegelt, publicKey: ich.boxPublic, secretKey: ich.box.secretKey);
+    } on SodiumException {
+      throw KryptoFehler('Tresorzugang lässt sich nicht öffnen');
+    }
+    final erwartet = _zugangInhalt(tresorId, version, meinKonto, Uint8List(0));
+    if (inhalt.length != erwartet.length + 32) throw KryptoFehler('Tresorzugang gehört nicht zu diesem Tresor');
+    final kopfGleich = sodium.memcmp(inhalt.sublist(0, erwartet.length), erwartet);
+    if (!kopfGleich) {
+      throw KryptoFehler('Tresorzugang gehört nicht zu diesem Tresor');
+    }
+    return Tresorschluessel(tresorId, version, SecureKey.fromList(sodium, inhalt.sublist(erwartet.length)));
+  }
+
+  Uint8List tresornameVerschluesseln(Tresorschluessel t, String name) =>
+      verschluesseln(t.schluessel, _gepolstert(utf8Bytes(name), 64), zusatzdaten('tresorname', [t.tresorId, t.version]));
+
+  String tresornameEntschluesseln(Tresorschluessel t, Uint8List umschlag) => utf8.decode(
+    _ungepolstert(entschluesseln(t.schluessel, umschlag, zusatzdaten('tresorname', [t.tresorId, t.version])), 64),
+  );
+
+  // ───────────────────────── Einträge ─────────────────────────
+  //
+  // Alle Felder eines Eintrags als ein JSON-Paket, auf 256 Bytes aufgefüllt
+  // (der Server sieht nur ungefähre Grössen), mit dem Tresorschlüssel
+  // verschlüsselt. AAD: Tresor-ID, Eintrags-ID, Schlüsselversion.
+
+  static const eintragBlock = 256;
+
+  Uint8List eintragVerschluesseln(Tresorschluessel t, String eintragId, Map<String, Object?> daten) => verschluesseln(
+    t.schluessel,
+    _gepolstert(utf8Bytes(jsonEncode(daten)), eintragBlock),
+    zusatzdaten('eintrag', [t.tresorId, eintragId, t.version]),
+  );
+
+  Map<String, Object?> eintragEntschluesseln(Tresorschluessel t, String eintragId, Uint8List umschlag) {
+    final roh = entschluesseln(t.schluessel, umschlag, zusatzdaten('eintrag', [t.tresorId, eintragId, t.version]));
+    final j = jsonDecode(utf8.decode(_ungepolstert(roh, eintragBlock)));
+    if (j is! Map<String, Object?>) throw KryptoFehler('Eintrag ist kein Objekt');
+    return j;
+  }
+
+  Uint8List _gepolstert(Uint8List b, int block) => sodium.pad(b, block);
+  Uint8List _ungepolstert(Uint8List b, int block) {
+    try {
+      return sodium.unpad(b, block);
+    } on SodiumException {
+      throw KryptoFehler('Auffüllung ungültig');
+    }
+  }
+}

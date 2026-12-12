@@ -1,0 +1,468 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// API des Passwortmanagers (/api/v1) und Auslieferung der Web-Oberfläche.
+// Der Server speichert nur verschlüsselte Umschläge, öffentliche Schlüssel,
+// IDs, Rollen und Zeiten.
+'use strict';
+const path = require('node:path');
+const fs = require('node:fs');
+const express = require('express');
+const { transaktion } = require('./db');
+const P = require('./pruefen');
+const { middleware } = require('./auth');
+
+const b64 = (b) => (b ? Buffer.from(b).toString('base64') : null);
+
+/** Strenge CSP für die Web-Oberfläche (Flutter Web, alles vom eigenen Server). */
+function cspFuer(oidcIssuer) {
+  const authentik = new URL(oidcIssuer).origin;
+  return [
+    "default-src 'none'",
+    "script-src 'self' 'wasm-unsafe-eval'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self'",
+    `connect-src 'self' ${authentik}`,
+    "worker-src 'self' blob:",
+    "manifest-src 'self'",
+    "frame-src 'none'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+  ].join('; ');
+}
+
+function sicherheitsHeader(csp) {
+  return (req, res, next) => {
+    res.set({
+      'Content-Security-Policy': csp,
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+      'X-Frame-Options': 'DENY',
+      'Cross-Origin-Opener-Policy': 'same-origin',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+      'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+      'Strict-Transport-Security': 'max-age=31536000',
+    });
+    next();
+  };
+}
+
+function erstellen({ pool, config, pruefen, protokollFehler = console.error }) {
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', config.vertrauteProxies);
+  app.use(sicherheitsHeader(cspFuer(config.oidc.issuer)));
+
+  const api = express.Router();
+  api.use(express.json({ limit: '256kb' }));
+  api.use((req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
+
+  // ───── öffentlich ─────
+  api.get('/gesundheit', async (req, res) => {
+    await pool.query('SELECT 1');
+    res.json({ ok: true });
+  });
+
+  api.get('/konfiguration', (req, res) => {
+    res.json({ oidc: { issuer: config.oidc.issuer, clientId: config.oidc.clientId, scopes: config.oidc.scopes } });
+  });
+
+  // ───── ab hier angemeldet ─────
+  api.use(middleware(pruefen));
+
+  const asynchron = (fn) => (req, res, next) => fn(req, res, next).catch(next);
+
+  async function kontoVon(req, db = pool) {
+    const { rows } = await db.query('SELECT * FROM konto WHERE authentik_sub = $1 AND ersetzt_durch IS NULL', [req.nutzer.sub]);
+    return rows[0] || null;
+  }
+
+  async function mussKonto(req, res, db) {
+    const k = await kontoVon(req, db);
+    if (!k) {
+      res.status(409).json({ fehler: 'kein_konto' });
+      return null;
+    }
+    return k;
+  }
+
+  async function protokoll(db, kontoId, aktion, ids = {}, details = {}) {
+    await db.query(
+      'INSERT INTO protokoll (konto_id, aktion, tresor_id, eintrag_id, geraet_id, details) VALUES ($1,$2,$3,$4,$5,$6)',
+      [kontoId, aktion, ids.tresor || null, ids.eintrag || null, ids.geraet || null, details],
+    );
+  }
+
+  const kontoJson = (k) => ({
+    id: k.id,
+    name: k.name,
+    boxPublic: b64(k.box_public),
+    signPublic: b64(k.sign_public),
+    signatur: b64(k.schluessel_signatur),
+    wiederherstellung: { salz: b64(k.wh_salz), ops: k.wh_ops, mem: Number(k.wh_mem), umschlag: b64(k.wh_umschlag) },
+  });
+
+  const geraetJson = (g) => ({
+    id: g.id,
+    name: g.name,
+    art: g.art,
+    umschlag: b64(g.umschlag),
+    credentialId: b64(g.credential_id),
+    freigegebenVon: g.freigegeben_von,
+    erstellt: g.erstellt,
+    zuletztGesehen: g.zuletzt_gesehen,
+  });
+
+  api.get('/ich', asynchron(async (req, res) => {
+    const k = await kontoVon(req);
+    let geraete = [];
+    if (k) ({ rows: geraete } = await pool.query('SELECT * FROM geraet WHERE konto_id = $1 ORDER BY erstellt', [k.id]));
+    res.json({
+      nutzer: { name: req.nutzer.name, email: req.nutzer.email },
+      konto: k ? kontoJson(k) : null,
+      geraete: geraete.map(geraetJson),
+    });
+  }));
+
+  /** Gerät (oder Passkey) aus dem Body lesen und die Signatur des Kontos prüfen. */
+  function geraetLesen(g, kontoId, signPublic) {
+    const id = P.uuid(g.id, 'geraet.id');
+    const art = g.art;
+    if (art !== 'app' && art !== 'passkey') throw new P.EingabeFehler('geraet.art');
+    const umschlag = P.umschlag(g.umschlag, 'geraet.umschlag', 1024);
+    const credentialId = art === 'passkey' ? P.bytes(g.credentialId, 'geraet.credentialId', { max: 1023 }) : null;
+    const signatur = P.bytes(g.signatur, 'geraet.signatur', { genau: 64 });
+    const nachricht = P.signText('geraet-anmelden', [kontoId, id, art], umschlag, credentialId || Buffer.alloc(0));
+    if (!P.signaturOk(signPublic, nachricht, signatur)) throw new P.EingabeFehler('geraet.signatur', 'signatur');
+    return { id, art, umschlag, credentialId, name: P.text(g.name ?? '', 'geraet.name', { max: 100 }) };
+  }
+
+  async function geraetSpeichern(db, kontoId, g) {
+    await db.query(
+      'INSERT INTO geraet (id, konto_id, name, art, umschlag, credential_id) VALUES ($1,$2,$3,$4,$5,$6)',
+      [g.id, kontoId, g.name, g.art, g.umschlag, g.credentialId],
+    );
+    await protokoll(db, kontoId, 'geraet_angemeldet', { geraet: g.id }, { art: g.art, name: g.name });
+  }
+
+  // Einrichtung: Konto, persönlicher Tresor und (optional) erstes Gerät in einem Schritt.
+  api.post('/konto', asynchron(async (req, res) => {
+    const b = req.body || {};
+    const id = P.uuid(b.id, 'id');
+    const box = P.bytes(b.boxPublic, 'boxPublic', { genau: 32 });
+    const sign = P.bytes(b.signPublic, 'signPublic', { genau: 32 });
+    const signatur = P.bytes(b.signatur, 'signatur', { genau: 64 });
+    if (!P.signaturOk(sign, P.signText('kontoschluessel', [id], box, sign), signatur)) throw new P.EingabeFehler('signatur', 'signatur');
+    const w = b.wiederherstellung || {};
+    const salz = P.bytes(w.salz, 'wiederherstellung.salz', { genau: 16 });
+    const ops = P.ganzzahl(w.ops, 'wiederherstellung.ops', { min: 1, max: 20 });
+    const mem = P.ganzzahl(w.mem, 'wiederherstellung.mem', { min: 8192, max: 1024 * 1024 * 1024 });
+    const whUmschlag = P.umschlag(w.umschlag, 'wiederherstellung.umschlag', 1024);
+    const t = b.tresor || {};
+    const tresorId = P.uuid(t.id, 'tresor.id');
+    const name = P.umschlag(t.name, 'tresor.name', 4096);
+    const versiegelt = P.bytes(t.zugang?.versiegelt, 'tresor.zugang.versiegelt', { max: 1024 });
+    const zSignatur = P.bytes(t.zugang?.signatur, 'tresor.zugang.signatur', { genau: 64 });
+    if (!P.signaturOk(sign, P.signText('tresorzugang', [tresorId, 1, id], versiegelt), zSignatur)) {
+      throw new P.EingabeFehler('tresor.zugang.signatur', 'signatur');
+    }
+    const geraet = b.geraet ? geraetLesen(b.geraet, id, sign) : null;
+
+    const ergebnis = await transaktion(pool, async (db) => {
+      await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [req.nutzer.sub]);
+      if (await kontoVon(req, db)) return null;
+      await db.query(
+        `INSERT INTO konto (id, authentik_sub, name, box_public, sign_public, schluessel_signatur, wh_salz, wh_ops, wh_mem, wh_umschlag)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        [id, req.nutzer.sub, req.nutzer.name, box, sign, signatur, salz, ops, mem, whUmschlag],
+      );
+      await db.query(
+        `INSERT INTO tresor (id, art, name_umschlag, besitzer, erstellt_von) VALUES ($1,'persoenlich',$2,$3,$3)`,
+        [tresorId, name, id],
+      );
+      await db.query(
+        `INSERT INTO mitglied (tresor_id, konto_id, rolle, status, quelle, zugang_versiegelt, zugang_signatur, zugang_von, schluessel_version)
+         VALUES ($1,$2,'verwalten','aktiv','besitzer',$3,$4,$2,1)`,
+        [tresorId, id, versiegelt, zSignatur],
+      );
+      await protokoll(db, id, 'konto_eingerichtet', { tresor: tresorId });
+      if (geraet) await geraetSpeichern(db, id, geraet);
+      return true;
+    });
+    if (!ergebnis) return res.status(409).json({ fehler: 'konto_vorhanden' });
+    res.status(201).json({ id });
+  }));
+
+  // Neuer Wiederherstellungscode (nach einer Wiederherstellung oder auf Wunsch).
+  api.put('/konto/wiederherstellung', asynchron(async (req, res) => {
+    const k = await mussKonto(req, res);
+    if (!k) return;
+    const w = req.body || {};
+    const salz = P.bytes(w.salz, 'salz', { genau: 16 });
+    const ops = P.ganzzahl(w.ops, 'ops', { min: 1, max: 20 });
+    const mem = P.ganzzahl(w.mem, 'mem', { min: 8192, max: 1024 * 1024 * 1024 });
+    const umschlag = P.umschlag(w.umschlag, 'umschlag', 1024);
+    const signatur = P.bytes(w.signatur, 'signatur', { genau: 64 });
+    if (!P.signaturOk(k.sign_public, P.signText('wiederherstellung-neu', [k.id, ops, mem], salz, umschlag), signatur)) {
+      throw new P.EingabeFehler('signatur', 'signatur');
+    }
+    await transaktion(pool, async (db) => {
+      await db.query('UPDATE konto SET wh_salz=$2, wh_ops=$3, wh_mem=$4, wh_umschlag=$5 WHERE id=$1', [k.id, salz, ops, mem, umschlag]);
+      await protokoll(db, k.id, 'wiederherstellungscode_neu');
+    });
+    res.json({ ok: true });
+  }));
+
+  api.get('/konten/:id/schluessel', asynchron(async (req, res) => {
+    const id = P.uuid(req.params.id, 'id');
+    const { rows } = await pool.query('SELECT id, name, box_public, sign_public, schluessel_signatur FROM konto WHERE id = $1', [id]);
+    if (!rows[0]) return res.status(404).json({ fehler: 'unbekannt' });
+    const k = rows[0];
+    res.json({ id: k.id, name: k.name, boxPublic: b64(k.box_public), signPublic: b64(k.sign_public), signatur: b64(k.schluessel_signatur) });
+  }));
+
+  // ───── Geräte ─────
+  api.get('/geraete', asynchron(async (req, res) => {
+    const k = await mussKonto(req, res);
+    if (!k) return;
+    const { rows } = await pool.query('SELECT * FROM geraet WHERE konto_id = $1 ORDER BY erstellt', [k.id]);
+    res.json({ geraete: rows.map(geraetJson) });
+  }));
+
+  api.post('/geraete', asynchron(async (req, res) => {
+    const k = await mussKonto(req, res);
+    if (!k) return;
+    const g = geraetLesen(req.body || {}, k.id, k.sign_public);
+    await transaktion(pool, (db) => geraetSpeichern(db, k.id, g));
+    res.status(201).json({ id: g.id });
+  }));
+
+  // Gerät benutzt: «zuletzt gesehen» nachführen.
+  api.post('/geraete/:id/gesehen', asynchron(async (req, res) => {
+    const k = await mussKonto(req, res);
+    if (!k) return;
+    const r = await pool.query('UPDATE geraet SET zuletzt_gesehen = now() WHERE id = $1 AND konto_id = $2', [P.uuid(req.params.id, 'id'), k.id]);
+    res.status(r.rowCount ? 200 : 404).json({ ok: r.rowCount === 1 });
+  }));
+
+  api.delete('/geraete/:id', asynchron(async (req, res) => {
+    const k = await mussKonto(req, res);
+    if (!k) return;
+    const id = P.uuid(req.params.id, 'id');
+    const geloescht = await transaktion(pool, async (db) => {
+      await db.query('UPDATE geraet SET freigegeben_von = NULL WHERE freigegeben_von = $1', [id]);
+      const r = await db.query('DELETE FROM geraet WHERE id = $1 AND konto_id = $2 RETURNING art, name', [id, k.id]);
+      if (r.rowCount) await protokoll(db, k.id, 'geraet_entfernt', { geraet: id }, { art: r.rows[0].art, name: r.rows[0].name });
+      return r.rowCount;
+    });
+    res.status(geloescht ? 200 : 404).json({ ok: geloescht === 1 });
+  }));
+
+  // ───── Tresore ─────
+  api.get('/tresore', asynchron(async (req, res) => {
+    const k = await mussKonto(req, res);
+    if (!k) return;
+    const { rows } = await pool.query(
+      `SELECT t.id, t.art, t.name_umschlag, t.schluessel_version, t.ad_gruppe,
+              m.rolle, m.status, m.zugang_versiegelt, m.zugang_signatur, m.zugang_von, m.schluessel_version AS zugang_version
+         FROM mitglied m JOIN tresor t ON t.id = m.tresor_id
+        WHERE m.konto_id = $1 ORDER BY t.art <> 'persoenlich', t.erstellt`,
+      [k.id],
+    );
+    res.json({
+      tresore: rows.map((r) => ({
+        id: r.id,
+        art: r.art,
+        name: b64(r.name_umschlag),
+        schluesselVersion: r.schluessel_version,
+        adGruppe: r.ad_gruppe,
+        rolle: r.rolle,
+        status: r.status,
+        zugang: r.status === 'aktiv'
+          ? { versiegelt: b64(r.zugang_versiegelt), signatur: b64(r.zugang_signatur), vonKonto: r.zugang_von, version: r.zugang_version }
+          : null,
+      })),
+    });
+  }));
+
+  /** Mitgliedschaft prüfen; liefert { konto, tresor, rolle } oder antwortet selbst. */
+  async function mitglied(req, res, db = pool, { schreiben = false } = {}) {
+    const k = await mussKonto(req, res, db);
+    if (!k) return null;
+    const tresorId = P.uuid(req.params.tresor, 'tresor');
+    const { rows } = await db.query(
+      `SELECT t.id, t.schluessel_version, m.rolle, m.status FROM tresor t
+         JOIN mitglied m ON m.tresor_id = t.id AND m.konto_id = $2 WHERE t.id = $1`,
+      [tresorId, k.id],
+    );
+    const m = rows[0];
+    if (!m || m.status !== 'aktiv') {
+      res.status(404).json({ fehler: 'unbekannt' });
+      return null;
+    }
+    if (schreiben && m.rolle === 'lesen') {
+      res.status(403).json({ fehler: 'nur_lesen' });
+      return null;
+    }
+    return { konto: k, tresorId, schluesselVersion: m.schluessel_version, rolle: m.rolle };
+  }
+
+  const eintragJson = (e) => ({
+    id: e.id,
+    umschlag: b64(e.umschlag),
+    schluesselVersion: e.schluessel_version,
+    version: e.version,
+    aenderung: Number(e.aenderung),
+    erstellt: e.erstellt,
+    geaendert: e.geaendert,
+    geaendertVon: e.geaendert_von,
+    geloescht: e.geloescht,
+  });
+
+  // Sync: alle Einträge, die sich seit «seit» (Änderungszähler) geändert haben – auch gelöschte.
+  api.get('/tresore/:tresor/eintraege', asynchron(async (req, res) => {
+    const m = await mitglied(req, res);
+    if (!m) return;
+    const seit = req.query.seit === undefined ? 0 : Number(req.query.seit);
+    if (!Number.isSafeInteger(seit) || seit < 0) throw new P.EingabeFehler('seit');
+    const { rows } = await pool.query(
+      'SELECT * FROM eintrag WHERE tresor_id = $1 AND aenderung > $2 ORDER BY aenderung',
+      [m.tresorId, seit],
+    );
+    const { rows: [z] } = await pool.query(
+      'SELECT COALESCE(max(aenderung), 0) AS stand FROM eintrag WHERE tresor_id = $1', [m.tresorId]);
+    res.json({ eintraege: rows.map(eintragJson), stand: Math.max(Number(z.stand), seit) });
+  }));
+
+  const MAX_EINTRAG = 64 * 1024;
+
+  api.post('/tresore/:tresor/eintraege', asynchron(async (req, res) => {
+    const b = req.body || {};
+    const id = P.uuid(b.id, 'id');
+    const umschlag = P.umschlag(b.umschlag, 'umschlag', MAX_EINTRAG);
+    const sv = P.ganzzahl(b.schluesselVersion, 'schluesselVersion', { min: 1 });
+    const antwort = await transaktion(pool, async (db) => {
+      const m = await mitglied(req, res, db, { schreiben: true });
+      if (!m) return null;
+      if (sv !== m.schluesselVersion) return { status: 409, body: { fehler: 'schluessel_veraltet', schluesselVersion: m.schluesselVersion } };
+      const r = await db.query(
+        `INSERT INTO eintrag (id, tresor_id, umschlag, schluessel_version, geaendert_von)
+         VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING RETURNING *`,
+        [id, m.tresorId, umschlag, sv, m.konto.id],
+      );
+      if (!r.rowCount) return { status: 409, body: { fehler: 'id_vergeben' } };
+      await protokoll(db, m.konto.id, 'eintrag_angelegt', { tresor: m.tresorId, eintrag: id }, { groesse: umschlag.length });
+      return { status: 201, body: eintragJson(r.rows[0]) };
+    });
+    if (antwort) res.status(antwort.status).json(antwort.body);
+  }));
+
+  /**
+   * Ändern mit Versionsprüfung. Passt «basisVersion» nicht mehr (jemand war
+   * schneller), antwortet der Server 409 mit dem aktuellen Stand; der Client
+   * legt seine Fassung dann als Kopie an (Konzept: «die erste Änderung gewinnt»).
+   */
+  api.put('/tresore/:tresor/eintraege/:id', asynchron(async (req, res) => {
+    const b = req.body || {};
+    const id = P.uuid(req.params.id, 'id');
+    const umschlag = P.umschlag(b.umschlag, 'umschlag', MAX_EINTRAG);
+    const sv = P.ganzzahl(b.schluesselVersion, 'schluesselVersion', { min: 1 });
+    const basis = P.ganzzahl(b.basisVersion, 'basisVersion', { min: 1 });
+    const antwort = await transaktion(pool, async (db) => {
+      const m = await mitglied(req, res, db, { schreiben: true });
+      if (!m) return null;
+      if (sv !== m.schluesselVersion) return { status: 409, body: { fehler: 'schluessel_veraltet', schluesselVersion: m.schluesselVersion } };
+      const { rows: [alt] } = await db.query('SELECT * FROM eintrag WHERE id = $1 AND tresor_id = $2 FOR UPDATE', [id, m.tresorId]);
+      if (!alt) return { status: 404, body: { fehler: 'unbekannt' } };
+      if (alt.version !== basis) return { status: 409, body: { fehler: 'konflikt', aktuell: eintragJson(alt) } };
+      if (alt.geloescht) return { status: 409, body: { fehler: 'geloescht', aktuell: eintragJson(alt) } };
+      const { rows: [neu] } = await db.query(
+        `UPDATE eintrag SET umschlag=$3, schluessel_version=$4, version=version+1, aenderung=nextval('aenderung_seq'),
+                geaendert=now(), geaendert_von=$5 WHERE id=$1 AND tresor_id=$2 RETURNING *`,
+        [id, m.tresorId, umschlag, sv, m.konto.id],
+      );
+      await protokoll(db, m.konto.id, 'eintrag_geaendert', { tresor: m.tresorId, eintrag: id }, { version: neu.version });
+      return { status: 200, body: eintragJson(neu) };
+    });
+    if (antwort) res.status(antwort.status).json(antwort.body);
+  }));
+
+  /** Papierkorb hinein/heraus; ebenfalls mit Versionsprüfung. */
+  function papierkorb(geloescht) {
+    return asynchron(async (req, res) => {
+      const id = P.uuid(req.params.id, 'id');
+      const basis = P.ganzzahl(Number(req.query.basisVersion ?? req.body?.basisVersion), 'basisVersion', { min: 1 });
+      const antwort = await transaktion(pool, async (db) => {
+        const m = await mitglied(req, res, db, { schreiben: true });
+        if (!m) return null;
+        const { rows: [alt] } = await db.query('SELECT * FROM eintrag WHERE id = $1 AND tresor_id = $2 FOR UPDATE', [id, m.tresorId]);
+        if (!alt) return { status: 404, body: { fehler: 'unbekannt' } };
+        if (alt.version !== basis) return { status: 409, body: { fehler: 'konflikt', aktuell: eintragJson(alt) } };
+        const { rows: [neu] } = await db.query(
+          `UPDATE eintrag SET geloescht=${geloescht ? 'now()' : 'NULL'}, version=version+1, aenderung=nextval('aenderung_seq'),
+                  geaendert=now(), geaendert_von=$3 WHERE id=$1 AND tresor_id=$2 RETURNING *`,
+          [id, m.tresorId, m.konto.id],
+        );
+        await protokoll(db, m.konto.id, geloescht ? 'eintrag_geloescht' : 'eintrag_wiederhergestellt', { tresor: m.tresorId, eintrag: id });
+        return { status: 200, body: eintragJson(neu) };
+      });
+      if (antwort) res.status(antwort.status).json(antwort.body);
+    });
+  }
+  api.delete('/tresore/:tresor/eintraege/:id', papierkorb(true));
+  api.post('/tresore/:tresor/eintraege/:id/wiederherstellen', papierkorb(false));
+
+  // ───── Protokoll ─────
+  api.get('/protokoll', asynchron(async (req, res) => {
+    const k = await mussKonto(req, res);
+    if (!k) return;
+    const { rows } = await pool.query(
+      'SELECT zeit, aktion, tresor_id, eintrag_id, geraet_id, details FROM protokoll WHERE konto_id = $1 ORDER BY id DESC LIMIT 200',
+      [k.id],
+    );
+    res.json({
+      protokoll: rows.map((r) => ({ zeit: r.zeit, aktion: r.aktion, tresorId: r.tresor_id, eintragId: r.eintrag_id, geraetId: r.geraet_id, details: r.details })),
+    });
+  }));
+
+  api.use((req, res) => res.status(404).json({ fehler: 'unbekannt' }));
+
+  // eslint-disable-next-line no-unused-vars
+  api.use((err, req, res, next) => {
+    if (err instanceof P.EingabeFehler) return res.status(400).json({ fehler: 'eingabe', feld: err.feld, grund: err.grund });
+    if (err.type === 'entity.too.large') return res.status(413).json({ fehler: 'zu_gross' });
+    if (err.type === 'entity.parse.failed') return res.status(400).json({ fehler: 'kein_json' });
+    protokollFehler(err);
+    res.status(500).json({ fehler: 'server' });
+  });
+
+  app.use('/api/v1', api);
+
+  // ───── Web-Oberfläche ─────
+  if (config.web && fs.existsSync(path.join(config.web, 'index.html'))) {
+    app.use(express.static(config.web, {
+      index: 'index.html',
+      setHeaders(res, datei) {
+        // index.html und Bootstrap nie cachen, damit Updates sofort greifen.
+        const name = path.basename(datei);
+        if (['index.html', 'flutter_bootstrap.js', 'flutter_service_worker.js', 'version.json'].includes(name)) {
+          res.set('Cache-Control', 'no-cache');
+        }
+        if (name.endsWith('.wasm')) res.type('application/wasm');
+      },
+    }));
+    // Rücksprung von authentik und andere Pfade der App → index.html
+    app.get(/^\/(?!api\/).*/, (req, res) => {
+      res.set('Cache-Control', 'no-cache');
+      res.sendFile(path.join(config.web, 'index.html'));
+    });
+  }
+  return app;
+}
+
+module.exports = { erstellen, cspFuer };

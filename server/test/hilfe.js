@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Testumgebung: echte PostgreSQL (embedded-postgres), eigenes OIDC-Schlüsselpaar,
+// App auf zufälligem Port.
+'use strict';
+const os = require('node:os');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+const ISSUER = 'https://authentik.test/application/o/passwort/';
+
+async function umgebung() {
+  const { default: EmbeddedPostgres } = await import('embedded-postgres');
+  const { generateKeyPair, exportJWK, createLocalJWKSet, SignJWT } = await import('jose');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pw-pg-'));
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const pg = new EmbeddedPostgres({ databaseDir: dir, user: 'postgres', password: 'test', port, persistent: false, onLog: () => {} });
+  await pg.initialise();
+  await pg.start();
+  await pg.createDatabase('passwort');
+
+  const db = require('../lib/db');
+  const config = require('../lib/config').lesen({
+    DATABASE_URL: `postgres://postgres:test@localhost:${port}/passwort`,
+    OIDC_ISSUER: ISSUER,
+    OIDC_CLIENT_ID: 'passwort',
+    WEB_VERZEICHNIS: '',
+  });
+  const pool = db.pool(config.datenbank);
+  await db.migrieren(pool);
+
+  const { privateKey, publicKey } = await generateKeyPair('RS256');
+  const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256' };
+  const { pruefer } = require('../lib/auth');
+  const pruefen = pruefer(config.oidc, { jwks: createLocalJWKSet({ keys: [jwk] }) });
+
+  async function token(sub, { aud = 'passwort', iss = ISSUER, ablauf = '5m', name = `Person ${sub}` } = {}) {
+    return new SignJWT({ name, email: `${sub}@test`, azp: aud })
+      .setProtectedHeader({ alg: 'RS256', kid: 'test' })
+      .setIssuer(iss).setAudience(aud).setSubject(sub).setIssuedAt().setExpirationTime(ablauf)
+      .sign(privateKey);
+  }
+
+  const { erstellen } = require('../lib/app');
+  const app = erstellen({ pool, config, pruefen, protokollFehler: () => {} });
+  const server = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
+  const basis = `http://127.0.0.1:${server.address().port}/api/v1`;
+
+  /** Kleiner Client für eine angemeldete Person. */
+  async function als(sub) {
+    const t = await token(sub);
+    const anfrage = async (methode, pfad, body) => {
+      const r = await fetch(basis + pfad, {
+        method: methode,
+        headers: { authorization: `Bearer ${t}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const text = await r.text();
+      return { status: r.status, body: text ? JSON.parse(text) : null, headers: r.headers };
+    };
+    return {
+      get: (p) => anfrage('GET', p),
+      post: (p, b) => anfrage('POST', p, b ?? {}),
+      put: (p, b) => anfrage('PUT', p, b),
+      del: (p) => anfrage('DELETE', p),
+    };
+  }
+
+  async function ende() {
+    await new Promise((r) => server.close(r));
+    await pool.end();
+    await pg.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  return { basis, pool, token, als, ende, config };
+}
+
+const uuid = () => crypto.randomUUID();
+
+module.exports = { umgebung, uuid, ISSUER };

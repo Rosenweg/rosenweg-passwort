@@ -1,0 +1,83 @@
+# Prüft nur die Teile, die sich geändert haben (CI-Minuten sparen):
+#   krypto/**        → dart analyze + dart test (Testvektoren)
+#   server/**, krypto/test/testvektoren.json → npm test (API gegen PostgreSQL, Vektoren mit libsodium.js)
+#   app/**, krypto/lib/** → flutter analyze + Web-Build
+# Runner: nur von GitHub gehostete.
+name: Prüfen
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: pruefen-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  aenderungen:
+    runs-on: ubuntu-latest
+    outputs:
+      krypto: ${{ steps.f.outputs.krypto }}
+      server: ${{ steps.f.outputs.server }}
+      app: ${{ steps.f.outputs.app }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: f
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            krypto:
+              - 'krypto/**'
+              - '.github/workflows/pruefen.yml'
+            server:
+              - 'server/**'
+              - 'krypto/test/testvektoren.json'
+              - '.github/workflows/pruefen.yml'
+            app:
+              - 'app/**'
+              - 'krypto/lib/**'
+              - 'krypto/pubspec.*'
+              - '.github/workflows/pruefen.yml'
+
+  krypto:
+    needs: aenderungen
+    if: needs.aenderungen.outputs.krypto == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: krypto } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dart-lang/setup-dart@v1
+        with: { sdk: 3.14.3 }
+      - run: dart pub get
+      - run: dart analyze --fatal-infos
+      - run: dart test
+
+  server:
+    needs: aenderungen
+    if: needs.aenderungen.outputs.server == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: server } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm, cache-dependency-path: server/package-lock.json }
+      - run: npm ci
+      - run: npm test
+
+  app:
+    needs: aenderungen
+    if: needs.aenderungen.outputs.app == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: app } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: 3.50.3, channel: stable, cache: true }
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter build web --release --no-web-resources-cdn --no-source-maps
