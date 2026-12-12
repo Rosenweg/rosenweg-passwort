@@ -1,0 +1,14 @@
+name: passwort_krypto
+description: Krypto-Schicht des Rosenweg-Passwortmanagers (nur libsodium).
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.9.0
+
+dependencies:
+  sodium: any
+
+dev_dependencies:
+  test: any
+  lints: any
