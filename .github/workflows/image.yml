@@ -1,0 +1,46 @@
+# Baut das Container-Image und legt es in GHCR ab:
+#   ghcr.io/rosenweg/rosenweg-passwort:latest und :<sha>
+# Nur auf main und nur, wenn sich etwas am Image ändert. Ausrollen bleibt ein
+# eigener Schritt von Hand (betrieb/AUSROLLEN.md).
+name: Image
+
+on:
+  push:
+    branches: [main]
+    paths: [app/**, krypto/**, server/**, Dockerfile, .dockerignore, .github/workflows/image.yml]
+  workflow_dispatch:
+
+# Ein neuer Push bricht den laufenden Bau ab; so überschreibt nie ein älterer
+# Stand :latest.
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  bauen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/rosenweg/rosenweg-passwort:latest
+            ghcr.io/rosenweg/rosenweg-passwort:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=GPL-3.0-or-later
