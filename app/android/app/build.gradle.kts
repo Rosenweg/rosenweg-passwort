@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "ch.rosenweg4303.rosenweg_passwort"
+    namespace = "ch.rosenweg4303.passwort"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -16,10 +16,10 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "ch.rosenweg4303.rosenweg_passwort"
+        applicationId = "ch.rosenweg4303.passwort"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        minSdk = 26 // Rosenweg-Apps: Android 8 bleibt unterstützt, nicht anheben
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)

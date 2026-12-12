@@ -13,7 +13,7 @@ RUN flutter pub get \
  && test -f build/web/sodium.js
 
 # ── Stufe 2: Laufzeit ──────────────────────────────────────────────────────
-FROM node:22-alpine
+FROM node:24-alpine
 ENV NODE_ENV=production
 WORKDIR /app
 COPY server/package.json server/package-lock.json ./

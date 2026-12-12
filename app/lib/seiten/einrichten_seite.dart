@@ -81,8 +81,14 @@ class _EinrichtenSeiteState extends State<EinrichtenSeite> {
               border: Border.all(color: Theme.of(context).colorScheme.outline, width: 2),
               borderRadius: BorderRadius.circular(8),
             ),
-            child: SelectableText(_code!, key: const Key('code'), textAlign: TextAlign.center,
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 20, letterSpacing: 1, fontWeight: FontWeight.bold)),
+            // Eigenes Label: SelectableText erscheint sonst nicht in den Bedienungshilfen.
+            child: Semantics(
+              label: 'Wiederherstellungscode: ${_code!}',
+              child: ExcludeSemantics(
+                child: SelectableText(_code!, key: const Key('code'), textAlign: TextAlign.center,
+                    style: const TextStyle(fontFamily: 'monospace', fontSize: 20, letterSpacing: 1, fontWeight: FontWeight.bold)),
+              ),
+            ),
           ),
           const SizedBox(height: 16),
           OutlinedButton.icon(

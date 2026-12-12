@@ -103,7 +103,13 @@ Future<void> _neuerCode(BuildContext context, TresorDienst d) async {
         content: Column(mainAxisSize: MainAxisSize.min, children: [
           const Text('Drucke ihn aus oder schreibe ihn ab. Der alte Code gilt nicht mehr.'),
           const SizedBox(height: 12),
-          SelectableText(code, key: const Key('neuer-code'), style: const TextStyle(fontFamily: 'monospace', fontSize: 18, fontWeight: FontWeight.bold)),
+          Semantics(
+            label: 'Neuer Wiederherstellungscode: $code',
+            child: ExcludeSemantics(
+              child: SelectableText(code, key: const Key('neuer-code'),
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 18, fontWeight: FontWeight.bold)),
+            ),
+          ),
         ]),
         actions: [
           TextButton(

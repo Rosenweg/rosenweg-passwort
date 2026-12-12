@@ -19,6 +19,7 @@ test('öffentlich: Gesundheit und Konfiguration, mit strengen Headern', async ()
   assert.match(csp, /default-src 'none'/);
   assert.match(csp, /script-src 'self' 'wasm-unsafe-eval'/);
   assert.match(csp, /frame-ancestors 'none'/);
+  assert.match(csp, /base-uri 'self'/);
   assert.doesNotMatch(csp, / 'unsafe-eval'/);
   assert.equal(r.headers.get('cache-control'), 'no-store');
   assert.equal((await fetch(`${u.basis}/gesundheit`)).status, 200);

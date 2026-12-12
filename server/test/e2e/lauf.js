@@ -14,7 +14,7 @@ const os = require('node:os');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright');
+const { chromium } = (() => { try { return require('playwright'); } catch { return require('playwright-core'); } })();
 const attrappe = require('./oidc-attrappe');
 
 const WEB = path.resolve(__dirname, '..', '..', '..', 'app', 'build', 'web');
@@ -83,6 +83,9 @@ async function main() {
     await seite.keyboard.press('Control+A');
     await seite.keyboard.type(text);
   }
+  // Flutter legt Text als Textknoten oder (bei zusammengefassten Zeilen) als aria-label ab.
+  const textIn = (p) => (t) => p.getByText(t).or(p.getByLabel(t));
+  const text = textIn(seite);
   const sichtbar = (loc, timeout = 20000) => loc.first().waitFor({ state: 'visible', timeout });
   const PW = 'Geheim-E2E-Passwort-4303!';
 
@@ -98,24 +101,30 @@ async function main() {
     assert.ok(!seite.url().includes('code='), 'Code bleibt nicht in der Adresse');
     await bild('willkommen');
     await knopf('Tresor einrichten').click();
-    const codeText = seite.getByText(/^([0-9A-Z]{4}-){6}[0-9A-Z]{4}$/);
-    await sichtbar(codeText, 30000);
-    const code = (await codeText.first().textContent()).trim();
+    await sichtbar(knopf('Ich habe den Code aufbewahrt'), 30000);
+    // Code aus den Bedienungshilfen (Text oder aria-label) lesen
+    const code = await seite.evaluate(() => {
+      const muster = /([0-9A-Z]{4}-){6}[0-9A-Z]{4}/;
+      const texte = [document.body.innerText, ...[...document.querySelectorAll('[aria-label]')].map((e) => e.getAttribute('aria-label'))];
+      for (const t of texte) { const m = muster.exec(t || ''); if (m) return m[0]; }
+      return null;
+    });
+    assert.ok(code, 'Code in den Bedienungshilfen sichtbar');
     await bild('code');
     await knopf('Ich habe den Code aufbewahrt').click();
     const gruppen = code.split('-');
     await tippen('Gruppe 2', 'XXXX');
     await tippen('Gruppe 6', gruppen[5]);
     await knopf('Fertig').click();
-    await sichtbar(seite.getByText('Das passt nicht zum Code'));
+    await sichtbar(text('Das passt nicht zum Code'));
     await tippen('Gruppe 2', gruppen[1].toLowerCase());
     await knopf('Fertig').click();
-    await sichtbar(seite.getByText('Noch keine Einträge'), 30000);
+    await sichtbar(text('Noch keine Einträge'), 30000);
     await bild('tresor-leer');
 
     // 3. Passkey einrichten (virtueller Authenticator mit PRF)
     await knopf('Einrichten').click();
-    await sichtbar(seite.getByText('Passkey eingerichtet'), 30000);
+    await sichtbar(text('Passkey eingerichtet'), 30000);
 
     // 4. Eintrag anlegen
     await knopf('Neuer Eintrag').click();
@@ -125,26 +134,26 @@ async function main() {
     await tippen('Adresse(n)', 'https://bank.example');
     await bild('eintrag-neu');
     await knopf('Speichern').click();
-    await sichtbar(seite.getByText('Rosenweg Bank'));
+    await sichtbar(text('Rosenweg Bank'));
     await knopf('Neuer Eintrag').click();
     await tippen('Titel', 'WLAN Haus');
     await tippen('Passwort', 'wlan-passwort');
     await knopf('Speichern').click();
-    await sichtbar(seite.getByText('WLAN Haus'));
+    await sichtbar(text('WLAN Haus'));
     await bild('tresor-zwei');
 
     // Suche im Client
     await tippen('Suchen (Titel, Benutzer, Adresse, Notiz)', 'bank');
     await seite.waitForTimeout(500);
-    assert.equal(await seite.getByText('WLAN Haus').count(), 0, 'Suche filtert');
-    await sichtbar(seite.getByText('Rosenweg Bank'));
+    assert.equal(await text('WLAN Haus').count(), 0, 'Suche filtert');
+    await sichtbar(text('Rosenweg Bank'));
 
     // 5. Sperren und mit Passkey entsperren
     await knopf('Sperren').click();
     await sichtbar(knopf('Mit Passkey entsperren'));
     await bild('gesperrt');
     await knopf('Mit Passkey entsperren').click();
-    await sichtbar(seite.getByText('Rosenweg Bank'), 30000);
+    await sichtbar(text('Rosenweg Bank'), 30000);
 
     // 6. Neu laden: Schlüssel weg, wieder anmelden, mit Code entsperren
     await seite.reload();
@@ -154,29 +163,61 @@ async function main() {
     await knopf('Wiederherstellungscode verwenden').click();
     await tippen('Wiederherstellungscode', code.replace(/-/g, ' ').toLowerCase().replace(/^./, 'X'));
     await knopf('Entsperren').click();
-    await sichtbar(seite.getByText(/Tippfehler|passt nicht/), 30000);
+    await sichtbar(text(/Tippfehler|passt nicht/), 30000);
     await tippen('Wiederherstellungscode', code);
     await knopf('Entsperren').click();
-    await sichtbar(seite.getByText('Rosenweg Bank'), 30000);
+    await sichtbar(text('Rosenweg Bank'), 30000);
+
+    // 6b. Konflikt: zweites Fenster ändert denselben Eintrag gleichzeitig
+    const seite2 = await kontext.newPage();
+    const text2 = textIn(seite2);
+    seite2.on('console', (m) => { if (/Content.Security.Policy|Refused to/i.test(m.text())) verstoesse.push(m.text()); });
+    await seite2.goto(adresse);
+    await seite2.getByRole('button', { name: 'Mit Rosenweg-Konto anmelden' }).first().waitFor({ timeout: 60000 });
+    await seite2.getByRole('button', { name: 'Mit Rosenweg-Konto anmelden' }).click();
+    await seite2.getByRole('button', { name: 'Wiederherstellungscode verwenden' }).first().waitFor({ timeout: 30000 });
+    await seite2.getByRole('button', { name: 'Wiederherstellungscode verwenden' }).click();
+    await seite2.getByRole('textbox', { name: 'Wiederherstellungscode' }).click();
+    await seite2.keyboard.type(code);
+    await seite2.getByRole('button', { name: 'Entsperren' }).click();
+    await text2('WLAN Haus').first().waitFor({ timeout: 30000 });
+    await text2('WLAN Haus').first().click();          // Fenster 2 öffnet (Version 1)
+    await seite.bringToFront();
+    await text('WLAN Haus').first().click();           // Fenster 1 ändert → Version 2
+    await tippen('Notiz', 'aus Fenster 1');
+    await knopf('Speichern').click();
+    await sichtbar(text('Gespeichert'));
+    await seite2.bringToFront();
+    await seite2.getByRole('textbox', { name: 'Notiz' }).click();
+    await seite2.keyboard.type('aus Fenster 2');
+    await seite2.getByRole('button', { name: 'Speichern' }).click();
+    await text2('Gleichzeitig geändert').first().waitFor({ timeout: 20000 });
+    await seite2.screenshot({ path: path.join(BILDER, 'konflikt.png') });
+    await seite2.getByRole('button', { name: 'Verstanden' }).click();
+    await text2('WLAN Haus (Konflikt-Kopie)').first().waitFor({ timeout: 20000 });
+    await seite2.close();
+    await seite.bringToFront();
+    await knopf('Aktualisieren').click();
+    await sichtbar(text('WLAN Haus (Konflikt-Kopie)'));
 
     // 7. Ändern (Passwort-Verlauf) und Papierkorb
-    await seite.getByText('Rosenweg Bank').first().click();
+    await text('Rosenweg Bank').first().click();
     await tippen('Passwort', 'Neues-Passwort-2');
     await knopf('Speichern').click();
-    await sichtbar(seite.getByText('Gespeichert'));
-    await seite.getByText('Rosenweg Bank').first().click();
-    await sichtbar(seite.getByText('Frühere Passwörter (1)'));
+    await sichtbar(text('Gespeichert'));
+    await text('Rosenweg Bank').first().click();
+    await sichtbar(text('Frühere Passwörter (1)'));
     await bild('eintrag-verlauf');
     await knopf('In den Papierkorb').first().click();
     await seite.getByRole('button', { name: 'In den Papierkorb' }).last().click();
     await seite.waitForTimeout(800);
-    assert.equal(await seite.getByText('Rosenweg Bank').count(), 0, 'im Papierkorb');
+    assert.equal(await text('Rosenweg Bank').count(), 0, 'im Papierkorb');
     await knopf('Papierkorb').click();
-    await sichtbar(seite.getByText('Rosenweg Bank'));
+    await sichtbar(text('Rosenweg Bank'));
     await bild('papierkorb');
     await knopf('Wiederherstellen').click();
     await knopf('Zurück zum Tresor').click();
-    await sichtbar(seite.getByText('Rosenweg Bank'));
+    await sichtbar(text('Rosenweg Bank'));
 
     // 8. Server-Seite: kein Klartext, Versionen
     for (const t of ['konto', 'geraet', 'tresor', 'mitglied', 'eintrag', 'protokoll']) {
@@ -186,8 +227,9 @@ async function main() {
         assert.ok(!alles.includes(w), `Klartext «${w}» in ${t}`);
       }
     }
-    const { rows: [e] } = await pool.query("SELECT max(version) AS v FROM eintrag");
+    const { rows: [e] } = await pool.query("SELECT max(version) AS v, count(*) AS n FROM eintrag");
     assert.equal(e.v, 4, 'angelegt, geändert, gelöscht, wiederhergestellt');
+    assert.equal(Number(e.n), 3, 'zwei Einträge und eine Konflikt-Kopie');
     const { rows: g } = await pool.query("SELECT art FROM geraet");
     assert.deepEqual(g.map((x) => x.art), ['passkey']);
 
