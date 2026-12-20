@@ -28,6 +28,9 @@ function entsperrenNonce(geraetId, zufall) {
   return crypto.createHash('sha256').update(`rwpw1|konto-entsperren|${geraetId}|${zufall}`).digest('base64url');
 }
 
+/** Zusätzliche Sekunden, die eine verbrauchte nonce gemerkt bleibt (Uhren-Spielraum). */
+const NONCE_SPIELRAUM_S = 120;
+
 /** Höchstens so viele offene Freigabe-Anfragen je Konto. */
 const MAX_OFFENE_FREIGABEN = 5;
 
@@ -53,15 +56,26 @@ function einbinden(api, h) {
     const { rows: [g] } = await db.query(
       "SELECT id, server_haelfte FROM geraet WHERE id = $1 AND konto_id = $2 AND art = 'konto' FOR UPDATE", [id, k.id]);
     if (!g) return antwort(404, { fehler: 'unbekannt' });
+    const nonce = entsperrenNonce(id, zufall);
     let authTime;
     try {
       ({ authTime } = await pruefen.idToken(idToken, {
-        sub: req.nutzer.sub, nonce: entsperrenNonce(id, zufall), hoechstensSekunden: config.kontoFrischSekunden,
+        sub: req.nutzer.sub, nonce, hoechstensSekunden: config.kontoFrischSekunden,
       }));
     } catch (e) {
       if (!(e instanceof AnmeldeFehler)) throw e;
       return antwort(403, { fehler: 'frische_anmeldung', grund: e.message });
     }
+    // Wiederholungsschutz: jede nonce (und damit jedes ID-Token) nur einmal.
+    // Merken bis auth_time + Frische (+ Uhren-Spielraum), danach wäre das
+    // Token ohnehin abgelehnt.
+    await db.query('DELETE FROM konto_nonce WHERE ablauf <= now()');
+    const { rowCount: neu } = await db.query(
+      `INSERT INTO konto_nonce (nonce_hash, ablauf)
+       VALUES ($1, to_timestamp($2) + make_interval(secs => $3))
+       ON CONFLICT (nonce_hash) DO NOTHING`,
+      [crypto.createHash('sha256').update(nonce).digest(), authTime, config.kontoFrischSekunden + NONCE_SPIELRAUM_S]);
+    if (!neu) return antwort(403, { fehler: 'frische_anmeldung', grund: 'schon_verwendet' });
     await db.query('UPDATE geraet SET zuletzt_gesehen = now() WHERE id = $1', [id]);
     await protokoll(db, k.id, 'konto_entsperrt', { geraet: id }, { anmeldung: new Date(authTime * 1000).toISOString() });
     return antwort(200, { serverHaelfte: b64(g.server_haelfte) });

@@ -39,3 +39,12 @@ CREATE TABLE freigabe (
   CHECK (versiegelt IS NULL OR box_public IS NOT NULL)
 );
 CREATE INDEX freigabe_konto ON freigabe (konto_id, ablauf);
+
+-- Wiederholungsschutz: Jede Anmeldung zum Entsperren (nonce, gebunden an
+-- Gerät und Zufall) gilt nur einmal. Der Server merkt sich den Hash der nonce,
+-- bis das ID-Token sowieso nicht mehr frisch wäre, und räumt danach auf.
+CREATE TABLE konto_nonce (
+  nonce_hash        bytea PRIMARY KEY CHECK (length(nonce_hash) = 32),
+  ablauf            timestamptz NOT NULL
+);
+CREATE INDEX konto_nonce_ablauf ON konto_nonce (ablauf);

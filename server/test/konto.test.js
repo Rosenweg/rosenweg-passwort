@@ -172,6 +172,54 @@ test('Entsperren: Frische einstellbar (KONTO_FRISCH_S)', async () => {
   }
 });
 
+test('Entsperren: jedes ID-Token (jede nonce) gilt nur einmal, gemerkt bis zum Ablauf der Frische', async () => {
+  const { c, api } = await eingerichtet('wiederholung');
+  const h = huelle(c);
+  assert.equal((await api.post('/geraete', h.body)).status, 201);
+  const pfad = `/geraete/${h.geraetId}/entsperren`;
+  const zufall = zufallText();
+  const nonce = entsperrenNonce(h.geraetId, zufall);
+  const jetzt = Math.floor(Date.now() / 1000);
+  const hash = crypto.createHash('sha256').update(nonce).digest();
+
+  // abgelehnte Versuche verbrauchen die nonce nicht
+  let r = await api.post(pfad, { idToken: await u.idToken('wiederholung', { nonce, authTime: jetzt - 700 }), zufall });
+  assert.deepEqual([r.status, r.body.grund], [403, 'nicht_frisch']);
+  const { rows: vorher } = await u.pool.query('SELECT 1 FROM konto_nonce WHERE nonce_hash = $1', [hash]);
+  assert.equal(vorher.length, 0);
+
+  const idToken = await u.idToken('wiederholung', { nonce, authTime: jetzt - 100 });
+  r = await api.post(pfad, { idToken, zufall });
+  assert.equal(r.status, 200);
+  // dasselbe Token nochmals: abgelehnt, auch ein anderes Token mit derselben nonce
+  r = await api.post(pfad, { idToken, zufall });
+  assert.deepEqual([r.status, r.body.fehler, r.body.grund], [403, 'frische_anmeldung', 'schon_verwendet']);
+  r = await api.post(pfad, { idToken: await u.idToken('wiederholung', { nonce }), zufall });
+  assert.deepEqual([r.status, r.body.grund], [403, 'schon_verwendet']);
+  // gleichzeitig zweimal: genau einer kommt durch
+  const z2 = zufallText();
+  const t2 = await u.idToken('wiederholung', { nonce: entsperrenNonce(h.geraetId, z2) });
+  const beide = await Promise.all([api.post(pfad, { idToken: t2, zufall: z2 }), api.post(pfad, { idToken: t2, zufall: z2 })]);
+  assert.deepEqual(beide.map((x) => x.status).sort(), [200, 403]);
+  // neue Anmeldung (neuer Zufall) geht wieder
+  const z3 = zufallText();
+  r = await api.post(pfad, { idToken: await u.idToken('wiederholung', { nonce: entsperrenNonce(h.geraetId, z3) }), zufall: z3 });
+  assert.equal(r.status, 200);
+  // nur der Hash der nonce liegt in der Datenbank, gemerkt bis auth_time + Frische + Spielraum
+  const { rows: [n] } = await u.pool.query('SELECT extract(epoch FROM ablauf)::float8 AS ablauf FROM konto_nonce WHERE nonce_hash = $1', [hash]);
+  assert.ok(n, 'nonce gemerkt');
+  assert.ok(Math.abs(n.ablauf - (jetzt - 100 + u.config.kontoFrischSekunden + 120)) < 5, `Ablauf ${n.ablauf}`);
+  const { rows: alle } = await u.pool.query('SELECT nonce_hash FROM konto_nonce');
+  assert.ok(!JSON.stringify(alle).includes(nonce));
+  // Aufräumen: abgelaufene Einträge verschwinden beim nächsten Entsperren
+  await u.pool.query("UPDATE konto_nonce SET ablauf = now() - interval '1 second' WHERE nonce_hash = $1", [hash]);
+  const z4 = zufallText();
+  r = await api.post(pfad, { idToken: await u.idToken('wiederholung', { nonce: entsperrenNonce(h.geraetId, z4) }), zufall: z4 });
+  assert.equal(r.status, 200);
+  const { rows: weg } = await u.pool.query('SELECT 1 FROM konto_nonce WHERE nonce_hash = $1', [hash]);
+  assert.equal(weg.length, 0);
+});
+
 test('Freigabe: neues Gerät ↔ offenes Gerät, der Server leitet nur weiter', async () => {
   const { c, api: offen } = await eingerichtet('cleo');
   const neu = await u.als('cleo'); // zweite Sitzung derselben Person
