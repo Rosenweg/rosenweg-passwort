@@ -12,6 +12,7 @@ const P = require('./pruefen');
 const { middleware } = require('./auth');
 const gruppen = require('./gruppen');
 const dienst = require('./dienst');
+const kontoEntsperren = require('./konto');
 
 const b64 = (b) => (b ? Buffer.from(b).toString('base64') : null);
 
@@ -74,7 +75,11 @@ function erstellen({ pool, config, pruefen, abgleich = null, protokollFehler = c
   });
 
   api.get('/konfiguration', (req, res) => {
-    res.json({ oidc: { issuer: config.oidc.issuer, clientId: config.oidc.clientId, scopes: config.oidc.scopes } });
+    res.json({
+      oidc: { issuer: config.oidc.issuer, clientId: config.oidc.clientId, scopes: config.oidc.scopes },
+      // Entsperren mit dem Rosenweg-Konto: so frisch muss die Anmeldung sein; so lange gilt eine Freigabe-Anfrage.
+      konto: { frischSekunden: config.kontoFrischSekunden, freigabeSekunden: config.freigabeSekunden },
+    });
   });
 
   // ───── ab hier angemeldet ─────
@@ -147,23 +152,30 @@ function erstellen({ pool, config, pruefen, abgleich = null, protokollFehler = c
     });
   }));
 
-  /** Gerät (oder Passkey) aus dem Body lesen und die Signatur des Kontos prüfen. */
-  function geraetLesen(g, kontoId, signPublic) {
+  /**
+   * Gerät (oder Passkey) aus dem Body lesen und die Signatur des Kontos prüfen.
+   * Art «konto» (Entsperren mit dem Rosenweg-Konto): «umschlag» ist die äussere
+   * Hülle (Formatbyte 1, AES-GCM mit dem Geräteschlüssel des Browsers), dazu die
+   * Serverhälfte (32 Byte), die der Server nur bei frischer Anmeldung herausgibt.
+   */
+  function geraetLesen(g, kontoId, signPublic, { konto = false } = {}) {
     const id = P.uuid(g.id, 'geraet.id');
     const art = g.art;
-    if (art !== 'app' && art !== 'passkey') throw new P.EingabeFehler('geraet.art');
-    const umschlag = P.umschlag(g.umschlag, 'geraet.umschlag', 1024);
+    if (art !== 'app' && art !== 'passkey' && !(konto && art === 'konto')) throw new P.EingabeFehler('geraet.art');
+    const umschlag = art === 'konto' ? P.bytes(g.umschlag, 'geraet.umschlag', { min: 1 + 12 + 16, max: 1024 }) : P.umschlag(g.umschlag, 'geraet.umschlag', 1024);
+    if (umschlag[0] !== 1) throw new P.EingabeFehler('geraet.umschlag', 'formatversion');
     const credentialId = art === 'passkey' ? P.bytes(g.credentialId, 'geraet.credentialId', { max: 1023 }) : null;
+    const serverHaelfte = art === 'konto' ? P.bytes(g.serverHaelfte, 'geraet.serverHaelfte', { genau: 32 }) : null;
     const signatur = P.bytes(g.signatur, 'geraet.signatur', { genau: 64 });
     const nachricht = P.signText('geraet-anmelden', [kontoId, id, art], umschlag, credentialId || Buffer.alloc(0));
     if (!P.signaturOk(signPublic, nachricht, signatur)) throw new P.EingabeFehler('geraet.signatur', 'signatur');
-    return { id, art, umschlag, credentialId, name: P.text(g.name ?? '', 'geraet.name', { max: 100 }) };
+    return { id, art, umschlag, credentialId, serverHaelfte, name: P.text(g.name ?? '', 'geraet.name', { max: 100 }) };
   }
 
   async function geraetSpeichern(db, kontoId, g) {
     await db.query(
-      'INSERT INTO geraet (id, konto_id, name, art, umschlag, credential_id) VALUES ($1,$2,$3,$4,$5,$6)',
-      [g.id, kontoId, g.name, g.art, g.umschlag, g.credentialId],
+      'INSERT INTO geraet (id, konto_id, name, art, umschlag, credential_id, server_haelfte) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+      [g.id, kontoId, g.name, g.art, g.umschlag, g.credentialId, g.serverHaelfte],
     );
     await protokoll(db, kontoId, 'geraet_angemeldet', { geraet: g.id }, { art: g.art, name: g.name });
   }
@@ -335,7 +347,7 @@ function erstellen({ pool, config, pruefen, abgleich = null, protokollFehler = c
   api.post('/geraete', asynchron(async (req, res) => {
     const k = await mussKonto(req, res);
     if (!k) return;
-    const g = geraetLesen(req.body || {}, k.id, k.sign_public);
+    const g = geraetLesen(req.body || {}, k.id, k.sign_public, { konto: true });
     await transaktion(pool, (db) => geraetSpeichern(db, k.id, g));
     res.status(201).json({ id: g.id });
   }));
@@ -558,6 +570,7 @@ function erstellen({ pool, config, pruefen, abgleich = null, protokollFehler = c
 
   gruppen.einbinden(api, { pool, asynchron, mussKonto, protokoll, istAdmin, abgleich, b64 });
   dienst.einbinden(api, { pool, asynchron, mussKonto, protokoll, istAdmin, b64, config, pruefen });
+  kontoEntsperren.einbinden(api, { pool, asynchron, mussKonto, protokoll, b64, config, pruefen });
 
   api.use((req, res) => res.status(404).json({ fehler: 'unbekannt' }));
 

@@ -109,6 +109,31 @@ test('Etappe 2: Schlüsselwechsel (Eintrag umschlüsseln, Name, Zugang Version 2
 // ───── Produktive JS-Krypto des Tresor-Dienstes (lib/krypto.js) gegen dieselben Vektoren ─────
 const KR = require('../lib/krypto');
 
+test('Konto-Hülle (innere Schicht mit der Serverhälfte)', async () => {
+  const s = await K.sodium();
+  const hv = v.kontoHuelle;
+  assert.equal(hv.aad, `rwpw1|konto-huelle|${v.konto.kontoId}|${hv.geraetId}`);
+  assert.equal(hv.geraetAad, `rwpw1|konto-huelle-geraet|${v.konto.kontoId}|${hv.geraetId}`);
+  assert.equal(hex(K.verschluesseln(s, h(hv.serverHaelfte), h(v.konto.geheimnis), Buffer.from(hv.aad), h(hv.nonce))), hv.innen);
+  assert.equal(hex(K.entschluesseln(s, h(hv.serverHaelfte), h(hv.innen), Buffer.from(hv.aad))), v.konto.geheimnis);
+});
+
+test('Freigabe: Kommitment, Prüfcode, Siegel', async () => {
+  const s = await K.sodium();
+  const f = v.freigabe;
+  const paar = s.crypto_box_seed_keypair(h(f.seed));
+  assert.equal(hex(paar.publicKey), f.boxPublic);
+  assert.equal(hex(s.crypto_generichash(32, K.verbinden(K.zusatzdaten('freigabe-kommitment', [f.freigabeId]), paar.publicKey))), f.kommitment);
+  const c = s.crypto_generichash(16, K.verbinden(K.zusatzdaten('freigabe-code', [f.freigabeId]), paar.publicKey, h(f.zufall)));
+  let n = 0n;
+  for (let j = 0; j < 5; j++) n = n * 256n + BigInt(c[j]);
+  const z = String(n % 1000000n).padStart(6, '0');
+  assert.equal(`${z.slice(0, 3)} ${z.slice(3)}`, f.code);
+  const inhalt = s.crypto_box_seal_open(h(f.versiegelt), paar.publicKey, paar.privateKey);
+  assert.equal(hex(inhalt), f.inhalt);
+  assert.equal(hex(K.verbinden([1], K.uuidBytes(f.freigabeId), K.uuidBytes(v.konto.kontoId), h(v.konto.geheimnis))), f.inhalt);
+});
+
 test('lib/krypto.js: Konto, Prüfcode, Code, Wiederherstellung', async () => {
   await KR.laden();
   const k = KR.kontoschluesselAus(h(v.konto.geheimnis));

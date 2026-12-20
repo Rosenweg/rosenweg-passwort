@@ -35,7 +35,8 @@ function pruefer(oidc, opt = {}) {
   }
 
   /**
-   * ID-Token einer frischen Anmeldung prüfen (Bestätigungen durch Admins):
+   * ID-Token einer frischen Anmeldung prüfen (Bestätigungen durch Admins,
+   * Entsperren mit dem Rosenweg-Konto):
    * Signatur, Aussteller, Empfänger = unser Client, Ablauf, auth_time und nonce.
    */
   async function idToken(token, { sub, nonce, hoechstensSekunden }) {
@@ -54,7 +55,7 @@ function pruefer(oidc, opt = {}) {
     }
     if (payload.sub !== sub) throw new AnmeldeFehler('andere_person');
     if (payload.nonce !== nonce) throw new AnmeldeFehler('nonce');
-    const authTime = Number(payload.auth_time);
+    const authTime = payload.auth_time == null ? NaN : Number(payload.auth_time);
     if (!Number.isFinite(authTime)) throw new AnmeldeFehler('ohne_auth_time');
     if (Date.now() / 1000 - authTime > hoechstensSekunden) throw new AnmeldeFehler('nicht_frisch');
     return { authTime };

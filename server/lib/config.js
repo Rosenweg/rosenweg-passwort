@@ -36,6 +36,10 @@ function lesen(env = process.env) {
     dienstTokenSha256: (env.TRESOR_DIENST_TOKEN_SHA256 || '').trim().toLowerCase(),
     // Bestätigungen durch Admins: so frisch muss die authentik-Anmeldung sein (Sekunden).
     frischeSekunden: env.BESTAETIGUNG_FRISCH_S === undefined ? 600 : Number(env.BESTAETIGUNG_FRISCH_S),
+    // Entsperren mit dem Rosenweg-Konto: so frisch muss die authentik-Anmeldung sein (Sekunden).
+    kontoFrischSekunden: env.KONTO_FRISCH_S === undefined ? 600 : Number(env.KONTO_FRISCH_S),
+    // Freigabe eines neuen Geräts durch ein offenes Gerät: so lange gilt eine Anfrage (Sekunden).
+    freigabeSekunden: env.FREIGABE_ABLAUF_S === undefined ? 600 : Number(env.FREIGABE_ABLAUF_S),
   };
 }
 
