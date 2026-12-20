@@ -9,10 +9,11 @@ Konzept: Claude-Doc [«Rosenweg-Passwortmanager – Konzept»](https://claude.ai
 
 - [Grundsätze](#grundsätze)
 - [Aufbau](#aufbau)
-- [Stand: Etappe 2 «Gruppen»](#stand-etappe-2-gruppen)
+- [Stand: Etappe 3a «Android»](#stand-etappe-3a-android)
 - [Gruppentresore](#gruppentresore)
 - [Verwaltete AD-Tresore (Tresor-Dienst)](#verwaltete-ad-tresore-tresor-dienst)
 - [Entsperren mit dem Rosenweg-Konto](#entsperren-mit-dem-rosenweg-konto)
+- [Android-App](#android-app)
 - [Krypto in Kürze](#krypto-in-kürze)
 - [API](#api)
 - [Datenbank](#datenbank)
@@ -24,7 +25,7 @@ Konzept: Claude-Doc [«Rosenweg-Passwortmanager – Konzept»](https://claude.ai
 ## Grundsätze
 
 - **Zero-Knowledge:** Ver- und entschlüsselt wird nur in den Clients. Server und Datenbank sehen IDs, Rollen, Zeiten und Grössen – nie Titel, Benutzernamen, Adressen oder Passwörter.
-- **Kein Masterpasswort:** angemeldet wird nur über authentik (OIDC). authentik allein öffnet aber nichts: Den Tresor öffnet eine **frische authentik-Anmeldung zusammen mit einem eingerichteten Gerät** (Konto-Hülle), ein Passkey mit PRF (Web), später der Geräteschlüssel der App oder der Wiederherstellungscode.
+- **Kein Masterpasswort:** angemeldet wird nur über authentik (OIDC). authentik allein öffnet aber nichts: Den Tresor öffnet eine **frische authentik-Anmeldung zusammen mit einem eingerichteten Gerät** (Konto-Hülle), ein Passkey mit PRF (Web), auf dem Handy der Geräteschlüssel hinter der Bildschirmsperre oder der Wiederherstellungscode.
 - **Nur libsodium**, keine eigenen Verfahren. Eine Krypto-Schicht in Dart für Web, Android und Desktop.
 - **Nichts Neues merken:** Den Wiederherstellungscode druckt man aus.
 
@@ -33,7 +34,7 @@ Konzept: Claude-Doc [«Rosenweg-Passwortmanager – Konzept»](https://claude.ai
 ```
 krypto/   Dart-Paket passwort_krypto: alle Krypto-Bausteine, feste Testvektoren
 server/   API-Server (Node.js, Express, PostgreSQL), liefert auch die Web-Oberfläche aus
-app/      Flutter-App (Web; Android/Desktop folgen in Etappe 3)
+app/      Flutter-App (Web und Android aus derselben Codebasis; Desktop folgt in Etappe 3c)
 docs/     krypto.md (Format), sicherheit.md (Bedrohungen, Grenzen)
 betrieb/  Ausrollen, Compose (Server; tresor-dienst/ für den Tresor-Dienst)
 ```
@@ -43,11 +44,16 @@ Browser (Flutter Web + libsodium.js)                passwort.rosenweg4303.ch (ei
   ├─ Anmeldung (PKCE) ──────────────► authentik      ├─ /api/v1   Node.js/Express
   ├─ Passkey (WebAuthn PRF, lokal)                   ├─ /         Web-Oberfläche, strenge CSP
   └─ nur Umschläge ─────────────────────────────────►└─ PostgreSQL (eigener Container)
+
+Android-App (Flutter, dieselbe Krypto-Schicht)
+  ├─ Anmeldung (PKCE, Custom Tab) ──► authentik
+  ├─ Geräteschlüssel im Keystore (Bildschirmsperre)
+  └─ nur Umschläge ─────────────────► passwort.rosenweg4303.ch/api/v1
 ```
 
 **Warum Node.js für den Server?** Das bestehende Rosenweg-Backend (`website/api`) ist Node.js mit Express und `pg`; Betrieb, Backup und Know-how sind dafür schon da. Der Server rechnet keine Krypto (nur Plausibilitätsprüfung von Ed25519-Signaturen mit `node:crypto`), darum braucht es hier keine Dart- oder Go-Laufzeit.
 
-## Stand: Etappe 2 «Gruppen»
+## Stand: Etappe 3a «Android»
 
 | Teil | Stand |
 |---|---|
@@ -61,8 +67,9 @@ Browser (Flutter Web + libsodium.js)                passwort.rosenweg4303.ch (ei
 | Dockerfile, Compose, Betrieb | ausgerollt (CT 152, `betrieb/AUSROLLEN.md`), tägliche Sicherung |
 | Verwaltete AD-Tresore mit Tresor-Dienst (eigener LXC), Bestätigung durch Admins mit frischer Anmeldung | fertig, **noch nicht ausgerollt** (Migration 003, `betrieb/AUSROLLEN.md` Abschnitt 9) |
 | Entsperren mit dem Rosenweg-Konto (Konto-Hülle je Browser), Freigabe neuer Geräte mit Prüfcode | fertig, **noch nicht ausgerollt** (Migration 004, `betrieb/AUSROLLEN.md` Abschnitt 10) |
+| Android-App: Anmeldung mit Rücksprung in die App, Geräteschlüssel im Keystore (Bildschirmsperre), Sperren im Hintergrund, Zwischenablage, `FLAG_SECURE`, Release nach /apps | fertig (Etappe 3a), **braucht eine zusätzliche Redirect-URI in authentik** (`betrieb/AUSROLLEN.md` Abschnitt 11) |
 
-Nicht in Etappe 2: Android mit Autofill, Desktop, geteilte Telefone, FCM/MQTT (Etappe 3); TOTP, Anhänge, Passkeys speichern, Passwort-Gesundheit (Etappe 4). Das Datenmodell ist dafür vorbereitet (`geraet.art = 'geteilt'`, `anhang`).
+Noch nicht: Autofill (3b), Desktop (3c), FCM/MQTT (3d), geteilte Telefone (3e), Play Store; TOTP, Anhänge, Passkeys speichern, Passwort-Gesundheit (Etappe 4). Das Datenmodell ist dafür vorbereitet (`geraet.art = 'geteilt'`, `anhang`).
 
 ## Gruppentresore
 
@@ -103,6 +110,18 @@ Für Passkey-Anbieter ohne PRF (z. B. Bitwarden), mit denen bisher nur der Wiede
 - **Geräteliste** unter Einstellungen → *Geräte und Passkeys*: Name, Art, zuletzt benutzt, Entfernen. Entfernen löscht die Serverhälfte.
 - **Neues Gerät:** Wiederherstellungscode **oder** *Von einem anderen Gerät freigeben lassen*: Das neue Gerät erzeugt ein kurzlebiges Schlüsselpaar, ein offenes Gerät sieht die Anfrage, beide zeigen einen 6-stelligen Prüfcode; nach dem Vergleich versiegelt das offene Gerät das Kontogeheimnis an das neue. Der Server leitet nur weiter. Anfragen laufen nach `FREIGABE_ABLAUF_S` (600 s) ab.
 - Format: [`docs/krypto.md`](docs/krypto.md#entsperren-mit-dem-rosenweg-konto-konto-hülle); was das für gestohlene Geräte, einen übernommenen Server oder authentik heisst: [`docs/sicherheit.md`](docs/sicherheit.md#entsperren-mit-dem-rosenweg-konto-konto-hülle-freigabe).
+
+## Android-App
+
+Dieselbe Flutter-Codebasis wie das Web (`app/`), Paket `ch.rosenweg4303.passwort`, ab Android 8 (`minSdk 26`).
+
+- **Anmelden:** authentik in einem Browser-Tab der App (Custom Tab), PKCE, derselbe Client `passwort`; zurück in die App über `ch.rosenweg4303.passwort.oidc:/anmeldung`. Das Refresh-Token liegt im sicheren Speicher (flutter_secure_storage), damit die App nach dem Start ohne Browser angemeldet ist – es öffnet allein keinen Tresor.
+- **Erstes Entsperren** mit dem Wiederherstellungscode oder per Freigabe von einem anderen Gerät. Danach fragt die App «Ist das dein persönliches Handy?»; bei «Ja» und eingerichteter Bildschirmsperre legt sie einen **Geräteschlüssel im Android-Keystore** an (eine Abfrage der Bildschirmsperre). Ab dann entsperrt **die Bildschirmsperre** (Fingerabdruck, Gesicht, Handy-PIN) – keine eigene App-PIN. Die App fragt beim Öffnen von selbst danach.
+- **Gerät entfernen** in der Geräteliste (Art «App (Bildschirmsperre)») löscht den Umschlag beim Server; der Geräteschlüssel auf dem Handy öffnet danach nichts mehr, die App merkt es und vergisst ihn.
+- **Sperren:** nach Untätigkeit wie im Web und nach 5 min im Hintergrund (Einstellungen → *Im Hintergrund sperren*: sofort, 1, 5, 15, 30 min). Kopierte Passwörter sind als sensibel markiert und werden nach 30 s aus der Zwischenablage gelöscht. Entsperrt (und beim Einrichten) keine Bildschirmfotos und keine Vorschau in «Zuletzt verwendet» (`FLAG_SECURE`). Keine Sicherung der App-Daten (`allowBackup=false`).
+- **Ohne Bildschirmsperre** legt die App keinen Geräteschlüssel an; dann bleiben Code und Freigabe.
+- **Bau und Release:** Workflow `App` (rosenweg-basis, nur Android, Ordner `app`); nach einem Merge mit neuer Version in `app/pubspec.yaml` ein GitHub-Release mit signierter APK, danach `/apps` (Workflow `An /apps`, Eintrag `apps-eintrag.json`).
+- Format: [`docs/krypto.md`](docs/krypto.md#android-app-geräteschlüssel-im-keystore-art-app); gestohlenes Handy, Root, bekannte Handy-PIN: [`docs/sicherheit.md`](docs/sicherheit.md#android-app-geräteschlüssel-bildschirmsperre).
 
 ## Krypto in Kürze
 
@@ -193,8 +212,12 @@ cd krypto && dart test
 # Server (startet eine eigene PostgreSQL über embedded-postgres)
 cd server && npm ci && npm test        # API-, Gruppen- und Abgleich-Tests + Testvektoren mit libsodium.js
 
-# Dienst-Logik der App (bekannte Schlüssel, Freischalten, Schlüsselwechsel gegen einen Server im Speicher)
+# Dienst-Logik der App (bekannte Schlüssel, Freischalten, Schlüsselwechsel, Geräteschlüssel der
+# Android-App, Anmeldung mit Rücksprung – gegen einen Server und authentik im Speicher)
 cd app && flutter test -j 2
+
+# Android-App (Debug-APK; braucht Android-SDK mit NDK für die libsodium-Bauhooks)
+cd app && flutter build apk --debug
 
 # Web-Oberfläche bauen und End-to-End prüfen (Chromium, virtueller Passkey)
 cd app && flutter build web --release --no-web-resources-cdn
@@ -219,7 +242,7 @@ Im Rosenweg-Betrieb läuft der Dienst in einem eigenen LXC mit dem fertigen Imag
 | `DATABASE_URL` | – | PostgreSQL |
 | `OIDC_ISSUER` | `https://authentik.rosenweg4303.ch/application/o/passwort/` | authentik-Anwendung «Passwort» |
 | `OIDC_CLIENT_ID` | `passwort` | öffentlicher Client mit PKCE |
-| `OIDC_WEITERE_CLIENTS` | leer | weitere Clients, deren Tokens gelten (später Android) |
+| `OIDC_WEITERE_CLIENTS` | leer | weitere Clients, deren Tokens gelten (die Android-App nutzt denselben Client `passwort`) |
 | `OIDC_SCOPES` | `openid email profile offline_access` | |
 | `OIDC_ISSUER_INTERN` | leer | interne Adresse für JWKS, falls die öffentliche nicht erreichbar ist |
 | `TRUST_PROXY` | `loopback, uniquelocal` | Adressen der vorgeschalteten Proxys (Express `trust proxy`). Im Rosenweg-Betrieb `100.64.2.40` (edge-traefik; 100.64.0.0/10 ist CGNAT und zählt nicht als `uniquelocal`) |
@@ -232,7 +255,7 @@ Im Rosenweg-Betrieb läuft der Dienst in einem eigenen LXC mit dem fertigen Imag
 | `KONTO_FRISCH_S` | `600` | so alt darf die authentik-Anmeldung beim Entsperren mit dem Rosenweg-Konto höchstens sein (die App verlangt beim Öffnen `max_age` = Wert − 60) |
 | `FREIGABE_ABLAUF_S` | `600` | so lange gilt eine Freigabe-Anfrage eines neuen Geräts |
 
-**authentik:** Anwendung + OAuth2-Provider «Passwort» (Slug `passwort`, Blueprint `betrieb/authentik-passwort.yaml`), Client-Typ *public*, Redirect-URI `https://passwort.rosenweg4303.ch/`, Scopes `openid email profile offline_access`, Signatur RS256. authentik muss CORS für diese Herkunft am Token-Endpunkt erlauben (macht es für registrierte Redirect-URIs).
+**authentik:** Anwendung + OAuth2-Provider «Passwort» (Slug `passwort`, Blueprint `betrieb/authentik-passwort.yaml`), Client-Typ *public*, Redirect-URIs `https://passwort.rosenweg4303.ch/` und (Android-App) `ch.rosenweg4303.passwort.oidc:/anmeldung`, Scopes `openid email profile offline_access`, Signatur RS256. authentik muss CORS für diese Herkunft am Token-Endpunkt erlauben (macht es für registrierte Redirect-URIs).
 
 **Gruppen (Etappe 2):** Der Server liest die Admin-Gruppen aus dem Claim `groups` im Access-Token. Das Standard-Mapping des Scopes `profile` in authentik liefert ihn; kommt er nicht an (prüfen: `GET /api/v1/ich` → `nutzer.admin`), nimmt der Server die Gruppen aus dem letzten AD-Abgleich (dafür braucht es das API-Token) – oder man ergänzt am Provider ein Scope-Mapping mit `return {"groups": [g.name for g in request.user.ak_groups.all()]}`. Der AD-Abgleich ordnet authentik-Benutzer über `uid` den Konten zu; das passt, solange der Provider `sub_mode: hashed_user_id` hat (nie ändern). Token und Rechte: [`betrieb/AUSROLLEN.md`](betrieb/AUSROLLEN.md#8-gruppentresore-etappe-2).
 
@@ -268,7 +291,11 @@ Im Rosenweg-Betrieb läuft der Dienst in einem eigenen LXC mit dem fertigen Imag
 - **Tresor-Dienst – Admin-Schlüssel in den Apps:** eigenes Konto, bekannt aus der Ablage oder beim ersten Mal gemerkt (Vertrauen beim ersten Mal wie bei Ausstellern); ein späterer anderer Schlüssel derselben Konto-ID gilt nie. Die Gruppenzugehörigkeit eines Admins kann die App nicht selbst prüfen (das macht der Server beim Bestätigen und der Dienst mit seinem eigenen authentik-Token).
 - **Tresor-Dienst – Benachrichtigung** über offene Bestätigungen nur in der App (Hinweis, Zähler im Menü). Einen Mailweg hat der Passwort-Server nicht; Vorschlag: später über den Mailversand der Website oder ntfy.
 - **Tresor-Dienst – Sicherung:** Kontoschlüssel nur im LXC (0600), Kopie beim Server mit dem Wiederherstellungscode verschlüsselt (Papier), gemerkte Schlüssel in seiner verschlüsselten Ablage beim Server. Neuer Dienstschlüssel (`einrichten --ersetzen`): alter Dienst verliert jeden Zugang, Admin bestätigt, Mitglieder-Apps schalten ihn frei, der Dienst wechselt sofort alle Schlüssel (auch wenn ein Mitglied den Zugang ausgestellt hat).
-- **App-Symbole für Android/Desktop** fehlen noch (Etappe 3, `werkzeug/logo/app-symbole.sh` braucht ImageMagick). Web-Symbole und Logo sind da.
+- **App-Symbole für Desktop** fehlen noch (Etappe 3c). Android-Symbole (auch adaptiv und monochrom) sind aus `app/assets/logo` erzeugt.
+- **Etappe 3a – Android-Gerät als Art `app`** (beim Server seit Etappe 1 vorgesehen): Der Umschlag des Kontogeheimnisses liegt beim Server, der Geräteschlüssel (32 Byte) im Keystore hinter der Bildschirmsperre. So macht «Gerät entfernen» das Handy sofort wertlos, ohne dass der Server etwas Neues können muss. Selbst gewählt: keine Serverhälfte und keine frische authentik-Anmeldung zum Entsperren (die Bildschirmsperre ersetzt beides); Android 11+ nur starke Biometrie oder Handy-PIN, jede Benutzung einzeln bestätigt; ein neu angelernter Finger macht den Schlüssel nicht ungültig.
+- **Etappe 3a – eigener Rücksprung `ch.rosenweg4303.passwort.oidc:/anmeldung`:** Das Schema `ch.rosenweg4303.passwort` belegt schon die Rosenweg-Anmeldung aus commons-rosenweg (über rosenweg-basis). Derselbe authentik-Client `passwort` wie im Web, damit der Server nichts Neues braucht; dafür eine zweite Redirect-URI am Provider.
+- **Etappe 3a – Sperren im Hintergrund** nach 5 min (einstellbar, auch sofort). Während die Abfrage der Bildschirmsperre läuft (die App ist dann kurz im Hintergrund), sperrt sie nicht.
+- **Etappe 3a – Zwischenablage:** Das Leeren nach 30 s macht WorkManager, damit es auch passiert, wenn Android die App inzwischen beendet hat.
 
 ## Lizenz
 

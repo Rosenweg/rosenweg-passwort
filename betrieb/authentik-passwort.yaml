@@ -4,7 +4,8 @@
 #   pct exec 114 -- sh -c 'cd <compose-verz> && docker compose cp /tmp/authentik-passwort.yaml server:/blueprints/authentik-passwort.yaml \
 #     && docker compose exec server ak apply_blueprint /blueprints/authentik-passwort.yaml'
 # ak apply_blueprint nimmt nur Pfade unter /blueprints an (sonst «Invalid blueprint path»).
-# Eingespielt am 12.12.2026 auf authentik 2026.5.3.
+# Eingespielt am 12.12.2026 auf authentik 2026.5.3. Die zweite Redirect-URI (Android-App)
+# ist noch NICHT eingespielt (AUSROLLEN.md Abschnitt 11).
 version: 1
 metadata:
   name: Rosenweg Passwort
@@ -27,6 +28,9 @@ entries:
       redirect_uris:
         - matching_mode: strict
           url: https://passwort.rosenweg4303.ch/
+        # Android-App (Etappe 3a): Rücksprung in die App, eigenes Schema (AUSROLLEN.md Abschnitt 11)
+        - matching_mode: strict
+          url: ch.rosenweg4303.passwort.oidc:/anmeldung
       signing_key: !Find [authentik_crypto.certificatekeypair, [name, rosenweg-signing]  # wie die übrigen Rosenweg-Provider]
       issuer_mode: per_provider
       sub_mode: hashed_user_id
