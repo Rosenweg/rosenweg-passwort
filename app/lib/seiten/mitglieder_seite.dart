@@ -286,6 +286,7 @@ const _aktionen = {
   'freigeschaltet': 'Freigeschaltet',
   'schluessel_gewechselt': 'Schlüssel gewechselt',
   'ad_gruppe_geaendert': 'AD-Gruppe geändert',
+  'letzter_verwalter_behalten': 'Letzter Verwalter bleibt',
   'eintrag_angelegt': 'Eintrag angelegt',
   'eintrag_geaendert': 'Eintrag geändert',
   'eintrag_geloescht': 'Eintrag in den Papierkorb',
@@ -331,6 +332,8 @@ class _TresorProtokollSeiteState extends State<TresorProtokollSeite> {
     return switch (e['aktion']) {
       'mitglied_hinzugefuegt' => '$wer · ${d['rolle'] ?? ''}${d['quelle'] == 'ad' ? ' (AD)' : ''}',
       'mitglied_entfernt' => '$wer · ${_gruende[d['grund']] ?? d['grund']}',
+      'letzter_verwalter_behalten' =>
+        '$wer · ${_gruende[d['grund']] ?? d['grund']}, bleibt aber als einziger Verwalter – bitte einen weiteren bestimmen',
       'rolle_geaendert' => '$wer · von ${d['von']} zu ${d['zu']}',
       'freigeschaltet' => '$wer',
       'schluessel_gewechselt' => 'Version ${d['version']} · ${(d['eintraege'] as List?)?.length ?? 0} Passwörter zu ändern',

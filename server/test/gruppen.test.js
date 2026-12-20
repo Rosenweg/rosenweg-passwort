@@ -445,6 +445,49 @@ test('AD-Tresor: Abgleich fügt hinzu, entfernt, Ausgetretene, Schutz vor Fehlko
   assert.ok(r.body.mitglieder.every((m) => m.quelle === 'manuell'));
 });
 
+test('AD-Abgleich entfernt nie den letzten aktiven Verwalter', async () => {
+  const admin = await person('lv-admin', ['technik']);
+  const dora = await person('lv-dora');
+  const emil = await person('lv-emil');
+  ak.benutzer = [];
+  const { rows } = await u.pool.query('SELECT authentik_sub FROM konto WHERE ersetzt_durch IS NULL');
+  for (const r of rows) ak.benutzer.push({ uid: r.authentik_sub, gruppen: [] });
+  const b = (p) => ak.benutzer.find((x) => x.uid === p.sub);
+  b(admin).gruppen = ['technik'];
+  b(dora).gruppen = ['verwaltung'];
+  b(emil).gruppen = ['verwaltung'];
+
+  const t = await tresorAnlegen(admin, { art: 'ad', adGruppe: 'verwaltung' });
+  let r = await admin.api.post('/abgleich');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  await freischalten(admin, t, dora);
+  await freischalten(admin, t, emil);
+  r = await admin.api.put(`/tresore/${t.id}/mitglieder/${dora.id}`, { rolle: 'verwalten' });
+  assert.equal(r.status, 200);
+  r = await admin.api.del(`/tresore/${t.id}/mitglieder/${admin.id}`);
+  assert.equal(r.status, 200, 'admin tritt aus, dora ist jetzt einzige Verwalterin');
+
+  // dora verlässt die AD-Gruppe, emil auch: emil geht, dora bleibt
+  b(dora).gruppen = [];
+  b(emil).gruppen = [];
+  r = await admin.api.post('/abgleich');
+  assert.equal(r.body.entfernt, 1);
+  assert.deepEqual(r.body.behalten, [{ tresor: t.id, konto: dora.id }]);
+  r = await dora.api.get(`/tresore/${t.id}/mitglieder`);
+  assert.deepEqual(r.body.mitglieder.map((m) => [m.kontoId, m.rolle, m.status]), [[dora.id, 'verwalten', 'aktiv']]);
+
+  // auch deaktiviert bleibt sie (Ausgetretene), Protokoll nur einmal
+  b(dora).aktiv = false;
+  r = await admin.api.post('/abgleich');
+  assert.equal(r.body.entfernt, 0);
+  assert.ok(await tresorVon(dora, t.id), 'dora sieht den Tresor weiterhin');
+  const p = (await dora.api.get(`/tresore/${t.id}/protokoll`)).body.protokoll.filter((x) => x.aktion === 'letzter_verwalter_behalten');
+  assert.equal(p.length, 1, 'höchstens ein Eintrag am Tag');
+  assert.equal(p[0].details.konto, dora.id);
+  assert.equal(p[0].details.grund, 'ad_gruppe');
+  b(dora).aktiv = true;
+});
+
 test('Ohne authentik-Token: Abgleich aus, Rest geht', async () => {
   const ohne = await umgebung();
   try {

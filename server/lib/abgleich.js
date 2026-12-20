@@ -14,7 +14,7 @@
 // `sub`-Modus?), entfernt der Abgleich nichts.
 'use strict';
 const { transaktion } = require('./db');
-const { mitgliedEntfernen, tresorSperren } = require('./gruppen');
+const { mitgliedEntfernen, tresorSperren, aktiveVerwalter } = require('./gruppen');
 
 /**
  * @param {object} o
@@ -77,10 +77,31 @@ function abgleicher({ pool, klient, protokoll, log = console }) {
       for (const m of ist) {
         if (m.quelle !== 'ad' || soll.has(m.konto_id)) continue;
         const b = ctx.nachUid.get(ctx.konten.find((k) => k.id === m.konto_id)?.authentik_sub);
-        await mitgliedEntfernen(db, protokoll, { tresor: t, kontoId: m.konto_id, grund: b && b.aktiv ? 'ad_gruppe' : 'ad_konto' });
-        ergebnis.entfernt++;
+        if (await abgleichEntfernen(db, t, m.konto_id, b && b.aktiv ? 'ad_gruppe' : 'ad_konto', ergebnis)) ergebnis.entfernt++;
       }
     });
+  }
+
+  /**
+   * Entfernen durch den Abgleich – aber nie den letzten aktiven Verwalter:
+   * sonst könnte niemand mehr Mitglieder pflegen. Er bleibt drin, das
+   * Protokoll hält es fest (höchstens einmal am Tag je Person und Tresor)
+   * und das Log warnt bei jedem Lauf.
+   */
+  async function abgleichEntfernen(db, t, kontoId, grund, ergebnis) {
+    const { rows: [m] } = await db.query(
+      'SELECT rolle, status FROM mitglied WHERE tresor_id = $1 AND konto_id = $2', [t.id, kontoId]);
+    if (!m) return false;
+    if (m.rolle === 'verwalten' && m.status === 'aktiv' && (await aktiveVerwalter(db, t.id)) <= 1) {
+      log.warn?.(`AD-Abgleich: Konto ${kontoId} ist letzter Verwalter von Tresor ${t.id} – bleibt drin (${grund}). Bitte einen weiteren Verwalter bestimmen.`);
+      ergebnis.behalten.push({ tresor: t.id, konto: kontoId });
+      const { rows: [schon] } = await db.query(
+        `SELECT 1 FROM protokoll WHERE tresor_id = $1 AND aktion = 'letzter_verwalter_behalten'
+            AND details->>'konto' = $2 AND zeit > now() - interval '1 day' LIMIT 1`, [t.id, kontoId]);
+      if (!schon) await protokoll(db, null, 'letzter_verwalter_behalten', { tresor: t.id }, { konto: kontoId, grund });
+      return false;
+    }
+    return Boolean(await mitgliedEntfernen(db, protokoll, { tresor: t, kontoId, grund }));
   }
 
   /** Deaktivierte oder gelöschte authentik-Konten: alle Gruppen-Mitgliedschaften entfernen. */
@@ -94,13 +115,13 @@ function abgleicher({ pool, klient, protokoll, log = console }) {
     for (const r of rows) {
       await transaktion(pool, async (db) => {
         const t = await tresorSperren(db, r.tresor_id);
-        if (t && (await mitgliedEntfernen(db, protokoll, { tresor: t, kontoId: r.konto_id, grund: 'ad_konto' }))) ergebnis.entfernt++;
+        if (t && (await abgleichEntfernen(db, t, r.konto_id, 'ad_konto', ergebnis))) ergebnis.entfernt++;
       });
     }
   }
 
   async function laufenIntern(nurTresor) {
-    const ergebnis = { hinzu: 0, entfernt: 0, tresore: 0, uebersprungen: [], gewarnt: null };
+    const ergebnis = { hinzu: 0, entfernt: 0, tresore: 0, uebersprungen: [], behalten: [], gewarnt: null };
     const s = await aktuellerStand();
     const ctx = await kontenUndBenutzer(s);
     if (!ctx.vertrauen) {
@@ -147,7 +168,8 @@ function abgleicher({ pool, klient, protokoll, log = console }) {
     }
     const einmal = () => laufen()
       .then((e) => log.log?.(`AD-Abgleich: ${e.tresore} Tresore, ${e.hinzu} hinzugefügt, ${e.entfernt} entfernt`
-        + (e.uebersprungen.length ? `, übersprungen: ${e.uebersprungen.join(', ')}` : '')))
+        + (e.uebersprungen.length ? `, übersprungen: ${e.uebersprungen.join(', ')}` : '')
+        + (e.behalten.length ? `, ${e.behalten.length} letzte Verwalter behalten` : '')))
       .catch((e) => log.error?.(`AD-Abgleich fehlgeschlagen: ${e.message}`));
     setTimeout(einmal, 10_000).unref?.();
     timer = setInterval(einmal, minuten * 60_000);
