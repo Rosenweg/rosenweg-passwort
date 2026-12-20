@@ -1,7 +1,7 @@
 # Prüft nur die Teile, die sich geändert haben (CI-Minuten sparen):
 #   krypto/**        → dart analyze + dart test (Testvektoren)
 #   server/**, krypto/test/testvektoren.json → npm test (API gegen PostgreSQL, Vektoren mit libsodium.js)
-#   app/**, krypto/lib/** → flutter analyze + flutter test (Dienst-Logik) + Web-Build
+#   app/**, krypto/** → Krypto-Revision in app/pubspec.yaml, flutter analyze + flutter test (Dienst-Logik) + Web-Build
 # Runner: nur von GitHub gehostete.
 name: Prüfen
 
@@ -87,7 +87,9 @@ jobs:
             echo "::error file=app/pubspec.yaml::krypto/ weicht von der Revision $ref ab. ref in app/pubspec.yaml auf den Commit mit der Änderung setzen, dann ohne pubspec_overrides.yaml 'flutter pub get' und pubspec.lock committen."
             exit 1
           fi
-      - run: printf 'dependency_overrides:\n  passwort_krypto:\n    path: ../krypto\n' > pubspec_overrides.yaml
+      - name: Krypto-Schicht aus diesem Stand (pubspec_overrides.yaml)
+        run: |
+          printf 'dependency_overrides:\n  passwort_krypto:\n    path: ../krypto\n' > pubspec_overrides.yaml
       - uses: subosito/flutter-action@v2
         with: { flutter-version: 3.50.3, channel: stable, cache: true }
       - run: flutter pub get
