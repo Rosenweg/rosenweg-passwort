@@ -5,7 +5,7 @@
 const http = require('node:http');
 const crypto = require('node:crypto');
 
-async function starten({ clientId = 'passwort', benutzer = 'e2e-person', name = 'Erika Test' } = {}) {
+async function starten({ clientId = 'passwort', benutzer = 'e2e-person', name = 'Erika Test', gruppen = [] } = {}) {
   const { generateKeyPair, exportJWK, SignJWT } = await import('jose');
   const { privateKey, publicKey } = await generateKeyPair('RS256');
   const jwk = { ...(await exportJWK(publicKey)), kid: 'e2e', alg: 'RS256', use: 'sig' };
@@ -14,8 +14,20 @@ async function starten({ clientId = 'passwort', benutzer = 'e2e-person', name = 
   let basis;
   const issuer = () => `${basis}/application/o/passwort/`;
   const zaehler = { authorize: 0, token: 0 };
+  // Mehrere Personen: «aktuell» meldet sich beim nächsten authorize an (wie ein anderer Browser).
+  const personen = new Map([[benutzer, { name, gruppen }]]);
+  let aktuell = benutzer;
+  function benutzerSetzen(sub, angaben = {}) {
+    personen.set(sub, { name: sub, gruppen: [], ...personen.get(sub), ...angaben });
+    aktuell = sub;
+  }
 
-  const access = (sub) => new SignJWT({ name, email: `${sub}@rosenweg.test`, azp: clientId })
+  const access = (sub) => new SignJWT({
+    name: personen.get(sub)?.name ?? sub,
+    email: `${sub}@rosenweg.test`,
+    azp: clientId,
+    ...(personen.get(sub)?.gruppen?.length ? { groups: personen.get(sub).gruppen } : {}),
+  })
     .setProtectedHeader({ alg: 'RS256', kid: 'e2e' }).setIssuer(issuer()).setAudience(clientId)
     .setSubject(sub).setIssuedAt().setExpirationTime('10m').sign(privateKey);
 
@@ -39,7 +51,7 @@ async function starten({ clientId = 'passwort', benutzer = 'e2e-person', name = 
       const q = url.searchParams;
       if (q.get('client_id') !== clientId || q.get('code_challenge_method') !== 'S256') return json(400, { error: 'invalid_request' });
       const code = crypto.randomBytes(16).toString('hex');
-      codes.set(code, { challenge: q.get('code_challenge'), redirect: q.get('redirect_uri'), sub: benutzer });
+      codes.set(code, { challenge: q.get('code_challenge'), redirect: q.get('redirect_uri'), sub: aktuell });
       const ziel = new URL(q.get('redirect_uri'));
       ziel.searchParams.set('code', code);
       ziel.searchParams.set('state', q.get('state'));
@@ -71,7 +83,7 @@ async function starten({ clientId = 'passwort', benutzer = 'e2e-person', name = 
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   basis = `http://127.0.0.1:${server.address().port}`;
-  return { issuer: issuer(), basis, zaehler, ende: () => new Promise((r) => server.close(r)) };
+  return { issuer: issuer(), basis, zaehler, benutzerSetzen, ende: () => new Promise((r) => server.close(r)) };
 }
 
 module.exports = { starten };
