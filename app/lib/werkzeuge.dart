@@ -6,13 +6,22 @@ import 'package:flutter/services.dart';
 import 'package:passwort_krypto/passwort_krypto.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
 
+import 'dienste/geraet_kanal.dart';
+
 Timer? _ablageLeeren;
 
-/// In die Zwischenablage; nach 30 Sekunden wird sie wieder geleert.
+/// In die Zwischenablage; nach 30 Sekunden wird sie wieder geleert. In der
+/// App (Android) als sensibel markiert (keine Vorschau) und von Android selbst
+/// geleert, auch wenn die App dann im Hintergrund schläft.
 Future<void> kopieren(BuildContext context, String text, String was) async {
-  await Clipboard.setData(ClipboardData(text: text));
-  _ablageLeeren?.cancel();
-  _ablageLeeren = Timer(const Duration(seconds: 30), () => Clipboard.setData(const ClipboardData(text: '')));
+  final kanal = GeraetKanal.android;
+  if (kanal != null) {
+    await kanal.kopieren(text, sekunden: 30);
+  } else {
+    await Clipboard.setData(ClipboardData(text: text));
+    _ablageLeeren?.cancel();
+    _ablageLeeren = Timer(const Duration(seconds: 30), () => Clipboard.setData(const ClipboardData(text: '')));
+  }
   if (context.mounted) zeigeMeldung(context, '$was kopiert – wird nach 30 Sekunden gelöscht.');
 }
 

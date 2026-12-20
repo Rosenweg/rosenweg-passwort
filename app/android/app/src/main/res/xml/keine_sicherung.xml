@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later
+     Nichts sichern und nichts auf ein neues Handy uebertragen: Der Geraeteschluessel
+     liegt im Keystore dieses Handys und waere anderswo ohnehin wertlos; das
+     Refresh-Token gehoert zu diesem Geraet. Ein neues Handy wird neu eingerichtet
+     (Wiederherstellungscode oder Freigabe). -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" />
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" />
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
+    </device-transfer>
+</data-extraction-rules>

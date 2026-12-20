@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Kanal zum Android-Teil der App (android/app/src/main/kotlin/…/MainActivity.kt):
+// Geräteschlüssel im Keystore, Bildschirmschutz (FLAG_SECURE), Zwischenablage,
+// kleine Einstellungen und die Rückkehr von authentik. Nur auf Android; im
+// Browser und in den Tests gibt es ihn nicht ([GeraetKanal.android] = null).
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+class GeraetKanal {
+  GeraetKanal._(this._kanal, this.name, this.sdk) {
+    _kanal.setMethodCallHandler((c) async {
+      if (c.method == 'rueckkehr' && c.arguments is String) _rueckkehr.add(c.arguments as String);
+    });
+  }
+
+  static const _name = 'ch.rosenweg4303.passwort/geraet';
+
+  /// Der Kanal auf Android (nach [laden]), sonst null.
+  static GeraetKanal? android;
+
+  /// Auf Android den Kanal öffnen und die Geräteangaben holen.
+  static Future<GeraetKanal?> laden() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return null;
+    const k = MethodChannel(_name);
+    final g = await k.invokeMapMethod<String, Object?>('geraet') ?? const {};
+    return android = GeraetKanal._(k, (g['name'] as String?)?.trim().isNotEmpty == true ? g['name'] as String : 'Android', g['sdk'] as int? ?? 0);
+  }
+
+  final MethodChannel _kanal;
+
+  /// z. B. «Google Pixel 8».
+  final String name;
+
+  /// Android-API-Stufe.
+  final int sdk;
+
+  final _rueckkehr = StreamController<String>.broadcast();
+
+  /// Rückkehr von authentik (ch.rosenweg4303.passwort.oidc:/anmeldung?code=…), während die App läuft.
+  Stream<String> get rueckkehr => _rueckkehr.stream;
+
+  /// Rückkehr, die ankam, bevor Dart lief (App von Android neu gestartet).
+  Future<String?> rueckkehrAbholen() => _kanal.invokeMethod<String>('rueckkehrAbholen');
+
+  Future<bool> sperreVorhanden() async => await _kanal.invokeMethod<bool>('verfuegbar') ?? false;
+
+  Future<Map<String, String>?> huelleLaden() async =>
+      (await _kanal.invokeMapMethod<String, Object?>('laden'))?.map((k, v) => MapEntry(k, v as String));
+
+  Future<void> einschliessen({required String kontoId, required String geraetId, required Uint8List geheimnis, required String titel, required String text}) =>
+      _kanal.invokeMethod<void>('einschliessen', {'kontoId': kontoId, 'geraetId': geraetId, 'geheimnis': geheimnis, 'titel': titel, 'text': text});
+
+  Future<Uint8List> aufschliessen({required String geraetId, required String titel, required String text}) async =>
+      (await _kanal.invokeMethod<Uint8List>('aufschliessen', {'geraetId': geraetId, 'titel': titel, 'text': text}))!;
+
+  Future<void> vergessen() => _kanal.invokeMethod<void>('vergessen');
+
+  Future<String?> wert(String schluessel) => _kanal.invokeMethod<String>('wert', {'schluessel': schluessel});
+  Future<void> wertSetzen(String schluessel, String? wert) => _kanal.invokeMethod<void>('wertSetzen', {'schluessel': schluessel, 'wert': wert});
+
+  /// FLAG_SECURE an/aus: keine Bildschirmfotos und keine Vorschau unter «Zuletzt verwendet».
+  Future<void> bildschirmSchutz(bool an) => _kanal.invokeMethod<void>('bildschirmSchutz', {'an': an});
+
+  /// Als sensibel markiert kopieren; Android leert die Zwischenablage nach [sekunden].
+  Future<void> kopieren(String text, {int sekunden = 30}) => _kanal.invokeMethod<void>('kopieren', {'text': text, 'sekunden': sekunden});
+  Future<void> ablageLeeren() => _kanal.invokeMethod<void>('ablageLeeren');
+}

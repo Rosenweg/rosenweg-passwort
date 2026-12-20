@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Geräteschlüssel für die Konto-Hülle (Entsperren mit dem Rosenweg-Konto).
+// Geräteschlüssel für die Konto-Hülle (Entsperren mit dem Rosenweg-Konto, nur
+// im Browser; die Android-App nutzt app_schluessel.dart).
 // Im Browser ein nicht exportierbarer AES-GCM-Schlüssel (WebCrypto), in
 // IndexedDB abgelegt: Er verlässt den Browser nie, auch nicht als Bytes für
 // diese App. Damit packt die App die innere Hülle (Kontogeheimnis mit der
@@ -11,8 +12,12 @@ import 'dart:typed_data';
 import 'geraeteschluessel_stub.dart' if (dart.library.js_interop) 'geraeteschluessel_web.dart' as plattform;
 
 class GeraeteSchluesselFehler implements Exception {
-  GeraeteSchluesselFehler(this.meldung);
+  GeraeteSchluesselFehler(this.meldung, {this.ungueltig = false});
   final String meldung;
+
+  /// Der Schlüssel ist weg oder gilt nicht mehr (App: Android hat ihn gelöscht,
+  /// z. B. weil die Bildschirmsperre entfernt wurde). Die Hülle ist dann wertlos.
+  final bool ungueltig;
   @override
   String toString() => meldung;
 }

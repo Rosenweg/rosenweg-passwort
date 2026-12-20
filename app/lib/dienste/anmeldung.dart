@@ -3,8 +3,8 @@
 // Anmeldung über authentik (OIDC). Im Browser ein eigener PKCE-Ablauf mit dem
 // Client «passwort» (eigene Adresse passwort.rosenweg4303.ch, strenge CSP –
 // darum nicht die Website-Sitzung wie in den anderen Web-Apps). Die Tokens
-// liegen nur im Arbeitsspeicher. Android/Desktop folgen in Etappe 3
-// (rosenweg_basis, Rosenweg Gerät).
+// liegen nur im Arbeitsspeicher. Android: derselbe Client mit Rücksprung auf
+// die App (anmeldung_app.dart). Desktop folgt in Etappe 3c.
 import 'anmeldung_stub.dart' if (dart.library.js_interop) 'anmeldung_web.dart' as plattform;
 
 class OidcEinstellungen {
@@ -25,6 +25,11 @@ class AnmeldeFehler implements Exception {
 }
 
 abstract class Anmeldung {
+  /// true (App): [anmelden] und [frischAnmelden] kehren nach der Anmeldung
+  /// zurück, die App läuft weiter. false (Browser): die Seite wird verlassen,
+  /// weiter geht es nach dem Neuladen mit [beimStart].
+  bool get bleibtInApp;
+
   /// Verarbeitet die Rückkehr von authentik. true = angemeldet.
   Future<bool> beimStart();
 
