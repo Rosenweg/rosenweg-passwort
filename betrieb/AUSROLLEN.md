@@ -208,6 +208,119 @@ Verwalter** entfernt der Abgleich nie – er bleibt drin, das Log warnt bei jede
 Lauf und das Tresorprotokoll zeigt «Letzter Verwalter bleibt». Dann einen
 weiteren Verwalter bestimmen und ihn danach in der App entfernen.
 
+## 9. Tresor-Dienst (verwaltete AD-Tresore)
+
+Neu: Migration `003_tresor_dienst.sql` (beim Start, nur vorwärts – **vorher
+einen Dump ziehen**, Abschnitt 7) und ein eigener LXC für den Tresor-Dienst.
+Er hält die Schlüssel der verwalteten AD-Tresore, gibt neuen Mitgliedern der
+AD-Gruppe ohne Prüfcode Zugang und wechselt den Schlüssel bei Austritten.
+**Er kann diese Tresore lesen** (`docs/sicherheit.md`); darum ein eigener LXC,
+nicht CT 152. Persönliche und manuelle Gruppentresore sieht er nie.
+
+### LXC (Vorschlag, noch nicht angelegt)
+
+Wie Abschnitt 1, aber klein: Debian 13, unprivilegiert, `nesting=1,keyctl=1`,
+**1 Kern, 512 MB RAM, 256 MB Swap, 4 GB Disk**, Docker wie oben, HA wie die
+übrigen. Kein Port nach aussen, kein Eintrag am edge-traefik; er braucht nur
+ausgehend `https://passwort.rosenweg4303.ch` (oder intern `http://100.64.2.65:3000`)
+und die authentik-API (`http://100.64.2.37:9000`). Freie CT-Nummer und
+Adresse vorher prüfen (Abschnitt 1), z. B. Hostname `tresor-dienst`.
+
+### Geheimnisse
+
+1. **Anmeldegeheimnis** (Dienst → Passwort-Server), im Dienst-LXC:
+   ```bash
+   mkdir -p /opt/tresor-dienst/daten && cd /opt/tresor-dienst
+   chown 1000:1000 daten && chmod 700 daten        # Image läuft als uid 1000 (node)
+   umask 077; printf 'TRESOR_DIENST_TOKEN=%s\n' "$(openssl rand -hex 32)" > .env
+   . ./.env; printf %s "$TRESOR_DIENST_TOKEN" | sha256sum | cut -d' ' -f1
+   ```
+   Den **Hash** (nicht das Geheimnis) beim Passwort-Server (CT 152) in
+   `/opt/rosenweg-passwort/.env` als `TRESOR_DIENST_TOKEN_SHA256=<hash>` eintragen,
+   dort `docker compose up -d`. Das Geheimnis zusätzlich in der Geheimnis-Ablage
+   (CT 128) notieren.
+2. **authentik-Token, nur lesend** – ein **eigenes** Dienstkonto, nicht das des
+   Servers (so kann ein übernommener Passwort-Server dem Dienst keine
+   Mitglieder unterschieben): wie in Abschnitt 8 ein Dienstkonto
+   `tresor-dienst`, Token nicht ablaufend, Rolle mit *Can view User* und
+   *Can view Group*. In `/opt/tresor-dienst/.env`:
+   ```bash
+   AUTHENTIK_API_URL=http://100.64.2.37:9000
+   AUTHENTIK_API_TOKEN=<token>
+   ```
+3. `betrieb/tresor-dienst/compose.yml` nach `/opt/tresor-dienst/compose.yml`
+   (Vorlage der `.env`: `betrieb/tresor-dienst/env.beispiel`).
+
+### Einrichten und Schlüssel sichern
+
+```bash
+cd /opt/tresor-dienst && docker compose pull
+docker compose run --rm tresor-dienst node tresor-dienst.js einrichten
+```
+
+Das erzeugt den Kontoschlüssel des Dienstes in `daten/dienst-schluessel.json`
+(Modus 0600, verlässt den LXC nie) und zeigt **einmal** den
+Wiederherstellungscode und den Prüfcode. Den Code **auf Papier** notieren und
+zu den übrigen Wiederherstellungscodes legen (nicht digital speichern). Beim
+Server liegt nur eine mit diesem Code verschlüsselte Kopie (Teil der normalen
+Datenbank-Sicherung); die vom Dienst gemerkten Schlüssel stehen verschlüsselt
+in seiner Ablage beim Server. Eine Sicherung des LXC ist darum nicht nötig.
+
+Dann starten: `docker compose up -d`. Im Log steht
+`Tresor-Dienst läuft … Prüfcode: …` und bis zur Bestätigung
+`Tresor-Dienst: wartet auf die Bestätigung eines Admins`.
+
+### Bestätigen (einmal, durch einen Admin)
+
+Als Admin (technik/Präsident) in der App: Menü → *Tresor-Dienst* →
+*Bestätigen*. Den angezeigten Fingerabdruck mit der Ausgabe von
+
+```bash
+docker compose run --rm tresor-dienst node tresor-dienst.js pruefcode
+```
+
+vergleichen. Stimmt er, *Stimmt überein* → authentik fragt nochmals nach dem
+Passwort → App entsperren → «Der Tresor-Dienst ist bestätigt». Ab jetzt gibt
+der Dienst Zugang. Ein Admin kann den Dienst dort auch **widerrufen**; die Apps
+nehmen danach nichts mehr von ihm an.
+
+### Verwaltete AD-Tresore anlegen
+
+Menü → *Verwalteten AD-Tresor anlegen* → AD-Gruppe (z. B. `technik`,
+`verwaltung`, `stweg1-ausschuss` …). Der Dienst richtet den Tresor beim
+nächsten Lauf ein (höchstens `DIENST_SEKUNDEN`, Standard 60 s) und gibt allen
+Gruppenmitgliedern mit eingerichtetem Konto Zugang (Rolle Bearbeiten). Wer
+anlegt, wird dadurch **nicht** Mitglied. Mitglieder pflegt man nur in
+authentik; in der App gibt es dafür keine Knöpfe. Hat jemand, dem der Dienst
+schon Zugang gab, plötzlich einen neuen Schlüssel (Konto zurückgesetzt),
+erscheint das unter *Tresor-Dienst → Bestätigungen*: Fingerabdruck **mit der
+Person** vergleichen (persönlich/Telefon), dann bestätigen – oder ablehnen.
+Die eigene Bestätigung ist nicht möglich.
+
+Die alten AD-Tresore aus Etappe 2 (Art `ad`) bleiben wie sie sind; neue
+AD-Verknüpfungen gibt es nur noch als verwaltete Tresore. Eine alte
+Verknüpfung lässt sich in der App lösen (Mitglieder → ⋮ → *AD-Verknüpfung
+lösen*).
+
+### Schlüssel verloren oder Dienst-LXC neu
+
+- **LXC weg, Code vorhanden:** neuen LXC wie oben, `.env` aus der
+  Geheimnis-Ablage, dann
+  `docker compose run --rm -it tresor-dienst node tresor-dienst.js wiederherstellen`
+  (Code eingeben). Keine neue Bestätigung nötig.
+- **Code verloren oder Dienst kompromittiert:** in der App widerrufen, dann
+  `… tresor-dienst.js einrichten --ersetzen` (Schlüsseldatei vorher
+  wegräumen). Der alte Dienst verliert jeden Zugang, ein Admin bestätigt den
+  neuen; sobald ein Mitglied jedes Tresors die App öffnet, schaltet sie den
+  neuen Dienst frei, und der Dienst wechselt sofort alle Tresorschlüssel.
+
+### Prüfen
+
+```bash
+docker compose ps                         # healthy
+docker compose logs --tail 20 tresor-dienst
+```
+
 ## Update / Zurückrollen
 
 ```bash
@@ -220,5 +333,5 @@ mit neuer Migration einen Dump ziehen.
 
 ## Nachführen
 
-`Rosenweg/Website`: `docs/infrastruktur.md` (CT-Tabelle, Geheimnis-Datei),
-`docs/routing.md` (Host-Tabelle).
+`Rosenweg/Website`: `docs/infrastruktur.md` (CT-Tabelle, Geheimnis-Datei;
+auch den LXC des Tresor-Dienstes), `docs/routing.md` (Host-Tabelle).

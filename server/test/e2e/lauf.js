@@ -9,15 +9,38 @@
 // Prüft: Anmeldung (PKCE), Einrichtung mit Code, Passkey, Eintrag anlegen,
 // suchen, sperren, mit Passkey und mit Code entsperren, ändern, Papierkorb,
 // Gruppentresor mit zwei Konten (anlegen, hinzufügen, Prüfcode, freischalten,
-// entfernen mit Schlüsselwechsel), keine CSP-Verstösse, kein Klartext in der
-// Datenbank.
+// entfernen mit Schlüsselwechsel), verwalteter AD-Tresor mit Tresor-Dienst
+// (Dienst bestätigen mit frischer Anmeldung, automatischer Zugang, Austritt mit
+// Schlüsselwechsel durch den Dienst, «diese Passwörter ändern» beim Admin),
+// keine CSP-Verstösse, kein Klartext in der Datenbank.
 'use strict';
 const os = require('node:os');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { chromium } = (() => { try { return require('playwright'); } catch { return require('playwright-core'); } })();
+const crypto = require('node:crypto');
 const attrappe = require('./oidc-attrappe');
+const KR = require('../../lib/krypto');
+const authentikLib = require('../../lib/authentik');
+const { dienst: tresorDienst, apiKlient } = require('../../lib/tresordienst');
+
+const DIENST_TOKEN = crypto.randomBytes(24).toString('hex');
+const b64 = (b) => Buffer.from(b).toString('base64');
+
+// authentik-API-Attrappe für den Tresor-Dienst (sein eigenes, lesendes Token)
+const ak = { gruppen: ['technik', 'team-e2e'], benutzer: new Map([['e2e-person', ['technik', 'team-e2e']], ['e2e-bruno', ['team-e2e']]]) };
+async function akHolen(url) {
+  const u = new URL(url);
+  const json = (d) => ({ ok: true, status: 200, json: async () => d });
+  if (u.pathname === '/api/v3/core/groups/') return json({ pagination: { next: 0 }, results: ak.gruppen.map((name, i) => ({ pk: `g${i}`, name })) });
+  if (u.pathname === '/api/v3/core/users/') {
+    return json({ pagination: { next: 0 }, results: [...ak.benutzer].map(([uid, gruppen]) => ({
+      pk: uid, uid, username: uid, name: uid, is_active: true, groups_obj: gruppen.map((name) => ({ name })),
+    })) });
+  }
+  return { ok: false, status: 404, json: async () => ({}) };
+}
 
 const WEB = path.resolve(__dirname, '..', '..', '..', 'app', 'build', 'web');
 const BILDER = process.env.E2E_BILDER || path.join(os.tmpdir(), 'pw-e2e');
@@ -41,6 +64,7 @@ async function main() {
     OIDC_ISSUER: oidc.issuer,
     OIDC_CLIENT_ID: 'passwort',
     WEB_VERZEICHNIS: WEB,
+    TRESOR_DIENST_TOKEN_SHA256: crypto.createHash('sha256').update(DIENST_TOKEN).digest('hex'),
   });
   const pool = db.pool(config.datenbank);
   await db.migrieren(pool);
@@ -361,6 +385,122 @@ async function main() {
     await knopfB('Aktualisieren').click();
     await sb.waitForTimeout(1500);
     assert.equal(await textB('Gruppen-WLAN').count(), 0, 'Bruno sieht nichts mehr');
+
+    // 10. Verwalteter AD-Tresor mit dem Tresor-Dienst (im selben Prozess, wie «tresor-dienst einrichten»)
+    await KR.laden();
+    const dApi = apiKlient({ basis: `${adresse}/api/v1`, token: DIENST_TOKEN });
+    const dKontoId = KR.neueId();
+    const dKonto = KR.kontoschluesselAus(crypto.randomBytes(32));
+    const dCode = crypto.randomBytes(16);
+    const dWh = KR.wiederherstellungErstellen(dKonto, dKontoId, dCode, { ops: 1, mem: 8 * 1024 * 1024 });
+    const dO = KR.oeffentlich(dKonto, dKontoId);
+    await dApi.post('/dienst/konto', {
+      id: dKontoId, boxPublic: b64(dO.box), signPublic: b64(dO.sign), signatur: b64(dO.signatur),
+      wiederherstellung: { salz: b64(dWh.salz), ops: dWh.ops, mem: dWh.mem, umschlag: b64(dWh.umschlag) },
+    });
+    const dienstLog = { log() {}, warn: (m) => konsole.push(`dienst: ${m}`), error: (m) => konsole.push(`dienst: ${m}`) };
+    const td = tresorDienst({
+      api: dApi, konto: dKonto, kontoId: dKontoId, adminGruppen: ['technik', 'präsident'], log: dienstLog,
+      authentik: authentikLib.klient({ apiUrl: 'https://authentik.test', apiToken: 'nur-lesen', holen: akHolen }),
+    });
+    assert.equal((await td.lauf()).status, 'wartet', 'ohne Bestätigung tut der Dienst nichts');
+
+    // Erika bestätigt den Dienst: Prüfcode vergleichen, frisch anmelden, entsperren
+    oidc.benutzerSetzen('e2e-person');
+    await seite.bringToFront();
+    await seite.reload(); // /ich neu: offene Bestätigungen
+    await sichtbar(knopf('Mit Rosenweg-Konto anmelden'), 60000);
+    await knopf('Mit Rosenweg-Konto anmelden').click();
+    await sichtbar(knopf('Mit Passkey entsperren'), 30000);
+    await knopf('Mit Passkey entsperren').click();
+    await sichtbar(text('1 Schlüssel wartet auf Bestätigung'), 30000);
+    await seite.getByRole('button', { name: 'Ansehen', exact: true }).click();
+    await sichtbar(knopf('Bestätigen'), 20000);
+    await bild('dienst-bestaetigen');
+    await knopf('Bestätigen').first().click();
+    await sichtbar(knopf('Stimmt überein'));
+    assert.equal(await pruefcode(seite), KR.pruefcode(dO.box, dO.sign), 'Fingerabdruck wie beim Dienst');
+    const frischVorher = oidc.zaehler.frisch;
+    await knopf('Stimmt überein').click();
+    await sichtbar(knopf('Mit Passkey entsperren'), 60000);
+    assert.equal(oidc.zaehler.frisch, frischVorher + 1, 'frische Anmeldung (prompt=login)');
+    await knopf('Mit Passkey entsperren').click();
+    await sichtbar(text('Der Tresor-Dienst ist bestätigt'), 30000);
+    await bild('dienst-bestaetigt');
+    const { rows: [best] } = await pool.query(
+      "SELECT b.bestaetigt, k.name FROM bestaetigung b JOIN konto k ON k.id = b.bestaetigt_von WHERE b.konto_id = $1", [dKontoId]);
+    assert.ok(best?.bestaetigt, 'bestätigt');
+    assert.equal(best.name, 'Erika Test');
+
+    // Erika legt den verwalteten Tresor an (AD-Gruppen-Liste gibt es hier nicht: von Hand)
+    await knopf('Navigationsmenü').click();
+    await sichtbar(text('Verwalteten AD-Tresor anlegen'));
+    await text('Verwalteten AD-Tresor anlegen').first().click();
+    await tippen('AD-Gruppe (Name in authentik)', 'team-e2e');
+    await bild('verwaltet-anlegen');
+    await knopf('Anlegen').last().click();
+    await sichtbar(text('Der Tresor-Dienst richtet ihn ein'), 20000);
+    let lauf = await td.lauf();
+    assert.equal(lauf.status, 'bestaetigt');
+    assert.equal(lauf.eingerichtet, 1);
+    assert.equal(lauf.freigegeben, 2, 'Erika und Bruno (beide in team-e2e) ohne Prüfcode');
+    const { rows: [vt] } = await pool.query("SELECT id, schluessel_version FROM tresor WHERE art = 'verwaltet'");
+    const { rows: auto } = await pool.query("SELECT count(*)::int AS n FROM protokoll WHERE aktion = 'automatisch_freigegeben' AND tresor_id = $1", [vt.id]);
+    assert.equal(auto[0].n, 2, 'jede automatische Freigabe im Tresorprotokoll');
+
+    // Bruno sieht den Tresor (Kette: Erikas Schlüssel → Bestätigung → Dienst) und legt einen Eintrag an
+    await sb.bringToFront();
+    await knopfB('Aktualisieren').click();
+    await sb.getByRole('button', { name: 'Navigationsmenü' }).click();
+    await sichtbar(textB(/Verwaltet durch Rosenweg/), 20000);
+    await sb.screenshot({ path: path.join(BILDER, 'bruno-verwaltet.png') });
+    await textB('team-e2e').first().click();
+    await sichtbar(textB('Noch keine Einträge'), 20000);
+    await knopfB('Neuer Eintrag').click();
+    await tippenB('Titel', 'Team-Alarm');
+    await tippenB('Passwort', 'Alarm-Passwort-E2E');
+    await knopfB('Speichern').click();
+    await sichtbar(textB('Team-Alarm'));
+    // keine Freischalten- oder Verwalten-Knöpfe
+    await knopfB('Mitglieder').click();
+    await sichtbar(textB('Rosenweg Tresor-Dienst'), 20000);
+    assert.equal(await knopfB('Person hinzufügen').count(), 0, 'keine manuelle Verwaltung');
+    assert.equal(await sb.getByRole('button', { name: 'Mitglied bearbeiten' }).count(), 0, 'keine Rollen von Hand');
+    await knopfB('Zurück').first().click();
+
+    // Bruno verlässt die AD-Gruppe: der Dienst entfernt ihn und wechselt den Schlüssel
+    ak.benutzer.set('e2e-bruno', []);
+    lauf = await td.lauf();
+    assert.equal(lauf.entfernt, 1);
+    assert.equal(lauf.gewechselt, 1);
+    const { rows: [vt2] } = await pool.query('SELECT schluessel_version FROM tresor WHERE id = $1', [vt.id]);
+    assert.equal(vt2.schluessel_version, 2, 'Schlüssel gewechselt');
+    const { rows: ve } = await pool.query('SELECT schluessel_version FROM eintrag WHERE tresor_id = $1', [vt.id]);
+    assert.deepEqual(ve.map((x) => x.schluessel_version), [2], 'Eintrag umgeschlüsselt');
+
+    // Erika: Liste «diese Passwörter ändern» kommt als Hinweis
+    await seite.bringToFront();
+    await knopf('Aktualisieren').click();
+    await sichtbar(text(/gewechselt/), 30000);
+    await bild('verwaltet-gewechselt');
+    await knopf('Liste ansehen').first().click();
+    await sichtbar(text('Diese Passwörter ändern'), 20000);
+    await sichtbar(text('Team-Alarm'));
+    await knopf('Verstanden').click();
+    await seite.waitForTimeout(1000);
+    const { rows: hw } = await pool.query('SELECT count(*)::int AS n FROM hinweis');
+    assert.equal(hw[0].n, 0, 'Hinweis gesehen und gelöscht');
+
+    // Bruno: verwalteter Tresor weg
+    await sb.bringToFront();
+    await knopfB('Aktualisieren').click();
+    await sb.waitForTimeout(1500);
+    assert.equal(await textB('Team-Alarm').count(), 0, 'Bruno sieht nichts mehr');
+    for (const t of ['tresor', 'eintrag', 'protokoll', 'konto', 'hinweis', 'bestaetigung']) {
+      const { rows } = await pool.query(`SELECT * FROM ${t}`);
+      const alles = JSON.stringify(rows, (k, v) => (v && v.type === 'Buffer' ? Buffer.from(v.data).toString('latin1') : v));
+      for (const w of ['Team-Alarm', 'Alarm-Passwort-E2E']) assert.ok(!alles.includes(w), `Klartext «${w}» in ${t}`);
+    }
     verstoesse.push(...(await sb.evaluate(() => window.__csp || [])));
     await kontextB.close();
 

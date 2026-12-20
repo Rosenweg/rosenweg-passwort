@@ -11,6 +11,7 @@ Konzept: Claude-Doc [«Rosenweg-Passwortmanager – Konzept»](https://claude.ai
 - [Aufbau](#aufbau)
 - [Stand: Etappe 2 «Gruppen»](#stand-etappe-2-gruppen)
 - [Gruppentresore](#gruppentresore)
+- [Verwaltete AD-Tresore (Tresor-Dienst)](#verwaltete-ad-tresore-tresor-dienst)
 - [Krypto in Kürze](#krypto-in-kürze)
 - [API](#api)
 - [Datenbank](#datenbank)
@@ -33,6 +34,7 @@ krypto/   Dart-Paket passwort_krypto: alle Krypto-Bausteine, feste Testvektoren
 server/   API-Server (Node.js, Express, PostgreSQL), liefert auch die Web-Oberfläche aus
 app/      Flutter-App (Web; Android/Desktop folgen in Etappe 3)
 docs/     krypto.md (Format), sicherheit.md (Bedrohungen, Grenzen)
+betrieb/  Ausrollen, Compose (Server; tresor-dienst/ für den Tresor-Dienst)
 ```
 
 ```
@@ -56,17 +58,39 @@ Browser (Flutter Web + libsodium.js)                passwort.rosenweg4303.ch (ei
 | Konto zurücksetzen (Code und Passkeys verloren) | fertig |
 | Flutter-Web-Oberfläche mit strenger CSP | fertig; End-to-End-Test in Chromium mit virtuellem Passkey und Gruppenablauf mit zwei Konten |
 | Dockerfile, Compose, Betrieb | ausgerollt (CT 152, `betrieb/AUSROLLEN.md`), tägliche Sicherung |
+| Verwaltete AD-Tresore mit Tresor-Dienst (eigener LXC), Bestätigung durch Admins mit frischer Anmeldung | fertig, **noch nicht ausgerollt** (Migration 003, `betrieb/AUSROLLEN.md` Abschnitt 9) |
 
 Nicht in Etappe 2: Android mit Autofill, Desktop, Freigabe neuer Geräte mit Prüfcode, geteilte Telefone, FCM/MQTT (Etappe 3); TOTP, Anhänge, Passkeys speichern, Passwort-Gesundheit (Etappe 4). Das Datenmodell ist dafür vorbereitet (`geraet.art = 'geteilt'`, `anhang`).
 
 ## Gruppentresore
 
-- **Anlegen** dürfen nur Admins des Passwortmanagers: wer in der authentik-Gruppe `technik` oder `Präsident` ist (`ADMIN_GRUPPEN`). Ein Gruppentresor ist entweder mit einer **AD-Gruppe** verknüpft (Mitglieder kommen aus authentik) oder eine **eigene Gruppe** (Verwalter pflegen die Mitglieder in der App). Erste AD-Tresore nach dem Ausrollen: `technik` und die Verwaltung/Ausschüsse (`verwaltung`, `stweg1-ausschuss` … `meg-ausschuss`), Anleitung in [`betrieb/AUSROLLEN.md`](betrieb/AUSROLLEN.md#8-gruppentresore-etappe-2).
+- **Anlegen** dürfen nur Admins des Passwortmanagers: wer in der authentik-Gruppe `technik` oder `Präsident` ist (`ADMIN_GRUPPEN`). Ein Gruppentresor ist entweder eine **eigene Gruppe** (Verwalter pflegen die Mitglieder in der App, Zero-Knowledge) oder ein **verwalteter AD-Tresor** (Mitglieder kommen aus authentik, Schlüssel hält der Tresor-Dienst, siehe [unten](#verwaltete-ad-tresore-tresor-dienst)). Die AD-Tresore aus Etappe 2 (Art `ad`, Freischalten mit Prüfcode) laufen weiter; neue gibt es nur noch als verwaltete.
 - **Rollen** je Tresor: *Lesen* (nur ansehen), *Bearbeiten* (Einträge schreiben, Wartende freischalten), *Verwalten* (zusätzlich Mitglieder, Rollen, Name). Neue AD-Mitglieder bekommen *Bearbeiten*. Jeder Tresor braucht mindestens einen aktiven Verwalter (Server), die App warnt unter zwei.
 - **Freischalten:** Der Server kennt den Tresorschlüssel nicht und kann niemandem Zugriff geben. Neue Mitglieder stehen auf «wartet auf Freischaltung», bis ein Mitglied mit Zugriff die App öffnet: Ist der Schlüssel der Person schon bekannt und geprüft, schaltet die App ohne Rückfrage frei; sonst zeigt sie den **Prüfcode**, der mit der Person verglichen wird (sie findet ihn unter Einstellungen → Mein Prüfcode). Bekannte Schlüssel merkt sich die App verschlüsselt beim Server (gilt auf allen Geräten) und warnt, wenn sich ein Schlüssel ändert.
 - **Entfernen** (von Hand, AD-Gruppe verlassen, authentik-Konto deaktiviert): sofort kein Server-Zugriff mehr. Danach wechselt die App den Tresorschlüssel (neue Version, alle Einträge neu verschlüsselt) und zeigt die Liste «diese Passwörter ändern». Nach einem AD-Abgleich passiert das automatisch, sobald ein Mitglied mit Rolle Bearbeiten/Verwalten die App öffnet.
 - **Konto zurücksetzen** (Code und alle Passkeys verloren, auf der Entsperren-Seite): neue Schlüssel, neuer leerer persönlicher Tresor; Gruppentresore warten auf erneute Freischaltung (mit Warnung «neuer Schlüssel»).
 - **Protokoll** je Tresor: wer wann was angelegt, geändert, freigeschaltet oder entfernt hat – ohne Inhalte.
+
+## Verwaltete AD-Tresore (Tresor-Dienst)
+
+- **Wozu:** Neue Mitglieder einer AD-Gruppe bekommen Zugang, ohne dass jemand einen Prüfcode vergleicht; wer die Gruppe verlässt, ist sofort draussen und der Schlüssel wird gewechselt – auch wenn niemand die App öffnet.
+- **Wie:** Ein eigenes Programm (`server/tresor-dienst.js`, gleiches Image, **eigener LXC**) mit eigenem Kontoschlüssel, eigenem Anmeldegeheimnis beim Server (`Authorization: Dienst …`, nicht authentik) und eigenem, nur lesendem authentik-Token. Er erzeugt den Tresorschlüssel, gleicht minütlich mit authentik ab, gibt Mitgliedern Zugang (Rolle *Bearbeiten*), entfernt Ausgetretene, wechselt den Schlüssel und hinterlässt den übrigen Mitgliedern die Liste «diese Passwörter ändern». Jede automatische Freigabe steht im Tresorprotokoll.
+- **Der Dienst kann verwaltete AD-Tresore lesen.** Persönliche Tresore und eigene Gruppen bleiben Zero-Knowledge und unverändert. Grenzen und Restrisiken: [`docs/sicherheit.md`](docs/sicherheit.md#verwaltete-ad-tresore-tresor-dienst).
+- **Einmal bestätigen:** Nach dem Einrichten (und nach jedem neuen Dienstschlüssel) wartet der Dienst, bis ein Admin in der App den Fingerabdruck mit der Ausgabe des Dienstes vergleicht, sich **frisch bei authentik anmeldet** (`prompt=login`, der Server prüft `auth_time` und `nonce` im ID-Token) und den Dienstschlüssel mit seinem Kontoschlüssel signiert. Die Apps nehmen Zugänge vom Dienst nur mit dieser Kette an (Admin-Schlüssel → Signatur → Dienstschlüssel). Ein Admin kann den Dienst widerrufen.
+- **Geänderte Schlüssel:** Der Dienst merkt sich je Person den Schlüssel, dem er Zugang gab. Ändert er sich (Konto zurückgesetzt, neues Konto mit gleichem `sub`), gibt er erst wieder Zugang, wenn ein **anderer** Admin ihn gleich bestätigt hat. Die Person sieht «wartet auf Bestätigung durch einen Admin», Admins sehen die offene Bestätigung. Erstmitglieder gibt er ohne Rückfrage frei.
+- **In der App:** «Verwaltet durch Rosenweg (AD-Gruppe X)», keine Knöpfe zum Freischalten, Hinzufügen, Entfernen oder für Rollen; wer anlegt, wird nicht Mitglied. Admins: Menü → *Verwalteten AD-Tresor anlegen* und *Tresor-Dienst* (Stand, Bestätigungen).
+- **Betrieb:** [`betrieb/AUSROLLEN.md`, Abschnitt 9](betrieb/AUSROLLEN.md#9-tresor-dienst-verwaltete-ad-tresore), Compose `betrieb/tresor-dienst/compose.yml`. Schlüssel nur auf dem LXC (0600), Sicherung über den Wiederherstellungscode auf Papier.
+
+| Variable (Dienst) | Standard | Bedeutung |
+|---|---|---|
+| `PASSWORT_API_URL` | `https://passwort.rosenweg4303.ch/api/v1` | Passwort-Server |
+| `TRESOR_DIENST_TOKEN` | – | Anmeldegeheimnis; beim Server steht nur der SHA-256 |
+| `AUTHENTIK_API_URL`, `AUTHENTIK_API_TOKEN` | – | eigenes authentik-Dienstkonto, nur lesend |
+| `ADMIN_GRUPPEN` | `technik,präsident,praesident` | wer Schlüssel bestätigen darf |
+| `DIENST_SEKUNDEN` | `60` | Abstand der Läufe |
+| `DIENST_DATEN` | `/daten` | Ordner der Schlüsseldatei `dienst-schluessel.json` (0600) |
+
+Befehle: `node tresor-dienst.js einrichten [--ersetzen]`, `wiederherstellen`, `pruefcode`, `gesund`, ohne Befehl: laufen.
 
 ## Krypto in Kürze
 
@@ -100,14 +124,20 @@ Alle Pfade unter `/api/v1`, JSON, Bytes als Base64. Ausser `gesundheit` und `kon
 | POST | `/konto/zuruecksetzen` | Konto zurücksetzen (wie Einrichtung, plus `bestaetigung: "ZURÜCKSETZEN"`) |
 | GET/PUT | `/konto/ablage` | verschlüsselte Ablage (bekannte Schlüssel) mit `basisVersion` → 409 `konflikt` |
 | GET | `/konten?suche=` | Personen mit eingerichtetem Konto suchen (Name, ab 2 Zeichen) |
-| POST | `/tresore` | Gruppentresor anlegen (Admin): `art` `ad`/`eigen`, `adGruppe`, Name, eigener Zugang |
+| POST | `/tresore` | Gruppentresor anlegen (Admin): `art` `eigen` (Name, eigener Zugang) oder `verwaltet` (nur `adGruppe`, 409 `gruppe_vergeben`); `ad` → 409 `ad_nur_verwaltet` |
 | GET | `/tresore/:t/mitglieder` | Mitglieder mit Rolle, Status, Quelle, öffentlichen Schlüsseln; offene Entfernungen |
 | POST/PUT/DELETE | `/tresore/:t/mitglieder[/:konto]` | hinzufügen (wartet) / Rolle ändern / entfernen oder austreten (Verwalten; AD-Mitglieder nur über authentik) |
 | POST | `/tresore/:t/freischalten` | Zugänge für Wartende hochladen, signiert vom Freischaltenden (Bearbeiten/Verwalten) |
 | POST | `/tresore/:t/schluesselwechsel` | atomar: neue Zugänge für alle Aktiven + alle Einträge neu, mit `basisVersion` (Bearbeiten/Verwalten) |
-| PUT | `/tresore/:t/name`, `/tresore/:t/ad-gruppe` | umbenennen (Verwalten); AD-Gruppe verknüpfen/lösen (Admin + Verwalten) |
+| PUT | `/tresore/:t/name`, `/tresore/:t/ad-gruppe` | umbenennen (Verwalten); alte AD-Verknüpfung lösen (Admin + Verwalten; Verknüpfen → 409 `ad_nur_verwaltet`). Verwaltete Tresore: Mitglieder, Rollen, Name, Freischalten von Personen und Schlüsselwechsel → 409 `verwaltet` |
 | GET | `/tresore/:t/protokoll` | Protokoll des Tresors (alle aktiven Mitglieder) |
 | GET / POST | `/ad-gruppen`, `/abgleich` | Gruppen aus authentik / Abgleich sofort (Admin; 503 ohne Token) |
+| GET / DELETE | `/hinweise`, `/hinweise/:id` | Hinweise an mich (z. B. «diese Passwörter ändern» nach einem Wechsel durch andere) |
+| GET | `/dienst/status` | Stand und öffentliche Schlüssel des Tresor-Dienstes |
+| GET | `/verwaltet`, `/bestaetigungen` | verwaltete Tresore; offene und erledigte Bestätigungen (Admin) |
+| POST | `/bestaetigungen/:konto` | bestätigen (Admin, nicht für sich selbst): `signatur` + `idToken` einer frischen Anmeldung (`nonce`, `auth_time`) → 403 `frische_anmeldung` / `selbst` |
+| POST | `/bestaetigungen/:konto/widerrufen` | Dienst widerrufen bzw. geänderten Schlüssel ablehnen (Admin) |
+| * | `/dienst/…` | nur der Tresor-Dienst (`Authorization: Dienst <geheimnis>`): Konto, Stand, Einrichten, Freigeben, Entfernen, Bestätigung anfragen. Sonst darf er nur Tresore/Einträge lesen, Schlüssel wechseln, seine Ablage und öffentliche Schlüssel (403 `nicht_fuer_dienst`) |
 
 **Rechte:** Wer nicht aktives Mitglied ist, bekommt 404 (auch Wartende); fehlt die Rolle, 403. *Lesen* darf keine Einträge schreiben, nicht freischalten, nicht wechseln; *Bearbeiten* keine Mitglieder ändern.
 
@@ -115,7 +145,7 @@ Alle Pfade unter `/api/v1`, JSON, Bytes als Base64. Ausser `gesundheit` und `kon
 
 ## Datenbank
 
-`server/migrationen/001_kern.sql` und `002_gruppen.sql`, angewendet beim Start (`schema_version`, nur vorwärts).
+`server/migrationen/001_kern.sql`, `002_gruppen.sql` und `003_tresor_dienst.sql`, angewendet beim Start (`schema_version`, nur vorwärts).
 
 | Tabelle | Inhalt | Klartext für den Server |
 |---|---|---|
@@ -127,6 +157,10 @@ Alle Pfade unter `/api/v1`, JSON, Bytes als Base64. Ausser `gesundheit` und `kon
 | `eintrag` | Umschlag, Version, Änderungszähler, geändert, Papierkorb | Zeiten, Grösse |
 | `anhang` | verschlüsselte Datei (ab Etappe 4) | Grösse |
 | `protokoll` | wer (leer = AD-Abgleich), wann, was – ohne Inhalte | ja |
+| `bestaetigung` | Bestätigung eines Schlüssels (Dienst oder geänderter Personenschlüssel): angefragt, bestätigt von, Signatur, widerrufen | ja (Signatur prüfen die Clients) |
+| `hinweis` | Hinweise an ein Konto (Tresor, Art, Eintrags-IDs, Namen) bis gesehen | ja |
+
+`konto.art` ist `person` oder `dienst`, `tresor.art` zusätzlich `verwaltet` (Name erst nach dem Einrichten durch den Dienst), `mitglied.quelle` zusätzlich `dienst`.
 
 ## Entwickeln und prüfen
 
@@ -173,6 +207,8 @@ Im Rosenweg-Betrieb läuft der Dienst in einem eigenen LXC mit dem fertigen Imag
 | `AUTHENTIK_API_URL` | leer | authentik für den AD-Abgleich, z. B. `http://100.64.2.37:9000` (ohne `/api/v3`) |
 | `AUTHENTIK_API_TOKEN` | leer | API-Token, nur lesend (Benutzer, Gruppen). **Ohne URL und Token läuft kein AD-Abgleich** (beim Start geloggt); alles andere geht |
 | `ABGLEICH_MINUTEN` | `15` | Abstand des AD-Abgleichs; `0` = aus. Nach Anlegen/Verknüpfen eines AD-Tresors läuft er sofort |
+| `TRESOR_DIENST_TOKEN_SHA256` | leer | SHA-256 (hex) des Anmeldegeheimnisses des Tresor-Dienstes; leer = kein Dienst |
+| `BESTAETIGUNG_FRISCH_S` | `600` | so alt darf die frische authentik-Anmeldung beim Bestätigen höchstens sein |
 
 **authentik:** Anwendung + OAuth2-Provider «Passwort» (Slug `passwort`, Blueprint `betrieb/authentik-passwort.yaml`), Client-Typ *public*, Redirect-URI `https://passwort.rosenweg4303.ch/`, Scopes `openid email profile offline_access`, Signatur RS256. authentik muss CORS für diese Herkunft am Token-Endpunkt erlauben (macht es für registrierte Redirect-URIs).
 
@@ -201,6 +237,13 @@ Im Rosenweg-Betrieb läuft der Dienst in einem eigenen LXC mit dem fertigen Imag
 - **Etappe 2 – Personensuche** über die Namen aller eingerichteten Konten (ab 2 Zeichen, höchstens 20 Treffer); E-Mail-Adressen speichert der Server nicht.
 - **Etappe 2 – Protokoll je Tresor** können alle aktiven Mitglieder lesen (Transparenz; es enthält keine Inhalte).
 - **Etappe 2 – Testvektoren:** Die Datei ist neu erzeugt; dabei ändert sich der alte Zugangs-Vektor, weil `crypto_box_seal` zufällig ist. Das Format bleibt Version 1.
+- **Tresor-Dienst – eigenes authentik-Token** statt Mitgliederliste vom Server: Sonst könnte ein übernommener Passwort-Server dem Dienst beliebige Mitglieder melden, und der Dienst gäbe ihnen Zugang. So bestimmt nur authentik, wer hinein darf; der Server prüft weiterhin Rollen und Signaturen.
+- **Tresor-Dienst – technik/Präsident nicht automatisch Mitglied** verwalteter Tresore (Vorschlag, offen für Stefan): Admins brauchen keinen Lesezugriff, um zu verwalten; wer Zugang braucht, gehört in die AD-Gruppe. Das hält die Zahl der Personen, die z. B. den Ausschuss-Tresor lesen, klein.
+- **Tresor-Dienst – keine Verwalter** in verwalteten Tresoren: authentik ist massgebend, Rollen in der App würden beim nächsten Lauf überschrieben. Alle AD-Mitglieder haben *Bearbeiten*.
+- **«AD-Gruppe verknüpfen» für manuelle Tresore entfernt:** Neue AD-Verknüpfungen gibt es nur noch als verwaltete Tresore (Server: 409 `ad_nur_verwaltet`), damit es nicht zwei Arten AD-Tresore mit verschiedenem Vertrauen gibt. Bestehende `ad`-Tresore laufen weiter und lassen sich lösen (in Betrieb gab es beim Bau keine).
+- **Tresor-Dienst – Admin-Schlüssel in den Apps:** eigenes Konto, bekannt aus der Ablage oder beim ersten Mal gemerkt (Vertrauen beim ersten Mal wie bei Ausstellern); ein späterer anderer Schlüssel derselben Konto-ID gilt nie. Die Gruppenzugehörigkeit eines Admins kann die App nicht selbst prüfen (das macht der Server beim Bestätigen und der Dienst mit seinem eigenen authentik-Token).
+- **Tresor-Dienst – Benachrichtigung** über offene Bestätigungen nur in der App (Hinweis, Zähler im Menü). Einen Mailweg hat der Passwort-Server nicht; Vorschlag: später über den Mailversand der Website oder ntfy.
+- **Tresor-Dienst – Sicherung:** Kontoschlüssel nur im LXC (0600), Kopie beim Server mit dem Wiederherstellungscode verschlüsselt (Papier), gemerkte Schlüssel in seiner verschlüsselten Ablage beim Server. Neuer Dienstschlüssel (`einrichten --ersetzen`): alter Dienst verliert jeden Zugang, Admin bestätigt, Mitglieder-Apps schalten ihn frei, der Dienst wechselt sofort alle Schlüssel (auch wenn ein Mitglied den Zugang ausgestellt hat).
 - **App-Symbole für Android/Desktop** fehlen noch (Etappe 3, `werkzeug/logo/app-symbole.sh` braucht ImageMagick). Web-Symbole und Logo sind da.
 
 ## Lizenz

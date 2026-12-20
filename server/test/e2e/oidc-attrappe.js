@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Kleine OIDC-Attrappe für den End-to-End-Test: verhält sich für den PKCE-Ablauf
-// wie authentik (Discovery, authorize, token mit PKCE, refresh, JWKS).
+// wie authentik (Discovery, authorize, token mit PKCE, refresh, JWKS, ID-Token
+// mit nonce und auth_time; prompt=login/max_age=0 = Passwort nochmals eingeben).
 'use strict';
 const http = require('node:http');
 const crypto = require('node:crypto');
@@ -13,7 +14,9 @@ async function starten({ clientId = 'passwort', benutzer = 'e2e-person', name = 
   const refreshs = new Map();
   let basis;
   const issuer = () => `${basis}/application/o/passwort/`;
-  const zaehler = { authorize: 0, token: 0 };
+  const zaehler = { authorize: 0, token: 0, frisch: 0 };
+  // Zeitpunkt der letzten echten Anmeldung (Passwort) je Person, wie auth_time bei authentik.
+  const angemeldet = new Map();
   // Mehrere Personen: «aktuell» meldet sich beim nächsten authorize an (wie ein anderer Browser).
   const personen = new Map([[benutzer, { name, gruppen }]]);
   let aktuell = benutzer;
@@ -27,6 +30,14 @@ async function starten({ clientId = 'passwort', benutzer = 'e2e-person', name = 
     email: `${sub}@rosenweg.test`,
     azp: clientId,
     ...(personen.get(sub)?.gruppen?.length ? { groups: personen.get(sub).gruppen } : {}),
+  })
+    .setProtectedHeader({ alg: 'RS256', kid: 'e2e' }).setIssuer(issuer()).setAudience(clientId)
+    .setSubject(sub).setIssuedAt().setExpirationTime('10m').sign(privateKey);
+
+  const idToken = (sub, nonce) => new SignJWT({
+    ...(nonce ? { nonce } : {}),
+    auth_time: angemeldet.get(sub),
+    name: personen.get(sub)?.name ?? sub,
   })
     .setProtectedHeader({ alg: 'RS256', kid: 'e2e' }).setIssuer(issuer()).setAudience(clientId)
     .setSubject(sub).setIssuedAt().setExpirationTime('10m').sign(privateKey);
@@ -51,7 +62,11 @@ async function starten({ clientId = 'passwort', benutzer = 'e2e-person', name = 
       const q = url.searchParams;
       if (q.get('client_id') !== clientId || q.get('code_challenge_method') !== 'S256') return json(400, { error: 'invalid_request' });
       const code = crypto.randomBytes(16).toString('hex');
-      codes.set(code, { challenge: q.get('code_challenge'), redirect: q.get('redirect_uri'), sub: aktuell });
+      // Erste Anmeldung oder ausdrücklich frisch verlangt: «Passwort eingegeben» jetzt.
+      const frisch = q.get('prompt') === 'login' || q.get('max_age') === '0';
+      if (frisch) zaehler.frisch++;
+      if (frisch || !angemeldet.has(aktuell)) angemeldet.set(aktuell, Math.floor(Date.now() / 1000));
+      codes.set(code, { challenge: q.get('code_challenge'), redirect: q.get('redirect_uri'), sub: aktuell, nonce: q.get('nonce') });
       const ziel = new URL(q.get('redirect_uri'));
       ziel.searchParams.set('code', code);
       ziel.searchParams.set('state', q.get('state'));
@@ -65,19 +80,23 @@ async function starten({ clientId = 'passwort', benutzer = 'e2e-person', name = 
       const f = new URLSearchParams(body);
       if (f.get('client_id') !== clientId) return json(400, { error: 'invalid_client' });
       let sub;
+      let nonce;
       if (f.get('grant_type') === 'authorization_code') {
         const c = codes.get(f.get('code'));
         codes.delete(f.get('code'));
         const challenge = crypto.createHash('sha256').update(f.get('code_verifier') || '').digest('base64url');
         if (!c || c.challenge !== challenge || c.redirect !== f.get('redirect_uri')) return json(400, { error: 'invalid_grant' });
         sub = c.sub;
+        nonce = c.nonce;
       } else if (f.get('grant_type') === 'refresh_token') {
         sub = refreshs.get(f.get('refresh_token'));
         if (!sub) return json(400, { error: 'invalid_grant' });
       } else return json(400, { error: 'unsupported_grant_type' });
       const refresh = crypto.randomBytes(16).toString('hex');
       refreshs.set(refresh, sub);
-      return json(200, { access_token: await access(sub), token_type: 'Bearer', expires_in: 600, refresh_token: refresh });
+      return json(200, {
+        access_token: await access(sub), id_token: await idToken(sub, nonce), token_type: 'Bearer', expires_in: 600, refresh_token: refresh,
+      });
     }
     json(404, { error: 'not_found' });
   });
