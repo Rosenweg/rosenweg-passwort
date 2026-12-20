@@ -324,7 +324,9 @@ docker compose logs --tail 20 tresor-dienst
 ## 10. Entsperren mit dem Rosenweg-Konto
 
 Neu: Migration `004_konto_entsperren.sql` (Geräteart `konto` mit Serverhälfte,
-Tabelle `freigabe`) und zwei Umgebungsvariablen. Kein neuer LXC, keine neue
+Tabellen `freigabe` und `konto_nonce` für den Wiederholungsschutz) und zwei
+Umgebungsvariablen. `konto_nonce` räumt der Server selbst auf (bei jedem
+Entsperren); ein Cronjob braucht es nicht. Kein neuer LXC, keine neue
 authentik-Anwendung. **Noch nicht ausgerollt** – erst nach Freigabe durch Stefan.
 
 1. **authentik prüfen** (CT 114): Der Provider «Passwort» muss `max_age`
@@ -344,6 +346,7 @@ authentik-Anwendung. **Noch nicht ausgerollt** – erst nach Freigabe durch Stef
    abweichend:
    ```bash
    # KONTO_FRISCH_S=600       # so alt darf die authentik-Anmeldung beim Entsperren sein
+   #                          # (nur erhöhen, wenn nötig: benutzte nonces bleiben so lange + 120 s gemerkt)
    # FREIGABE_ABLAUF_S=600    # so lange gilt eine Freigabe-Anfrage
    ```
 4. **Ausrollen** wie unter *Update* unten (`docker compose pull && docker compose up -d`),
@@ -352,8 +355,11 @@ authentik-Anwendung. **Noch nicht ausgerollt** – erst nach Freigabe durch Stef
    curl -fsS https://passwort.rosenweg4303.ch/api/v1/konfiguration   # "konto":{"frischSekunden":600,"freigabeSekunden":600}
    pct exec 152 -- sh -c 'cd /opt/rosenweg-passwort && docker compose exec -T db psql -U passwort -c "SELECT max(nummer) FROM schema_version"'   # 4
    ```
-5. **Im Browser:** mit Code oder PRF-Passkey entsperren → Hinweis «Gerät
-   eingerichtet»; Einstellungen → *Geräte und Passkeys* zeigt «(dieses Gerät)».
+5. **Im Browser:** mit Code oder PRF-Passkey entsperren → Frage «Ist das dein
+   persönliches Gerät?» → *Ja, einrichten*; Einstellungen → *Geräte und
+   Passkeys* zeigt «(dieses Gerät)» und den Schalter «Das ist mein persönliches
+   Gerät». In einem zweiten Profil *Nein* wählen → keine Hülle, beim nächsten
+   Entsperren keine Frage mehr.
    Sperren → *Mit Rosenweg-Konto entsperren* → authentik fragt nach → Tresor
    offen. Neu laden → *Mit Rosenweg-Konto anmelden* → öffnet direkt (Sitzung
    frisch). Zweiter Browser → *Von einem anderen Gerät freigeben lassen* →

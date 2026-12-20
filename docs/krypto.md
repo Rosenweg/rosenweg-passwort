@@ -95,7 +95,11 @@ nonce  = base64url(SHA-256('rwpw1|konto-entsperren|<geraetId>|<zufall>'))   (ohn
 gültig signiert ist (Aussteller, `aud` = unser Client), `sub` = angemeldete Person, das Gerät ihr
 gehört und `art = 'konto'` hat, `nonce` stimmt und `auth_time` höchstens `KONTO_FRISCH_S`
 (Standard 600 s) alt ist. Gleiche Prüfung wie bei der Bestätigung durch Admins
-(`auth.js`, `idToken`).
+(`auth.js`, `idToken`). **Jede nonce gilt nur einmal:** Nach der Prüfung legt der Server
+`SHA-256(nonce)` in der Tabelle `konto_nonce` ab, gültig bis `auth_time + KONTO_FRISCH_S + 120 s`
+(danach wäre das Token ohnehin nicht mehr frisch). Ist sie schon da, antwortet er 403
+`frische_anmeldung` mit Grund `schon_verwendet`. Abgelaufene Einträge räumt jedes Entsperren
+weg. Abgelehnte Versuche (nicht frisch, falsche Person …) verbrauchen die nonce nicht.
 
 - Beim **Öffnen der App** (Hülle vorhanden) geht die App mit nonce und `max_age = KONTO_FRISCH_S − 60`
   zu authentik: Ist die authentik-Sitzung jünger, entsperrt die App nach der Rückkehr direkt; sonst
@@ -103,11 +107,16 @@ gehört und `art = 'konto'` hat, `nonce` stimmt und `auth_time` höchstens `KONT
 - **Nach dem automatischen Sperren** führt «Mit Rosenweg-Konto entsperren» mit `prompt=login` und
   `max_age=0` zu authentik. Wartet noch eine Bestätigung (Tresor-Dienst) von eben, reicht
   `max_age`; deren Auftrag und ID-Token reisen dann im Auftrag dieser Anmeldung mit.
-- **Anlegen:** nach jedem erfolgreichen Entsperren (Wiederherstellungscode, PRF-Passkey, Freigabe),
-  wenn der Browser noch keine gültige Hülle hat, automatisch mit Hinweis («Rückgängig»). Ein
-  Browser hält eine Hülle (die zuletzt eingerichtete Person).
+- **Anlegen:** nach einem erfolgreichen Entsperren (Wiederherstellungscode, PRF-Passkey, Freigabe),
+  wenn der Browser noch keine gültige Hülle hat. Beim ersten Mal fragt die App «Ist das dein
+  persönliches Gerät?». «Ja» legt die Hülle an, «Nein» legt nichts an. Die Antwort merkt sich die
+  App im selben IndexedDB-Speicher (`persoenlich|<kontoId>` = `ja`/`nein`), also je Browser und
+  Person; danach fragt sie nicht mehr. Ohne Antwort fragt sie beim nächsten Entsperren wieder.
+  Ändern lässt sich das in den Einstellungen (Schalter «Das ist mein persönliches Gerät»: aus =
+  Hülle entfernen). Ein Browser hält eine Hülle (die zuletzt eingerichtete Person).
 - **Entfernen** (Einstellungen → Geräte) löscht die Zeile und damit `S`; die App löscht `D`, wenn es
-  der eigene Browser ist. Danach lässt sich die Hülle nie mehr öffnen.
+  der eigene Browser ist, und merkt sich dann «nicht persönlich» (sonst legte sie die Hülle beim
+  nächsten Entsperren gleich wieder an). Danach lässt sich die Hülle nie mehr öffnen.
 
 ## Freigabe neuer Geräte
 

@@ -29,12 +29,13 @@ PRF (Bitwarden). PRF-Passkeys und der Wiederherstellungscode gehen weiterhin.
 | Server (oder Datenbank) kompromittiert | hat Serverhälften und äussere Hüllen, aber keine Geräteschlüssel: kann nichts öffnen. Kann Serverhälften verweigern (dann Code/Passkey) | Doppelte Hülle; der Server sieht nie das Kontogeheimnis |
 | Server **und** authentik kompromittiert | wie «authentik kompromittiert» – braucht weiterhin das Gerät | Geräteschlüssel |
 | Server will sich bei der Freigabe dazwischenschalten | würde das Kontogeheimnis an einen eigenen Schlüssel versiegeln lassen | Prüfcode auf beiden Geräten; Kommitment vor dem Zufall verhindert, dass der Server einen passenden Code sucht (1 : 1 000 000 je Versuch, jeder Versuch braucht eine Bestätigung). Das offene Gerät prüft das Kommitment, das neue Gerät die Freigabe- und Konto-ID und die Schlüssel |
-| Gestohlenes ID-Token (z. B. aus einem anderen Client) | nonce bindet es an Gerät und Zufall; ohne Geräteschlüssel nutzlos. **Grenze:** innerhalb der Frische und der Gültigkeit des Tokens könnte es zweimal benutzt werden (keine Liste benutzter nonces) | Gerätebindung, kurze Frische |
+| Gestohlenes oder abgefangenes ID-Token (z. B. aus einem anderen Client, Protokoll, Proxy) | nonce bindet es an Gerät und Zufall; ohne Geräteschlüssel nutzlos. Schon benutzt: abgelehnt | Gerätebindung, kurze Frische, **jede nonce nur einmal** (Tabelle `konto_nonce`, gemerkt bis zum Ende der Frische) |
+| Geteiltes oder fremdes Gerät (Familien-PC, Gerät im Büro) | eine Konto-Hülle dort hiesse: wer danach am Gerät sitzt und die authentik-Sitzung dieser Person übernimmt oder ihr Passwort kennt, öffnet den Tresor | Die App fragt vor dem Anlegen «Ist das dein persönliches Gerät?». Bei «Nein» legt sie nichts ab und fragt diese Person in diesem Browser nicht mehr; umstellbar in den Einstellungen. Wer versehentlich «Ja» sagt, schaltet es dort aus oder entfernt das Gerät von einem anderen Gerät aus |
 
 Die Konto-Hülle gibt es nur im Browser (WebCrypto + IndexedDB, sicherer Kontext). Private
 Fenster, die IndexedDB beim Schliessen löschen, verlieren sie; dann wieder Code, Passkey oder
-Freigabe, und die App legt eine neue an. Ein Browser hält eine Hülle (die der zuletzt
-eingerichteten Person).
+Freigabe, und die App fragt wieder nach dem persönlichen Gerät. Ein Browser hält eine Hülle (die
+der zuletzt eingerichteten Person).
 
 ## Gruppentresore (Etappe 2)
 
@@ -133,7 +134,6 @@ Freigabe steht im Tresorprotokoll (`automatisch_freigegeben`, für alle Mitglied
 - Externe Prüfung der Krypto-Schicht (Konzept: «externe Prüfung vor dem breiten Einsatz»).
 - Rate-Limit am Proxy für `/api/v1` (der Server selbst hat keins); wichtig auch für
   `/geraete/:id/entsperren` und `/freigaben`.
-- Benutzte nonces der Konto-Anmeldung merken (heute: Frische und Gerätebindung genügen).
 - Konto-Hülle für die Apps (Etappe 3: Keystore/Schlüsselbund statt IndexedDB).
 - Schutz vor Rollback (signierter Stand je Tresor, auch Mitgliederliste und Schlüsselversion).
 - Prüfcode auch für den ersten Aussteller eines Zugangs und für Admin-Schlüssel (heute Vertrauen beim ersten Mal).
