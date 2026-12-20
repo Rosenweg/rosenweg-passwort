@@ -72,13 +72,10 @@ function einbinden(api, h) {
     return d || null;
   }
 
-  const bestaetigungJson = (d) => ({
-    bestaetigt: d.bestaetigt, vonKonto: d.bestaetigt_von, signatur: b64(d.b_signatur), widerrufen: d.widerrufen,
-  });
-
+  // «signatur» ist die Selbstsignatur des Kontos, die des Admins heisst «bestaetigungSignatur».
   const dienstJson = (d) => ({
     kontoId: d.id, name: d.name, boxPublic: b64(d.box_public), signPublic: b64(d.sign_public), signatur: b64(d.schluessel_signatur),
-    ...bestaetigungJson(d),
+    bestaetigt: d.bestaetigt, vonKonto: d.bestaetigt_von, bestaetigungSignatur: b64(d.b_signatur), widerrufen: d.widerrufen,
   });
 
   /** Der Dienst ist bestätigt und nicht widerrufen. */

@@ -280,6 +280,8 @@ test('Widerruf und neuer Dienstschlüssel: Mitglieder schalten den neuen Dienst 
   const schl = anna.c.zugangOeffnen(tV, t.zugang, altSk.signPublic);
   const st = (await anna.api.get('/dienst/status')).body.dienst;
   assert.equal(st.kontoId, neu);
+  // «signatur» ist die Selbstsignatur (wirft sonst), nicht die des Admins
+  KR.oeffentlichePruefen({ kontoId: neu, box: B(st.boxPublic), sign: B(st.signPublic), signatur: B(st.signatur) });
   let r = await anna.api.post(`/tresore/${tV}/freischalten`, {
     schluesselVersion: t.zugang.version, zugaenge: [anna.c.zugang(tV, t.zugang.version, schl, { kontoId: neu, boxPublic: st.boxPublic })],
   });
