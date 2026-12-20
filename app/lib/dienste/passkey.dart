@@ -38,5 +38,9 @@ abstract class Passkeys {
   /// Liefert die benutzte Credential-ID und die PRF-Ausgabe.
   Future<(Uint8List, Uint8List)> prfHolen({required List<Uint8List> credentialIds, required Uint8List prfSalz});
 
+  /// Einen eben erstellten, aber unbrauchbaren Passkey (kein PRF) beim
+  /// Anbieter als unbekannt melden, damit er ihn löschen kann. Best effort.
+  Future<void> verwerfen(Uint8List credentialId);
+
   factory Passkeys() => plattform.erstellen();
 }

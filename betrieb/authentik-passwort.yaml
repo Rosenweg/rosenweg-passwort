@@ -20,6 +20,8 @@ entries:
       # Kein Client-Geheimnis: die Web-App läuft im Browser (PKCE).
       client_type: public
       client_id: passwort
+      # Ab authentik 2026.5 Pflicht: leer = jede Anmeldung "invalid_request" (20.12.2026)
+      grant_types: [authorization_code, refresh_token]
       authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
       invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
       redirect_uris:

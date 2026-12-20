@@ -2,7 +2,7 @@
 <h1 align="center">Rosenweg Passwort</h1>
 <p align="center">Passwortmanager des Rosenwegs: Tresore je Person und Gruppe, Zero-Knowledge, Anmeldung nur über authentik.</p>
 
-Adresse: **https://passwort.rosenweg4303.ch** (Etappe 1 in Betrieb).
+Adresse: **https://passwort.rosenweg4303.ch** (in Betrieb seit 12.12.2026, CT 152).
 Konzept: Claude-Doc [«Rosenweg-Passwortmanager – Konzept»](https://claude.ai/artifact/NN3SaSTcb5WutqfhG9jj9Y) (Stand 12.12.2026, Entscheide zu Etappe 2 vom 20.12.2026).
 
 ## Inhalt
@@ -49,12 +49,13 @@ Browser (Flutter Web + libsodium.js)                passwort.rosenweg4303.ch (ei
 | Teil | Stand |
 |---|---|
 | Krypto-Schicht mit Testvektoren | fertig; Vektoren unabhängig mit libsodium.js geprüft; Etappe 2: Ablage, Umschlüsseln |
-| API-Server, Schema (9 Tabellen, Migration 002), authentik-Anmeldung | fertig; Tests gegen echte PostgreSQL |
+| API-Server, Schema (8 Tabellen, Migration 002), authentik-Anmeldung | fertig; Tests gegen echte PostgreSQL |
 | Persönlicher Tresor: Einrichtung mit Code, Einträge anlegen/ändern/löschen/suchen, Versionen/Konflikte, Papierkorb | fertig, in Betrieb (Etappe 1) |
-| Gruppentresore: AD-Gruppe oder eigene Gruppe, Rollen, Freischalten mit Prüfcode, Entfernen mit Schlüsselwechsel, Protokoll | fertig (Etappe 2), noch nicht ausgerollt |
+| Gruppentresore: AD-Gruppe oder eigene Gruppe, Rollen, Freischalten mit Prüfcode, Entfernen mit Schlüsselwechsel, Protokoll | fertig (Etappe 2) |
 | AD-Abgleich über die authentik-API | fertig; braucht ein API-Token (siehe [Betrieb](#betrieb)) |
 | Konto zurücksetzen (Code und Passkeys verloren) | fertig |
 | Flutter-Web-Oberfläche mit strenger CSP | fertig; End-to-End-Test in Chromium mit virtuellem Passkey und Gruppenablauf mit zwei Konten |
+| Dockerfile, Compose, Betrieb | ausgerollt (CT 152, `betrieb/AUSROLLEN.md`), tägliche Sicherung |
 
 Nicht in Etappe 2: Android mit Autofill, Desktop, Freigabe neuer Geräte mit Prüfcode, geteilte Telefone, FCM/MQTT (Etappe 3); TOTP, Anhänge, Passkeys speichern, Passwort-Gesundheit (Etappe 4). Das Datenmodell ist dafür vorbereitet (`geraet.art = 'geteilt'`, `anhang`).
 
