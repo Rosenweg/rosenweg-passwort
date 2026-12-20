@@ -1,0 +1,70 @@
+# Bau und Release der Android-App (app/) - die Arbeit macht der wiederverwendbare
+# Workflow in rosenweg-basis (.github/workflows/app.yml, dort die Einzelheiten).
+# Muster wie rosenweg-salz/rosenweg-zutritt, aber nur Android (ordner: app,
+# plattformen: android). Die Web-Fassung baut weiterhin pruefen.yml/image.yml
+# (Docker-Image mit Server und Web-App).
+#
+# Gebaut wird nur, wenn sich der Client unter app/ geaendert hat (lib/, assets/,
+# pubspec.*, android/); Server, Krypto-Paket und Doku loesen hier nichts aus
+# (dafuer pruefen.yml). workflow_dispatch baut immer.
+#
+#   Pull Request          APK mit Debug-Signatur (analyze, test)
+#   Merge auf main        dasselbe; ist die Version in app/pubspec.yaml NEU (Tag
+#                         vx.y.z gibt es noch nicht): GitHub-Release vx.y.z mit
+#                         der signierten APK, dann /apps (apps.yml)
+#
+# Runner: nur von GitHub gehostete (oeffentliches Repo).
+#
+# Secrets: die Org-Secrets ANDROID_KEYSTORE_BASE64/-PASSWORD und
+# ANDROID_KEY_ALIAS/-PASSWORD (fuer dieses Repo freigeben). Weitergereicht
+# werden sie nur bei Push auf main, nie bei einem Pull Request.
+name: App
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      veroeffentlichen:
+        description: Release anlegen (nur der Runner-Waechter startet so, Zweig main)
+        type: boolean
+        default: false
+      alle_bauen:
+        description: Notausgang - alle Plattformen bauen (von Hand gestartet ist das ohnehin so)
+        type: boolean
+        default: false
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    # Obergrenze fuer den wiederverwendbaren Workflow: dort hat nur der
+    # Release-Teil (nach Merge mit neuer Version) Schreibrechte.
+    permissions:
+      contents: write   # Release (nur nach Merge mit neuer Version)
+      actions: write    # apps.yml fuer den neuen Tag starten
+      packages: read    # commons-rosenweg aus GitHub Packages (Android)
+    uses: Rosenweg/rosenweg-basis/.github/workflows/app.yml@main
+    with:
+      app: rosenweg-passwort
+      paket: ch.rosenweg4303.passwort
+      titel: Rosenweg Passwort
+      ordner: app
+      plattformen: android
+      veroeffentlichen: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) }}
+      alle_bauen: ${{ github.event_name == 'workflow_dispatch' && inputs.alle_bauen }}
+    # nur bei Push auf main; bei pull_request leer (Debug-Signatur)
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+      ANDROID_KEY_ALIAS: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) && secrets.ANDROID_KEY_ALIAS || '' }}
+      ANDROID_KEY_PASSWORD: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) && secrets.ANDROID_KEY_PASSWORD || '' }}
+      # GitHub App "Rosenweg Pakete": Runner-Liste (Job wahl, immer)
+      PAKETE_APP_ID: ${{ secrets.PAKETE_APP_ID }}
+      PAKETE_APP_KEY: ${{ secrets.PAKETE_APP_KEY }}
