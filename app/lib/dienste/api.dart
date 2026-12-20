@@ -106,4 +106,17 @@ class PasswortApi {
   Future<void> adGruppeSetzen(String tresor, String? gruppe) => _anfrage('PUT', '/tresore/$tresor/ad-gruppe', {'adGruppe': gruppe});
   Future<Map<String, dynamic>> tresorProtokoll(String tresor) => _anfrage('GET', '/tresore/$tresor/protokoll');
   Future<List<String>> adGruppen() async => ((await _anfrage('GET', '/ad-gruppen'))['gruppen'] as List).cast<String>();
+  // ───── Verwaltete AD-Tresore und Tresor-Dienst ─────
+  Future<void> verwaltetAnlegen(String id, String adGruppe) =>
+      _anfrage('POST', '/tresore', {'id': id, 'art': 'verwaltet', 'adGruppe': adGruppe});
+  Future<Map<String, dynamic>?> dienstStatus() async => (await _anfrage('GET', '/dienst/status'))['dienst'] as Map<String, dynamic>?;
+  Future<List<Map<String, dynamic>>> verwaltet() async =>
+      ((await _anfrage('GET', '/verwaltet'))['tresore'] as List).cast<Map<String, dynamic>>();
+  Future<Map<String, dynamic>> bestaetigungen() => _anfrage('GET', '/bestaetigungen');
+  Future<void> bestaetigen(String kontoId, String signatur, String idToken) =>
+      _anfrage('POST', '/bestaetigungen/$kontoId', {'signatur': signatur, 'idToken': idToken});
+  Future<void> bestaetigungWiderrufen(String kontoId) => _anfrage('POST', '/bestaetigungen/$kontoId/widerrufen', const {});
+  Future<List<Map<String, dynamic>>> hinweise() async =>
+      ((await _anfrage('GET', '/hinweise'))['hinweise'] as List).cast<Map<String, dynamic>>();
+  Future<void> hinweisGesehen(int id) => _anfrage('DELETE', '/hinweise/$id');
 }

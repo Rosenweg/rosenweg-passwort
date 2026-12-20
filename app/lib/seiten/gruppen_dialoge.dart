@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Dialoge für Gruppentresore: Freischalten mit Prüfcode, «diese Passwörter
-// ändern», Tresor anlegen, AD-Gruppe wählen, Person hinzufügen.
+// ändern», Tresor anlegen (eigene Gruppe, verwalteter AD-Tresor), alte
+// AD-Verknüpfung lösen, Person hinzufügen.
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
 
+import '../dienste/api.dart';
 import '../dienste/gruppen.dart';
 import '../dienste/tresor_dienst.dart';
 
@@ -130,20 +132,11 @@ Future<void> zuAendernZeigen(BuildContext context, TresorDienst d, WechselErgebn
       ),
     );
 
-/// Gruppentresor anlegen (Admin): Name, eigene Gruppe oder AD-Gruppe.
+/// Gruppentresor mit eigener Mitgliederliste anlegen (Admin).
 Future<void> tresorAnlegenDialog(BuildContext context, TresorDienst d) async {
   final name = TextEditingController();
-  final gruppeText = TextEditingController();
-  var ad = false;
-  String? gruppe;
-  List<String>? gruppen;
-  String? gruppenFehler;
   var arbeitet = false;
   String? fehler;
-  unawaited(d.adGruppen().then((g) => gruppen = g).catchError((Object e) {
-    gruppenFehler = 'AD-Gruppen lassen sich nicht laden (${TresorDienst.fehlerText(e)}). Gruppe von Hand eintragen.';
-    return <String>[];
-  }));
   await showDialog<void>(
     context: context,
     builder: (c) => StatefulBuilder(
@@ -156,35 +149,11 @@ Future<void> tresorAnlegenDialog(BuildContext context, TresorDienst d) async {
               key: const Key('tresor-name'),
               controller: name,
               autofocus: true,
-              decoration: const InputDecoration(labelText: 'Name des Tresors', hintText: 'z. B. Technik, Verwaltung'),
-            ),
-            const SizedBox(height: 16),
-            SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment(value: false, label: Text('Eigene Gruppe'), icon: Icon(Icons.group_outlined)),
-                ButtonSegment(value: true, label: Text('AD-Gruppe'), icon: Icon(Icons.domain)),
-              ],
-              selected: {ad},
-              onSelectionChanged: (v) => setState(() => ad = v.first),
+              decoration: const InputDecoration(labelText: 'Name des Tresors', hintText: 'z. B. Vorstand, Feriendienst'),
             ),
             const SizedBox(height: 12),
-            Text(ad
-                ? 'Mitglieder kommen aus der authentik-Gruppe. Neue warten auf Freischaltung; Rollen vergibst du in der App (Standard Bearbeiten).'
-                : 'Du pflegst die Mitglieder selbst in der App.'),
-            if (ad) ...[
-              const SizedBox(height: 12),
-              if (gruppen != null && gruppen!.isNotEmpty)
-                DropdownButtonFormField<String>(
-                  initialValue: gruppe,
-                  decoration: const InputDecoration(labelText: 'AD-Gruppe'),
-                  items: [for (final g in gruppen!) DropdownMenuItem(value: g, child: Text(g))],
-                  onChanged: (v) => setState(() => gruppe = v),
-                )
-              else ...[
-                if (gruppenFehler != null) Hinweis(gruppenFehler!, art: HinweisArt.warnung),
-                TextField(controller: gruppeText, decoration: const InputDecoration(labelText: 'AD-Gruppe (Name in authentik)')),
-              ],
-            ],
+            const Text('Du pflegst die Mitglieder selbst in der App. Niemand sonst – auch kein Dienst – kann diesen Tresor lesen. '
+                'Für eine AD-Gruppe: «Verwalteten AD-Tresor anlegen».'),
             if (fehler != null) ...[const SizedBox(height: 12), Hinweis(fehler!, art: HinweisArt.fehler)],
           ]),
         ),
@@ -196,14 +165,13 @@ Future<void> tresorAnlegenDialog(BuildContext context, TresorDienst d) async {
                 ? null
                 : () async {
                     final n = name.text.trim();
-                    final g = ad ? (gruppe ?? gruppeText.text.trim()) : null;
-                    if (n.isEmpty || (ad && (g == null || g.isEmpty))) {
-                      setState(() => fehler = ad ? 'Bitte Name und AD-Gruppe angeben.' : 'Bitte einen Namen angeben.');
+                    if (n.isEmpty) {
+                      setState(() => fehler = 'Bitte einen Namen angeben.');
                       return;
                     }
                     setState(() => arbeitet = true);
                     try {
-                      await d.tresorAnlegen(n, adGruppe: g);
+                      await d.tresorAnlegen(n);
                       if (c.mounted) Navigator.pop(c);
                     } catch (e) {
                       setState(() {
@@ -219,64 +187,122 @@ Future<void> tresorAnlegenDialog(BuildContext context, TresorDienst d) async {
     ),
   );
   name.dispose();
-  gruppeText.dispose();
 }
 
-/// AD-Gruppe verknüpfen, ändern oder lösen (Admin). Liefert true bei Änderung.
-Future<bool> adGruppeDialog(BuildContext context, TresorDienst d, TresorInfo t) async {
-  List<String> gruppen = const [];
-  String? hinweis;
-  try {
-    gruppen = await d.adGruppen();
-  } catch (e) {
-    hinweis = 'AD-Gruppen lassen sich nicht laden (${TresorDienst.fehlerText(e)}). Gruppe von Hand eintragen.';
-  }
-  if (!context.mounted) return false;
-  final text = TextEditingController(text: t.adGruppe ?? '');
-  String? wahl = gruppen.contains(t.adGruppe) ? t.adGruppe : null;
-  final r = await showDialog<(bool, String?)>(
+/// Verwalteten AD-Tresor anlegen (Admin): nur die AD-Gruppe. Den Schlüssel
+/// erzeugt der Tresor-Dienst; wer anlegt, wird dadurch nicht Mitglied.
+Future<bool> verwaltetAnlegenDialog(BuildContext context, TresorDienst d) async {
+  final gruppeText = TextEditingController();
+  String? gruppe;
+  List<String>? gruppen;
+  String? gruppenFehler;
+  var arbeitet = false;
+  String? fehler;
+  final ok = await showDialog<bool>(
     context: context,
     builder: (c) => StatefulBuilder(
-      builder: (c, setState) => AlertDialog(
-        title: const Text('AD-Gruppe verknüpfen'),
-        content: SizedBox(
-          width: 420,
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const Text('Wer in der Gruppe ist, wird Mitglied (wartet auf Freischaltung). Wer die Gruppe verlässt, '
-                'verliert den Zugriff; danach wird der Schlüssel gewechselt.'),
-            const SizedBox(height: 12),
-            if (hinweis != null) ...[Hinweis(hinweis, art: HinweisArt.warnung), const SizedBox(height: 8)],
-            if (gruppen.isNotEmpty)
-              DropdownButtonFormField<String>(
-                initialValue: wahl,
-                decoration: const InputDecoration(labelText: 'AD-Gruppe'),
-                items: [for (final g in gruppen) DropdownMenuItem(value: g, child: Text(g))],
-                onChanged: (v) => setState(() => wahl = v),
-              )
-            else
-              TextField(controller: text, decoration: const InputDecoration(labelText: 'AD-Gruppe (Name in authentik)')),
-          ]),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Abbrechen')),
-          if (t.adGruppe != null)
-            TextButton(onPressed: () => Navigator.pop(c, (true, null)), child: const Text('Verknüpfung lösen')),
-          FilledButton(
-            onPressed: () {
-              final g = gruppen.isNotEmpty ? wahl : text.text.trim();
-              if (g != null && g.isNotEmpty) Navigator.pop(c, (true, g));
-            },
-            child: const Text('Verknüpfen'),
+      builder: (c, setState) {
+        if (gruppen == null && gruppenFehler == null) {
+          d.adGruppen().then((g) {
+            if (c.mounted) setState(() => gruppen = g);
+          }).catchError((Object e) {
+            if (c.mounted) {
+              setState(() => gruppenFehler = 'AD-Gruppen lassen sich nicht laden (${TresorDienst.fehlerText(e)}). Gruppe von Hand eintragen.');
+            }
+          });
+          gruppen = const [];
+        }
+        return AlertDialog(
+          title: const Text('Verwalteten AD-Tresor anlegen'),
+          content: SizedBox(
+            width: 460,
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              const Text('Mitglieder sind alle Personen der AD-Gruppe in authentik (Rolle Bearbeiten). Der Tresor-Dienst '
+                  'erzeugt den Schlüssel, gibt neuen Mitgliedern Zugang und wechselt den Schlüssel, wenn jemand austritt.'),
+              const SizedBox(height: 8),
+              const Hinweis('Diesen Tresor kann der Tresor-Dienst lesen. Für Passwörter, die nur bestimmte Personen sehen '
+                  'dürfen, einen Gruppentresor mit eigener Mitgliederliste verwenden.', art: HinweisArt.warnung),
+              const SizedBox(height: 12),
+              if (gruppen != null && gruppen!.isNotEmpty)
+                DropdownButtonFormField<String>(
+                  key: const Key('verwaltet-gruppe'),
+                  initialValue: gruppe,
+                  decoration: const InputDecoration(labelText: 'AD-Gruppe'),
+                  items: [for (final g in gruppen!) DropdownMenuItem(value: g, child: Text(g))],
+                  onChanged: (v) => setState(() => gruppe = v),
+                )
+              else ...[
+                if (gruppenFehler != null) Hinweis(gruppenFehler!, art: HinweisArt.warnung),
+                TextField(
+                  key: const Key('verwaltet-gruppe-text'),
+                  controller: gruppeText,
+                  decoration: const InputDecoration(labelText: 'AD-Gruppe (Name in authentik)'),
+                ),
+              ],
+              const SizedBox(height: 8),
+              const Text('Du wirst dadurch nicht Mitglied (ausser du bist in der Gruppe).'),
+              if (fehler != null) ...[const SizedBox(height: 12), Hinweis(fehler!, art: HinweisArt.fehler)],
+            ]),
           ),
-        ],
-      ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
+            FilledButton(
+              key: const Key('verwaltet-anlegen'),
+              onPressed: arbeitet
+                  ? null
+                  : () async {
+                      final g = (gruppe ?? gruppeText.text).trim();
+                      if (g.isEmpty) {
+                        setState(() => fehler = 'Bitte die AD-Gruppe angeben.');
+                        return;
+                      }
+                      setState(() => arbeitet = true);
+                      try {
+                        await d.verwaltetAnlegen(g);
+                        if (c.mounted) Navigator.pop(c, true);
+                      } catch (e) {
+                        setState(() {
+                          arbeitet = false;
+                          fehler = e is AntwortFehler && e.fehler == 'gruppe_vergeben'
+                              ? 'Für diese AD-Gruppe gibt es schon einen verwalteten Tresor.'
+                              : TresorDienst.fehlerText(e);
+                        });
+                      }
+                    },
+              child: const Text('Anlegen'),
+            ),
+          ],
+        );
+      },
     ),
   );
-  text.dispose();
-  if (r == null || !context.mounted) return false;
+  gruppeText.dispose();
+  return ok == true;
+}
+
+/// Alte AD-Verknüpfung (Etappe 2) lösen (Admin). Neue AD-Verknüpfungen gibt es
+/// nur noch als verwaltete Tresore. Liefert true bei Änderung.
+Future<bool> adGruppeLoesenDialog(BuildContext context, TresorDienst d, TresorInfo t) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: const Text('AD-Verknüpfung lösen'),
+      content: SizedBox(
+        width: 420,
+        child: Text('Der Tresor ist mit der AD-Gruppe «${t.adGruppe}» verknüpft. Neue AD-Tresore verwaltet der '
+            'Tresor-Dienst; diese Verknüpfung lässt sich nur noch lösen. Danach pflegt ihr die Mitglieder selbst – '
+            'wer jetzt drin ist, bleibt drin.'),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
+        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Verknüpfung lösen')),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return false;
   try {
-    await d.adGruppeSetzen(t.id, r.$2);
-    if (context.mounted) zeigeMeldung(context, r.$2 == null ? 'Verknüpfung gelöst.' : 'Mit «${r.$2}» verknüpft. Der Abgleich läuft.');
+    await d.adGruppeLoesen(t.id);
+    if (context.mounted) zeigeMeldung(context, 'Verknüpfung gelöst.');
     return true;
   } catch (e) {
     if (context.mounted) zeigeMeldung(context, TresorDienst.fehlerText(e), fehler: true);

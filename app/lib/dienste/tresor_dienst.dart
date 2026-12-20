@@ -5,6 +5,8 @@
 // Alles Ver- und Entschlüsseln passiert hier im Client; zum Server gehen nur
 // Umschläge.
 import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:passwort_krypto/passwort_krypto.dart';
 import 'package:sodium/sodium_sumo.dart';
@@ -60,6 +62,16 @@ class TresorDienst extends ChangeNotifier {
 
   /// Ist die Person Admin des Passwortmanagers (Tresore anlegen, AD-Gruppen)?
   bool admin = false;
+
+  /// Admins: wie viele Bestätigungen (Tresor-Dienst, geänderte Schlüssel) offen sind.
+  int offeneBestaetigungen = 0;
+
+  /// Meldung zur Bestätigung nach der frischen Anmeldung (erledigt oder Fehler).
+  String? dienstMeldung;
+
+  /// Zurück von der frischen Anmeldung: Auftrag und ID-Token, bis entsperrt ist.
+  ({String auftrag, String idToken})? _frisch;
+  bool get bestaetigungWartet => _frisch != null;
 
   /// Alle Tresore des Kontos (auch die wartenden) und ihre geöffneten Schlüssel.
   List<TresorInfo> tresore = [];
@@ -123,6 +135,7 @@ class TresorDienst extends ChangeNotifier {
     try {
       final angemeldet = await anmeldung.beimStart();
       if (!angemeldet) return _setze(AppPhase.abgemeldet);
+      _frisch = anmeldung.frischeAnmeldungAbholen();
       await kontoLaden();
     } on AnmeldeFehler catch (e) {
       _setze(AppPhase.abgemeldet, f: e.meldung);
@@ -146,6 +159,7 @@ class TresorDienst extends ChangeNotifier {
     nutzerName = n['name'] as String? ?? '';
     nutzerEmail = n['email'] as String?;
     admin = n['admin'] == true;
+    offeneBestaetigungen = n['offeneBestaetigungen'] as int? ?? 0;
     _kontoDaten = ich['konto'] as Map<String, dynamic>?;
     geraete = (ich['geraete'] as List).cast<Map<String, dynamic>>();
     _setze(_kontoDaten == null ? AppPhase.einrichten : AppPhase.gesperrt);
@@ -340,6 +354,7 @@ class TresorDienst extends ChangeNotifier {
     wartende = [];
     wechsel = [];
     gruppenHinweis = null;
+    dienstMeldung = null;
     bekannte = BekannteSchluessel();
     _eintraege.clear();
     _stand = 0;
@@ -365,6 +380,7 @@ class TresorDienst extends ChangeNotifier {
     _stand = 0;
     await synchronisieren();
     _setze(AppPhase.offen);
+    if (_frisch != null) await _bestaetigungAbschliessen();
     unawaited(gruppenPflegen());
   }
 
@@ -428,6 +444,43 @@ class TresorDienst extends ChangeNotifier {
     switch (bekannte.stand(krypto, o)) {
       case SchluesselStand.geaendert:
         throw KryptoFehler('Der Schlüssel von ${j['name'] ?? 'einem Mitglied'} hat sich geändert. Der Tresor bleibt zu.');
+      case SchluesselStand.unbekannt:
+        if (bekannte.merken(krypto, o, geprueft: false, name: j['name'] as String? ?? '')) await _ablageSpeichern();
+      default:
+    }
+    // Zugänge vom Tresor-Dienst nur mit gültiger Bestätigung durch einen Admin.
+    if (j['art'] == 'dienst') await _dienstPruefen(o, j);
+    return o;
+  }
+
+  /// Kette prüfen: Admin-Kontoschlüssel (der App bekannt) → Signatur über den
+  /// Dienstschlüssel. Wirft KryptoFehler, wenn etwas nicht stimmt.
+  Future<void> _dienstPruefen(OeffentlicheSchluessel o, Map<String, dynamic> j) async {
+    final b = j['bestaetigung'] as Map<String, dynamic>?;
+    final adminId = b?['vonKonto'] as String?;
+    final admin = adminId == null ? null : await _adminVerankern(adminId);
+    final f = dienstKetteFehler(krypto, o, j, admin);
+    if (f != null) throw KryptoFehler(f);
+  }
+
+  /// Schlüssel eines Admins, dessen Bestätigung die App annimmt: das eigene
+  /// Konto, ein bekannter (geprüft oder gesehen) oder – beim ersten Mal – der
+  /// vom Server gelieferte, der dann gemerkt wird (TOFU). Ein geänderter
+  /// Schlüssel für eine bekannte Konto-ID wird nie angenommen.
+  Future<OeffentlicheSchluessel> _adminVerankern(String id) async {
+    if (id == kontoId) return _meineOeffentlichen;
+    final j = await api.kontoSchluessel(id);
+    if (j['art'] != null && j['art'] != 'person') throw KryptoFehler('Die Bestätigung stammt nicht von einer Person.');
+    final o = OeffentlicheSchluessel(
+      kontoId: id,
+      box: ausB64(j['boxPublic'] as String),
+      sign: ausB64(j['signPublic'] as String),
+      signatur: ausB64(j['signatur'] as String),
+    );
+    krypto.oeffentlichePruefen(o);
+    switch (bekannte.stand(krypto, o)) {
+      case SchluesselStand.geaendert:
+        throw KryptoFehler('Der Schlüssel des bestätigenden Admins (${j['name'] ?? ''}) hat sich geändert.');
       case SchluesselStand.unbekannt:
         if (bekannte.merken(krypto, o, geprueft: false, name: j['name'] as String? ?? '')) await _ablageSpeichern();
       default:
@@ -496,10 +549,14 @@ class TresorDienst extends ChangeNotifier {
 
   Future<void> _gruppenPflegen() async {
     try {
-      for (final t in tresore.where((t) => t.gruppe && t.aktiv && t.wechselNoetig && t.rolle.darfSchreiben && t.problem == null).toList()) {
+      // Verwaltete Tresore wechselt der Tresor-Dienst selbst.
+      for (final t in tresore
+          .where((t) => t.gruppe && !t.verwaltet && t.aktiv && t.wechselNoetig && t.rolle.darfSchreiben && t.problem == null)
+          .toList()) {
         await schluesselWechseln(t.id);
       }
       await wartendePruefen();
+      await hinweiseLaden();
     } catch (e) {
       if (_konto == null) return; // inzwischen gesperrt
       gruppenHinweis = 'Gruppentresore: ${_text(e)}';
@@ -516,6 +573,12 @@ class TresorDienst extends ChangeNotifier {
       final info = await api.mitglieder(t.id);
       final auto = <Mitglied>[];
       for (final m in (info['mitglieder'] as List).cast<Map<String, dynamic>>().map(Mitglied.ausJson).where((m) => !m.aktiv)) {
+        if (t.verwaltet) {
+          // Personen gibt hier der Dienst Zugang; Mitglieder schalten nur einen
+          // neuen, von einem Admin bestätigten Dienstschlüssel frei.
+          if (m.istDienst && await _dienstGueltig(m)) auto.add(m);
+          continue;
+        }
         final e = freischaltungFuer(krypto, bekannte, m);
         if (e == Freischaltung.automatisch) {
           auto.add(m);
@@ -527,6 +590,27 @@ class TresorDienst extends ChangeNotifier {
     }
     wartende = offen;
     if (_konto != null) await tresoreLaden();
+  }
+
+  /// Wartender Dienst in einem verwalteten Tresor: dieselben Schlüssel wie
+  /// beim Server hinterlegt und von einem bekannten Admin bestätigt?
+  Future<bool> _dienstGueltig(Mitglied m) async {
+    try {
+      final j = await api.kontoSchluessel(m.kontoId);
+      final o = OeffentlicheSchluessel(
+        kontoId: m.kontoId,
+        box: ausB64(j['boxPublic'] as String),
+        sign: ausB64(j['signPublic'] as String),
+        signatur: ausB64(j['signatur'] as String),
+      );
+      if (!krypto.gleicheSchluessel(m.schluessel, o.box, o.sign)) return false;
+      if (bekannte.stand(krypto, o) == SchluesselStand.geaendert) return false;
+      await _dienstPruefen(o, j);
+      if (bekannte.merken(krypto, o, geprueft: false, name: j['name'] as String? ?? '')) await _ablageSpeichern();
+      return true;
+    } on KryptoFehler {
+      return false;
+    }
   }
 
   Future<void> _freischaltenAn(TresorInfo t, List<Mitglied> wer) async {
@@ -649,21 +733,56 @@ class TresorDienst extends ChangeNotifier {
 
   void wechselGesehen(WechselErgebnis e) {
     wechsel.remove(e);
+    if (e.hinweisId != null) unawaited(api.hinweisGesehen(e.hinweisId!).catchError((_) {}));
+    notifyListeners();
+  }
+
+  /// Hinweise vom Server: Schlüsselwechsel, die andere (z. B. der Tresor-Dienst)
+  /// gemacht haben, mit der Liste «diese Passwörter ändern».
+  Future<void> hinweiseLaden() async {
+    if (_konto == null) return;
+    for (final h in await api.hinweise()) {
+      final id = h['id'] as int;
+      if (h['art'] != 'passwoerter_aendern' || wechsel.any((w) => w.hinweisId == id)) continue;
+      final tId = h['tresorId'] as String?;
+      final t = tresore.where((t) => t.id == tId).firstOrNull;
+      final schl = tId == null ? null : _schluessel[tId];
+      final d = (h['details'] as Map?)?.cast<String, Object?>() ?? const {};
+      final ids = (d['eintraege'] as List? ?? const []).cast<String>();
+      final titel = <String, String>{};
+      if (schl != null) {
+        for (final e in ((await api.eintraege(tId!))['eintraege'] as List).cast<Map<String, dynamic>>()) {
+          if (!ids.contains(e['id']) || e['schluesselVersion'] != schl.version) continue;
+          try {
+            titel[e['id'] as String] = Eintrag.fromJson(krypto.eintragEntschluesseln(schl, e['id'] as String, ausB64(e['umschlag'] as String))).titel;
+          } on Exception {
+            // bleibt ohne Titel
+          }
+        }
+      }
+      wechsel.add(WechselErgebnis(
+        tresorId: tId ?? '',
+        tresorName: t?.anzeigeName ?? 'Gruppentresor',
+        entfernte: (d['entfernt'] as List? ?? const []).cast<String>(),
+        zuAendern: [for (final i in ids) (i, titel[i] ?? '(nicht lesbar)')],
+        hinweisId: id,
+      ));
+    }
     notifyListeners();
   }
 
   // ───────────────────────── Tresore und Mitglieder verwalten ─────────────────────────
 
-  /// Gruppentresor anlegen (nur Admins). [adGruppe] null = eigene Gruppe.
-  Future<void> tresorAnlegen(String name, {String? adGruppe}) async {
+  /// Gruppentresor mit eigener Mitgliederliste anlegen (nur Admins).
+  /// Tresore für AD-Gruppen legt [verwaltetAnlegen] an.
+  Future<void> tresorAnlegen(String name) async {
     final id = krypto.neueId();
     final t = krypto.neuerTresorschluessel(id, 1);
     try {
       final z = krypto.zugangErstellen(tresor: t, fuer: _meineOeffentlichen, von: _konto!, vonKonto: kontoId!);
       await api.tresorAnlegen({
         'id': id,
-        'art': adGruppe == null ? 'eigen' : 'ad',
-        'adGruppe': ?adGruppe,
+        'art': 'eigen',
         'name': b64(krypto.tresornameVerschluesseln(t, name)),
         'zugang': {'versiegelt': b64(z.versiegelt), 'signatur': b64(z.signatur)},
       });
@@ -714,9 +833,98 @@ class TresorDienst extends ChangeNotifier {
 
   Future<List<String>> adGruppen() => api.adGruppen();
 
-  Future<void> adGruppeSetzen(String tId, String? gruppe) async {
-    await api.adGruppeSetzen(tId, gruppe);
+  /// Nur noch Lösen (alte AD-Tresore aus Etappe 2); neue AD-Verknüpfungen
+  /// gibt es nur als verwaltete Tresore.
+  Future<void> adGruppeLoesen(String tId) async {
+    await api.adGruppeSetzen(tId, null);
     await tresoreLaden();
+  }
+
+  // ───────────────────────── Tresor-Dienst (Admins) ─────────────────────────
+
+  /// Verwalteten AD-Tresor anlegen: den Schlüssel erzeugt der Tresor-Dienst,
+  /// Mitglieder sind die der AD-Gruppe. Wer anlegt, wird dadurch nicht Mitglied.
+  Future<void> verwaltetAnlegen(String adGruppe) async {
+    await api.verwaltetAnlegen(krypto.neueId(), adGruppe);
+    await tresoreLaden();
+  }
+
+  Future<List<Map<String, dynamic>>> verwalteteLaden() => api.verwaltet();
+
+  /// Stand des Tresor-Dienstes (null = noch nicht eingerichtet) mit Fingerabdruck.
+  Future<({Map<String, dynamic> daten, String fingerabdruck})?> dienstLaden() async {
+    final d = await api.dienstStatus();
+    if (d == null) return null;
+    final o = OeffentlicheSchluessel(
+      kontoId: d['kontoId'] as String,
+      box: ausB64(d['boxPublic'] as String),
+      sign: ausB64(d['signPublic'] as String),
+      signatur: ausB64(d['signatur'] as String),
+    );
+    return (daten: d, fingerabdruck: krypto.pruefcodeVon(o));
+  }
+
+  Future<List<Bestaetigung>> bestaetigungenLaden() async {
+    final r = await api.bestaetigungen();
+    final l = [for (final j in (r['bestaetigungen'] as List).cast<Map<String, dynamic>>()) Bestaetigung.ausJson(j)];
+    offeneBestaetigungen = l.where((b) => b.offen && !b.selbst).length;
+    notifyListeners();
+    return l;
+  }
+
+  String fingerabdruckVon(Bestaetigung b) => krypto.pruefcodeVon(b.schluessel);
+
+  /// Bestätigen, Schritt 1: frische Anmeldung bei authentik (verlässt die Seite).
+  /// Nach der Rückkehr und dem Entsperren signiert die App die Schlüssel.
+  Future<void> bestaetigenStarten(Bestaetigung b) async {
+    if (b.selbst) throw StateError('Den eigenen Schlüssel muss ein anderer Admin bestätigen.');
+    final o = b.schluessel;
+    krypto.oeffentlichePruefen(o);
+    final auftrag = jsonEncode({'konto': b.kontoId, 'zweck': b.zweck, 'name': b.name, 'box': hex(o.box), 'sign': hex(o.sign)});
+    await anmeldung.frischAnmelden(nonce: bestaetigungNonce(b.kontoId, o.box, o.sign), auftrag: auftrag);
+  }
+
+  /// Bestätigen, Schritt 2 (nach der frischen Anmeldung und dem Entsperren):
+  /// dieselben Schlüssel wie vor der Anmeldung? Dann mit dem eigenen
+  /// Kontoschlüssel signieren und mit dem ID-Token zum Server.
+  Future<void> _bestaetigungAbschliessen() async {
+    final f = _frisch!;
+    _frisch = null;
+    try {
+      final a = jsonDecode(f.auftrag) as Map<String, dynamic>;
+      final b = (await bestaetigungenLaden()).where((b) => b.kontoId == a['konto'] && b.zweck == a['zweck']).firstOrNull;
+      if (b == null || !b.offen) throw StateError('Diese Bestätigung ist nicht mehr offen.');
+      if (hex(b.schluessel.box) != a['box'] || hex(b.schluessel.sign) != a['sign']) {
+        throw KryptoFehler('Die Schlüssel haben sich seit dem Vergleich geändert. Bitte nochmals vergleichen.');
+      }
+      final sig = krypto.schluesselBestaetigen(_konto!, kontoId!, b.schluessel, zweck: b.kryptoZweck);
+      await api.bestaetigen(b.kontoId, b64(sig), f.idToken);
+      if (bekannte.merken(krypto, b.schluessel, geprueft: true, name: b.dienst ? 'Tresor-Dienst' : b.name)) await _ablageSpeichern();
+      await bestaetigungenLaden();
+      dienstMeldung = b.dienst
+          ? 'Der Tresor-Dienst ist bestätigt. Er gibt den Mitgliedern der AD-Gruppen jetzt Zugang.'
+          : 'Der neue Schlüssel von ${b.name} ist bestätigt.';
+    } on AntwortFehler catch (e) {
+      dienstMeldung = switch (e.fehler) {
+        'frische_anmeldung' => 'Die Anmeldung war nicht frisch genug. Bitte nochmals bestätigen.',
+        'selbst' => 'Den eigenen Schlüssel muss ein anderer Admin bestätigen.',
+        _ => 'Bestätigen ging nicht: ${_text(e)}',
+      };
+    } catch (e) {
+      dienstMeldung = 'Bestätigen ging nicht: ${_text(e)}';
+    }
+    notifyListeners();
+  }
+
+  void dienstMeldungGesehen() {
+    dienstMeldung = null;
+    notifyListeners();
+  }
+
+  /// Widerrufen (Dienst: die Apps nehmen nichts mehr von ihm an) bzw. ablehnen.
+  Future<void> bestaetigungWiderrufen(Bestaetigung b) async {
+    await api.bestaetigungWiderrufen(b.kontoId);
+    await bestaetigungenLaden();
   }
 
   Future<Map<String, dynamic>> tresorProtokoll(String tId) => api.tresorProtokoll(tId);

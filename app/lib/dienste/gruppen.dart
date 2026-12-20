@@ -2,7 +2,10 @@
 //
 // Gruppentresore: Modelle und reine Logik (ohne Netz), damit sie sich ohne
 // Server testen lassen. Freischalten, Schlüsselwechsel und bekannte Schlüssel.
+import 'dart:convert';
 import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
 
 import 'package:passwort_krypto/passwort_krypto.dart';
 
@@ -36,6 +39,7 @@ class TresorInfo {
     this.verwalter = 0,
     this.mitglieder = 0,
     this.wechselNoetig = false,
+    this.wartetAuf,
   });
 
   factory TresorInfo.ausJson(Map<String, dynamic> j) => TresorInfo(
@@ -51,11 +55,12 @@ class TresorInfo {
     verwalter: j['verwalter'] as int? ?? 0,
     mitglieder: j['mitglieder'] as int? ?? 0,
     wechselNoetig: j['wechselNoetig'] as bool? ?? false,
+    wartetAuf: j['wartetAuf'] as String?,
   );
 
   final String id;
 
-  /// persoenlich, ad, eigen
+  /// persoenlich, eigen, verwaltet (AD-Gruppe, Tresor-Dienst), ad (alt, Etappe 2)
   final String art;
   final Rolle rolle;
 
@@ -70,6 +75,10 @@ class TresorInfo {
   final int mitglieder;
   final bool wechselNoetig;
 
+  /// Verwaltete Tresore, noch nicht aktiv: 'dienst' (Dienst gibt gleich Zugang)
+  /// oder 'admin' (eigener Schlüssel geändert, ein Admin muss bestätigen).
+  final String? wartetAuf;
+
   /// Entschlüsselter Name (nach dem Öffnen gesetzt).
   String? name;
 
@@ -78,6 +87,9 @@ class TresorInfo {
 
   bool get persoenlich => art == 'persoenlich';
   bool get gruppe => !persoenlich;
+
+  /// Verwalteter AD-Tresor: Mitglieder und Schlüssel pflegt der Tresor-Dienst.
+  bool get verwaltet => art == 'verwaltet';
 
   String get anzeigeName {
     if (name != null) return name!;
@@ -88,11 +100,21 @@ class TresorInfo {
   String get artText => switch (art) {
     'persoenlich' => 'Persönlicher Tresor',
     'ad' => 'AD-Gruppe ${adGruppe ?? ''}'.trim(),
+    'verwaltet' => 'Verwaltet durch Rosenweg (AD-Gruppe ${adGruppe ?? ''})',
     _ => 'Eigene Gruppe',
   };
 
   /// Weniger als zwei aktive Verwalter: der Tresor könnte verloren gehen.
-  bool get zuWenigVerwalter => gruppe && aktiv && verwalter < 2;
+  /// Verwaltete Tresore haben keine Verwalter (der Dienst hält den Schlüssel).
+  bool get zuWenigVerwalter => gruppe && !verwaltet && aktiv && verwalter < 2;
+
+  /// Text für einen wartenden Tresor.
+  String get wartetText => switch (wartetAuf) {
+    'admin' => 'Dein Schlüssel hat sich geändert (Konto zurückgesetzt?). Ein Admin muss ihn bestätigen, '
+        'bevor du wieder Zugang bekommst.',
+    'dienst' => 'Wartet auf den Tresor-Dienst (meist innert einer Minute).',
+    _ => 'Wartet auf Freischaltung durch ein Mitglied.',
+  };
 }
 
 /// Ein Mitglied eines Tresors (aus GET /tresore/:t/mitglieder).
@@ -133,7 +155,7 @@ class Mitglied {
   final Rolle rolle;
   final bool aktiv;
 
-  /// besitzer, ad, manuell
+  /// besitzer, ad, manuell, dienst (der Tresor-Dienst selbst)
   final String quelle;
   final OeffentlicheSchluessel schluessel;
 
@@ -142,6 +164,7 @@ class Mitglied {
   final String? zugangVon;
 
   bool get ausAd => quelle == 'ad';
+  bool get istDienst => quelle == 'dienst';
 }
 
 /// Was die App über einen öffentlichen Schlüssel weiss.
@@ -336,7 +359,7 @@ Schluesselwechsel schluesselwechselVorbereiten({
 
 /// Ergebnis eines Schlüsselwechsels für die Anzeige «diese Passwörter ändern».
 class WechselErgebnis {
-  WechselErgebnis({required this.tresorId, required this.tresorName, required this.entfernte, required this.zuAendern});
+  WechselErgebnis({required this.tresorId, required this.tresorName, required this.entfernte, required this.zuAendern, this.hinweisId});
   final String tresorId;
   final String tresorName;
 
@@ -345,6 +368,40 @@ class WechselErgebnis {
 
   /// (Eintrags-ID, Titel) der Passwörter, die die Person gesehen haben könnte
   final List<(String, String)> zuAendern;
+
+  /// Kam als Hinweis vom Server (Schlüsselwechsel durch den Tresor-Dienst).
+  final int? hinweisId;
+}
+
+// ───────────────────────── Tresor-Dienst ─────────────────────────
+
+/// Fingerabdruck öffentlicher Schlüssel zum Vergleichen (wie der Prüfcode).
+String fingerabdruck(Krypto k, OeffentlicheSchluessel o) => k.pruefcodeVon(o);
+
+/// Darf die App Zugänge von diesem Dienstschlüssel annehmen? Kette:
+/// Admin-Kontoschlüssel (der App bekannt) → Signatur über den Dienstschlüssel.
+/// Liefert null, wenn alles stimmt, sonst den Grund.
+///
+/// [schluessel] ist die Antwort von GET /konten/:id/schluessel des Dienstes,
+/// [admin] die (von der App verankerten) Schlüssel des bestätigenden Admins.
+String? dienstKetteFehler(Krypto k, OeffentlicheSchluessel dienst, Map<String, dynamic> schluessel, OeffentlicheSchluessel? admin) {
+  if (schluessel['art'] != 'dienst') return 'Das ist nicht der Tresor-Dienst.';
+  if (schluessel['ersetzt'] == true) return 'Dieser Schlüssel des Tresor-Dienstes wurde ersetzt.';
+  final b = schluessel['bestaetigung'] as Map<String, dynamic>?;
+  if (b == null || b['zweck'] != 'dienst' || b['bestaetigt'] == null || b['signatur'] == null || b['vonKonto'] == null) {
+    return 'Der Tresor-Dienst ist noch von keinem Admin bestätigt.';
+  }
+  if (b['widerrufen'] != null) return 'Ein Admin hat den Tresor-Dienst widerrufen.';
+  if (admin == null || admin.kontoId != b['vonKonto']) return 'Der bestätigende Admin ist nicht bekannt.';
+  try {
+    k.oeffentlichePruefen(dienst);
+  } on KryptoFehler {
+    return 'Der Schlüssel des Tresor-Dienstes ist ungültig.';
+  }
+  if (!k.bestaetigungPruefen(admin, dienst, ausB64(b['signatur'] as String), zweck: Krypto.zweckDienst)) {
+    return 'Die Bestätigung des Tresor-Dienstes stimmt nicht.';
+  }
+  return null;
 }
 
 /// Hinweistext bei zu wenigen Verwaltern (null = alles gut).
@@ -354,3 +411,72 @@ String? verwalterWarnung(TresorInfo t) {
   return 'Dieser Tresor hat nur einen aktiven Verwalter. Damit er nicht verloren geht, '
       'sollten mindestens zwei Personen die Rolle «Verwalten» haben.';
 }
+
+/// Eine Bestätigung, um die der Tresor-Dienst die Admins bittet (GET /bestaetigungen):
+/// den Schlüssel des Dienstes selbst oder den geänderten Schlüssel einer Person.
+class Bestaetigung {
+  Bestaetigung({
+    required this.kontoId,
+    required this.name,
+    required this.zweck,
+    required this.schluessel,
+    this.grund,
+    this.angefragt,
+    this.bestaetigt,
+    this.vonName,
+    this.widerrufen,
+    this.selbst = false,
+    this.ersetzt,
+    this.gruppen = const [],
+  });
+
+  factory Bestaetigung.ausJson(Map<String, dynamic> j) {
+    final s = j['schluessel'] as Map<String, dynamic>;
+    final id = j['kontoId'] as String;
+    DateTime? zeit(Object? v) => v == null ? null : DateTime.parse(v as String).toLocal();
+    return Bestaetigung(
+      kontoId: id,
+      name: j['name'] as String? ?? '',
+      zweck: j['zweck'] as String,
+      grund: j['grund'] as String?,
+      angefragt: zeit(j['angefragt']),
+      bestaetigt: zeit(j['bestaetigt']),
+      vonName: j['vonName'] as String?,
+      widerrufen: zeit(j['widerrufen']),
+      selbst: j['selbst'] == true,
+      ersetzt: j['ersetzt'] as String?,
+      gruppen: (j['gruppen'] as List? ?? const []).cast<String>(),
+      schluessel: OeffentlicheSchluessel(
+        kontoId: id,
+        box: ausB64(s['boxPublic'] as String),
+        sign: ausB64(s['signPublic'] as String),
+        signatur: ausB64(s['signatur'] as String),
+      ),
+    );
+  }
+
+  final String kontoId;
+  final String name;
+
+  /// 'dienst' (Schlüssel des Tresor-Dienstes) oder 'konto' (geänderter Schlüssel einer Person)
+  final String zweck;
+  final String? grund;
+  final DateTime? angefragt;
+  final DateTime? bestaetigt;
+  final String? vonName;
+  final DateTime? widerrufen;
+
+  /// Betrifft die angemeldete Person selbst: darf sie nicht bestätigen.
+  final bool selbst;
+  final String? ersetzt;
+  final List<String> gruppen;
+  final OeffentlicheSchluessel schluessel;
+
+  bool get dienst => zweck == 'dienst';
+  bool get offen => bestaetigt == null && widerrufen == null;
+  String get kryptoZweck => dienst ? Krypto.zweckDienst : Krypto.zweckKonto;
+}
+
+/// nonce der frischen Anmeldung (wie server/lib/dienst.js bestaetigungNonce).
+String bestaetigungNonce(String kontoId, Uint8List box, Uint8List sign) =>
+    base64Url.encode(sha256.convert(utf8.encode('rwpw1|bestaetigen|$kontoId|${hex(box)}|${hex(sign)}')).bytes).replaceAll('=', '');

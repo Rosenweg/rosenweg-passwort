@@ -37,5 +37,13 @@ abstract class Anmeldung {
   /// Tokens vergessen.
   void abmelden();
 
+  /// Frische Anmeldung bei authentik (Passwort nochmals eingeben, prompt=login),
+  /// z. B. bevor ein Admin einen Schlüssel bestätigt. [nonce] bindet das
+  /// ID-Token an genau diese Bestätigung; [auftrag] überlebt den Seitenwechsel.
+  Future<void> frischAnmelden({required String nonce, required String auftrag});
+
+  /// Nach der Rückkehr von [frischAnmelden]: Auftrag und ID-Token (nur einmal).
+  ({String auftrag, String idToken})? frischeAnmeldungAbholen();
+
   factory Anmeldung(OidcEinstellungen e) => plattform.erstellen(e);
 }
