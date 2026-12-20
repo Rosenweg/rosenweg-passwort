@@ -40,14 +40,18 @@ class WebAnmeldung implements Anmeldung {
   ({String auftrag, String idToken})? _frisch;
 
   @override
-  Future<void> anmelden() => _weiter();
+  Future<void> anmelden({String? nonce, String? auftrag, int? maxAlter}) =>
+      _weiter(nonce: nonce, auftrag: auftrag, maxAlter: maxAlter);
 
   @override
-  Future<void> frischAnmelden({required String nonce, required String auftrag}) => _weiter(nonce: nonce, auftrag: auftrag);
+  Future<void> frischAnmelden({required String nonce, required String auftrag}) =>
+      _weiter(nonce: nonce, auftrag: auftrag, frisch: true);
 
-  /// prompt=login und max_age=0: authentik fragt sicher nochmals nach dem
-  /// Passwort, auth_time im ID-Token ist jetzt (der Server prüft das).
-  Future<void> _weiter({String? nonce, String? auftrag}) async {
+  /// [frisch]: prompt=login und max_age=0 – authentik fragt sicher nochmals
+  /// nach dem Passwort bzw. Passkey, auth_time im ID-Token ist jetzt (der
+  /// Server prüft das). [maxAlter]: max_age – nur nachfragen, wenn die
+  /// Anmeldung bei authentik älter ist.
+  Future<void> _weiter({String? nonce, String? auftrag, bool frisch = false, int? maxAlter}) async {
     final d = await _entdecken();
     final verifier = _b64url(_zufall(32));
     final state = _b64url(_zufall(16));
@@ -61,7 +65,8 @@ class WebAnmeldung implements Anmeldung {
       'state': state,
       'code_challenge': challenge,
       'code_challenge_method': 'S256',
-      if (nonce != null) ...{'nonce': nonce, 'prompt': 'login', 'max_age': '0'},
+      'nonce': ?nonce,
+      if (frisch) ...{'prompt': 'login', 'max_age': '0'} else if (maxAlter != null) 'max_age': '$maxAlter',
     });
     web.window.location.assign(ziel.toString());
   }

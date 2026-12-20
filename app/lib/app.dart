@@ -40,11 +40,16 @@ class Huelle extends StatefulWidget {
 
 class _HuelleState extends State<Huelle> {
   Timer? _sperre;
+  Timer? _freigaben;
   AppPhase? _vorher;
 
   @override
   void initState() {
     super.initState();
+    // Offen: regelmässig nachsehen, ob ein neues Gerät um Freigabe bittet.
+    _freigaben = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (widget.dienst.phase == AppPhase.offen) widget.dienst.freigabenLaden().catchError((_) {});
+    });
     widget.dienst.addListener(_geaendert);
     HardwareKeyboard.instance.addHandler(_taste);
     sperrMinuten.addListener(_bedient);
@@ -56,6 +61,7 @@ class _HuelleState extends State<Huelle> {
     HardwareKeyboard.instance.removeHandler(_taste);
     sperrMinuten.removeListener(_bedient);
     _sperre?.cancel();
+    _freigaben?.cancel();
     super.dispose();
   }
 

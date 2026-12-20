@@ -4,6 +4,7 @@
 // den benutzten Endpunkten wie server/lib (Rollen, Versionen, Zugänge), prüft
 // aber keine Signaturen – das machen die Server-Tests.
 import 'package:rosenweg_passwort/dienste/api.dart';
+import 'package:rosenweg_passwort/dienste/konto.dart';
 
 class FakeServer {
   final konten = <String, Map<String, dynamic>>{}; // kontoId → Konto-JSON
@@ -25,6 +26,18 @@ class FakeServer {
 
   /// Letzte Bestätigung (Admin-Konto, Ziel, ID-Token).
   final bestaetigt = <(String, String, String)>[];
+
+  /// Geräte je Konto (mit Serverhälfte bei Art «konto»).
+  final geraete = <String, List<Map<String, dynamic>>>{};
+
+  /// Ist die authentik-Anmeldung frisch genug? (Sonst 403 frische_anmeldung.)
+  var anmeldungFrisch = true;
+
+  /// Entsperren mit dem Konto: (Gerät, ID-Token, Zufall).
+  final entsperrt = <(String, String, String)>[];
+
+  /// Freigaben: id → {konto, name, kommitment, zufall, boxPublic, versiegelt, erstellt, ablauf}
+  final freigaben = <String, Map<String, dynamic>>{};
 
   void hinweisFuer(String kontoId, String tresorId, Map<String, Object?> details) =>
       (hinweise[kontoId] ??= []).add({'id': ++_hinweisId, 'tresorId': tresorId, 'art': 'passwoerter_aendern', 'details': details});
@@ -56,8 +69,102 @@ class FakeApi implements PasswortApi {
     return {
       'nutzer': {'name': 'Person $sub', 'email': '$sub@test', 'admin': s.admins.contains(sub)},
       'konto': id == null ? null : s.konten[id],
-      'geraete': <Object>[],
+      'geraete': id == null ? <Object>[] : await geraete(),
     };
+  }
+
+  // ───── Geräte, Entsperren mit dem Konto, Freigaben ─────
+
+  @override
+  Future<List<Map<String, dynamic>>> geraete() async => [
+    for (final g in s.geraete[_ich] ?? const <Map<String, dynamic>>[]) {...g}..remove('serverHaelfte'),
+  ];
+
+  @override
+  Future<void> geraetAnmelden(Map<String, Object?> d) async {
+    if (d['art'] == 'konto' && (d['serverHaelfte'] as String?)?.isNotEmpty != true) throw _fehler(400, 'eingabe');
+    (s.geraete[_ich] ??= []).add({
+      'id': d['id'], 'art': d['art'], 'name': d['name'], 'umschlag': d['umschlag'], 'credentialId': d['credentialId'],
+      'serverHaelfte': d['serverHaelfte'], 'zuletztGesehen': DateTime.now().toUtc().toIso8601String(),
+    });
+  }
+
+  @override
+  Future<void> geraetEntfernen(String id) async {
+    final l = s.geraete[_ich] ?? [];
+    if (!l.any((g) => g['id'] == id)) throw _fehler(404, 'unbekannt');
+    l.removeWhere((g) => g['id'] == id);
+  }
+
+  @override
+  Future<void> geraetGesehen(String id) async {}
+
+  /// Wie der Server: ID-Token `id-token-NONCE`, NONCE = entsperrenNonce(Gerät, Zufall).
+  @override
+  Future<Map<String, dynamic>> kontoEntsperren(String geraetId, String idToken, String zufall) async {
+    final g = (s.geraete[_ich] ?? const []).where((g) => g['id'] == geraetId && g['art'] == 'konto').firstOrNull;
+    if (g == null) throw _fehler(404, 'unbekannt');
+    if (idToken != 'id-token-${entsperrenNonce(geraetId, zufall)}') throw _fehler(403, 'frische_anmeldung', {'grund': 'nonce'});
+    if (!s.anmeldungFrisch) throw _fehler(403, 'frische_anmeldung', {'grund': 'nicht_frisch'});
+    s.entsperrt.add((geraetId, idToken, zufall));
+    return {'serverHaelfte': g['serverHaelfte']};
+  }
+
+  Map<String, dynamic> _freigabe(String id) {
+    final f = s.freigaben[id];
+    if (f == null || f['konto'] != _ich) throw _fehler(404, 'unbekannt');
+    return f;
+  }
+
+  Map<String, dynamic> _freigabeJson(String id, Map<String, dynamic> f) => {
+    'id': id, 'name': f['name'], 'kommitment': f['kommitment'], 'zufall': f['zufall'], 'boxPublic': f['boxPublic'],
+    'versiegelt': f['versiegelt'], 'erstellt': f['erstellt'], 'ablauf': f['ablauf'],
+  };
+
+  @override
+  Future<void> freigabeAnfragen(String id, String kommitment, String name) async {
+    s.freigaben[id] = {
+      'konto': _ich, 'name': name, 'kommitment': kommitment, 'erstellt': DateTime.now().toUtc().toIso8601String(),
+      'ablauf': DateTime.now().toUtc().add(const Duration(minutes: 10)).toIso8601String(),
+    };
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> freigaben() async => [
+    for (final MapEntry(:key, :value) in s.freigaben.entries)
+      if (value['konto'] == _ich && value['versiegelt'] == null) _freigabeJson(key, value),
+  ];
+
+  @override
+  Future<Map<String, dynamic>> freigabe(String id) async => _freigabeJson(id, _freigabe(id));
+
+  @override
+  Future<void> freigabeZufall(String id, String zufall) async {
+    final f = _freigabe(id);
+    if (f['zufall'] != null) throw _fehler(409, 'schon_beantwortet');
+    f['zufall'] = zufall;
+  }
+
+  @override
+  Future<void> freigabeSchluessel(String id, String boxPublic) async {
+    final f = _freigabe(id);
+    if (f['zufall'] == null) throw _fehler(409, 'noch_kein_zufall');
+    if (f['boxPublic'] != null) throw _fehler(409, 'schon_gesetzt');
+    f['boxPublic'] = boxPublic;
+  }
+
+  @override
+  Future<void> freigeben(String id, String versiegelt) async {
+    final f = _freigabe(id);
+    if (f['boxPublic'] == null) throw _fehler(409, 'noch_kein_schluessel');
+    if (f['versiegelt'] != null) throw _fehler(409, 'schon_freigegeben');
+    f['versiegelt'] = versiegelt;
+  }
+
+  @override
+  Future<void> freigabeLoeschen(String id) async {
+    _freigabe(id);
+    s.freigaben.remove(id);
   }
 
   @override

@@ -7,7 +7,7 @@ class _Fehlt implements Anmeldung {
   @override
   Future<bool> beimStart() async => false;
   @override
-  Future<void> anmelden() async =>
+  Future<void> anmelden({String? nonce, String? auftrag, int? maxAlter}) async =>
       throw AnmeldeFehler('Die Apps für Android und Computer folgen in Etappe 3. Bitte im Browser öffnen.');
   @override
   Future<String?> zugangsToken() async => null;

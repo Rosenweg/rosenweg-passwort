@@ -32,19 +32,38 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
         EinstellungsAbschnitt(
           titel: 'Geräte und Passkeys',
           symbol: Icons.devices,
-          erklaerung: 'Damit öffnest du deinen Tresor. Entferne Geräte, die du nicht mehr hast.',
+          erklaerung: 'Damit öffnest du deinen Tresor. Geräte mit «Rosenweg-Konto» entsperren nach einer frischen '
+              'Anmeldung bei authentik. Entferne Geräte, die du nicht mehr hast.',
           zeilen: [
             for (final g in d.geraete)
               ListTile(
-                leading: Icon(g['art'] == 'passkey' ? Icons.fingerprint : Icons.smartphone),
-                title: Text((g['name'] as String?)?.isNotEmpty == true ? g['name'] as String : 'Gerät'),
-                subtitle: Text('Zuletzt benutzt ${datumZeit(DateTime.parse(g['zuletztGesehen'] as String).toLocal())}'),
+                key: Key('geraet-${g['id']}'),
+                leading: Icon(switch (g['art']) {
+                  'passkey' => Icons.fingerprint,
+                  'konto' => Icons.computer,
+                  _ => Icons.smartphone,
+                }),
+                title: Text([
+                  (g['name'] as String?)?.isNotEmpty == true ? g['name'] as String : 'Gerät',
+                  if (g['id'] == d.diesesGeraet) '(dieses Gerät)',
+                ].join(' ')),
+                subtitle: Text([
+                  switch (g['art']) {
+                    'passkey' => 'Passkey',
+                    'konto' => 'Rosenweg-Konto',
+                    _ => 'App',
+                  },
+                  'zuletzt benutzt ${datumZeit(DateTime.parse(g['zuletztGesehen'] as String).toLocal())}',
+                ].join(' · ')),
                 trailing: IconButton(
                   tooltip: 'Entfernen',
                   icon: const Icon(Icons.delete_outline),
                   onPressed: () async {
-                    if (!await frage(context, 'Entfernen?', 'Mit diesem Passkey bzw. Gerät lässt sich der Tresor danach nicht mehr öffnen.',
-                        ja: 'Entfernen', gefaehrlich: true)) {
+                    final text = g['art'] == 'konto'
+                        ? 'Auf diesem Gerät lässt sich der Tresor danach nicht mehr mit dem Rosenweg-Konto entsperren '
+                              '(der Server löscht seine Hälfte des Schlüssels).'
+                        : 'Mit diesem Passkey bzw. Gerät lässt sich der Tresor danach nicht mehr öffnen.';
+                    if (!await frage(context, 'Entfernen?', text, ja: 'Entfernen', gefaehrlich: true)) {
                       return;
                     }
                     try {
@@ -55,7 +74,7 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
                   },
                 ),
               ),
-            if (d.geraete.isEmpty) const ListTile(title: Text('Noch keine. Ohne Passkey brauchst du zum Entsperren den Wiederherstellungscode.')),
+            if (d.geraete.isEmpty) const ListTile(title: Text('Noch keine. Ohne Gerät oder Passkey brauchst du zum Entsperren den Wiederherstellungscode.')),
             if (d.passkeys.verfuegbar)
               EinstellungsLink(titel: 'Passkey hinzufügen', symbol: Icons.add, onTap: () => passkeyEinrichten(context, d)),
           ],
@@ -141,6 +160,10 @@ Future<void> _neuerCode(BuildContext context, TresorDienst d) async {
 const _aktionen = {
   'konto_eingerichtet': 'Tresor eingerichtet',
   'geraet_angemeldet': 'Gerät/Passkey hinzugefügt',
+  'konto_entsperrt': 'Mit dem Rosenweg-Konto entsperrt',
+  'freigabe_angefragt': 'Neues Gerät hat um Freigabe gebeten',
+  'freigabe_erteilt': 'Neues Gerät freigegeben',
+  'freigabe_abgelehnt': 'Freigabe abgelehnt oder abgebrochen',
   'geraet_entfernt': 'Gerät/Passkey entfernt',
   'wiederherstellungscode_neu': 'Neuer Wiederherstellungscode',
   'eintrag_angelegt': 'Eintrag angelegt',

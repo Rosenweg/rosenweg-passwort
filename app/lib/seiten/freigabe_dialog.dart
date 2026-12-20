@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Offenes Gerät: ein neues Gerät desselben Kontos bittet um Freigabe. Die
+// App antwortet mit eigenem Zufall, wartet auf den Schlüssel des neuen Geräts
+// und zeigt den Prüfcode. Erst wenn die Person bestätigt, dass er mit dem Code
+// auf dem neuen Gerät übereinstimmt, geht das Kontogeheimnis (versiegelt) hin.
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:passwort_krypto/passwort_krypto.dart';
+import 'package:rosenweg_basis/rosenweg_basis.dart';
+
+import '../dienste/konto.dart';
+import '../dienste/tresor_dienst.dart';
+import '../werkzeuge.dart';
+
+Future<void> freigabeDialog(BuildContext context, TresorDienst d, FreigabeAnfrage f) async {
+  final ergebnis = await showDialog<String>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => _FreigabeDialog(dienst: d, anfrage: f),
+  );
+  if (ergebnis != null && context.mounted) zeigeMeldung(context, ergebnis);
+}
+
+class _FreigabeDialog extends StatefulWidget {
+  const _FreigabeDialog({required this.dienst, required this.anfrage});
+  final TresorDienst dienst;
+  final FreigabeAnfrage anfrage;
+
+  @override
+  State<_FreigabeDialog> createState() => _FreigabeDialogState();
+}
+
+class _FreigabeDialogState extends State<_FreigabeDialog> {
+  String? _code;
+  String? _fehler;
+  bool _arbeitet = false;
+  Timer? _timer;
+
+  TresorDienst get d => widget.dienst;
+  String get _id => widget.anfrage.id;
+
+  @override
+  void initState() {
+    super.initState();
+    _starten();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _starten() async {
+    try {
+      await d.freigabeBeantworten(_id);
+    } catch (e) {
+      if (mounted) setState(() => _fehler = _text(e));
+      return;
+    }
+    var laeuft = false;
+    _timer = Timer.periodic(const Duration(seconds: 2), (_) async {
+      if (laeuft || _code != null) return;
+      laeuft = true;
+      try {
+        final c = await d.freigabeCode(_id);
+        if (c != null) {
+          _timer?.cancel();
+          if (mounted) setState(() => _code = c);
+        }
+      } catch (e) {
+        _timer?.cancel();
+        if (mounted) setState(() => _fehler = _text(e));
+      } finally {
+        laeuft = false;
+      }
+    });
+  }
+
+  static String _text(Object e) => switch (e) {
+    StateError(:final message) => message,
+    KryptoFehler(:final meldung) => meldung,
+    _ => TresorDienst.fehlerText(e),
+  };
+
+  Future<void> _freigeben() async {
+    setState(() => _arbeitet = true);
+    try {
+      await d.freigeben(_id);
+      if (mounted) Navigator.pop(context, '«${widget.anfrage.name}» ist freigegeben.');
+    } catch (e) {
+      if (mounted) setState(() => _fehler = _text(e));
+    } finally {
+      if (mounted) setState(() => _arbeitet = false);
+    }
+  }
+
+  Future<void> _ablehnen() async {
+    _timer?.cancel();
+    await d.freigabeAblehnen(_id);
+    if (mounted) Navigator.pop(context, 'Anfrage abgelehnt.');
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Neues Gerät freigeben'),
+    content: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 420),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('«${widget.anfrage.name}» möchte deinen Tresor öffnen (angefragt ${datumZeit(widget.anfrage.erstellt)}).'),
+        const SizedBox(height: 12),
+        if (_fehler != null)
+          Hinweis(_fehler!, art: HinweisArt.fehler)
+        else if (_code == null) ...[
+          const Text('Warte auf das neue Gerät …'),
+          const SizedBox(height: 16),
+          const Center(child: CircularProgressIndicator()),
+        ] else ...[
+          const Text('Stimmt dieser Prüfcode mit dem Code auf dem neuen Gerät überein?'),
+          const SizedBox(height: 12),
+          Semantics(
+            label: 'Prüfcode ${_code!.split('').join(' ')}',
+            child: ExcludeSemantics(
+              child: SelectableText(_code!, key: const Key('freigabe-code-offen'), textAlign: TextAlign.center,
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 32, fontWeight: FontWeight.bold, letterSpacing: 4)),
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Hinweis('Gib nur frei, wenn du das neue Gerät selbst vor dir hast und die Codes gleich sind. '
+              'Das Gerät kann danach alle deine Tresore öffnen.', art: HinweisArt.warnung),
+        ],
+      ]),
+    ),
+    actions: [
+      if (_fehler != null)
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Schliessen'))
+      else
+        TextButton(key: const Key('freigabe-ablehnen'), onPressed: _arbeitet ? null : _ablehnen, child: const Text('Ablehnen')),
+      if (_code != null && _fehler == null)
+        FilledButton(key: const Key('freigabe-bestaetigen'), onPressed: _arbeitet ? null : _freigeben,
+            child: const Text('Stimmt überein – freigeben')),
+    ],
+  );
+}

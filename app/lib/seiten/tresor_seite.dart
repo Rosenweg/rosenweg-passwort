@@ -8,6 +8,7 @@ import '../dienste/tresor_dienst.dart';
 import '../werkzeuge.dart';
 import 'eintrag_seite.dart';
 import 'einstellungen.dart';
+import 'freigabe_dialog.dart';
 import 'gruppen_dialoge.dart';
 import 'dienst_seite.dart';
 import 'mitglieder_seite.dart';
@@ -165,6 +166,43 @@ class _TresorSeiteState extends State<TresorSeite> {
     final warnung = a == null ? null : verwalterWarnung(a);
     Widget abstand(Widget w) => Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 0), child: w);
     return [
+      for (final f in d.freigabeAnfragen.where((f) => !f.beantwortet))
+        abstand(WarnKarte(
+          art: HinweisArt.info,
+          symbol: Icons.devices_other,
+          titel: 'Neues Gerät möchte entsperrt werden',
+          text: '«${f.name}» bittet um Freigabe. Vergleiche den Prüfcode, bevor du freigibst.',
+          aktion: FilledButton(
+            key: const Key('freigabe-pruefen'),
+            onPressed: () async {
+              await freigabeDialog(context, d, f);
+              if (mounted) setState(() {});
+            },
+            child: const Text('Prüfen'),
+          ),
+        )),
+      if (d.huelleHinweis != null)
+        abstand(WarnKarte(
+          art: HinweisArt.info,
+          symbol: Icons.computer,
+          titel: 'Gerät eingerichtet',
+          text: d.huelleHinweis!,
+          aktion: Wrap(spacing: 8, children: [
+            TextButton(
+              key: const Key('huelle-rueckgaengig'),
+              onPressed: () async {
+                try {
+                  await d.huelleEntfernen();
+                  if (mounted) zeigeMeldung(context, 'Dieses Gerät ist wieder entfernt.');
+                } catch (e) {
+                  if (mounted) zeigeMeldung(context, TresorDienst.fehlerText(e), fehler: true);
+                }
+              },
+              child: const Text('Rückgängig'),
+            ),
+            TextButton(key: const Key('huelle-ok'), onPressed: d.huelleHinweisGesehen, child: const Text('OK')),
+          ]),
+        )),
       if (d.dienstMeldung != null)
         abstand(WarnKarte(
           art: HinweisArt.info,

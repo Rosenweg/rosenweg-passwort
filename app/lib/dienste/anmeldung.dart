@@ -28,8 +28,12 @@ abstract class Anmeldung {
   /// Verarbeitet die Rückkehr von authentik. true = angemeldet.
   Future<bool> beimStart();
 
-  /// Zur Anmeldung bei authentik (verlässt im Browser die Seite).
-  Future<void> anmelden();
+  /// Zur Anmeldung bei authentik (verlässt im Browser die Seite). [nonce] und
+  /// [auftrag] wie bei [frischAnmelden], aber ohne prompt=login. [maxAlter]
+  /// (Sekunden, OIDC max_age): Ist die Anmeldung bei authentik älter, fragt
+  /// authentik nochmals nach – so ist sie danach sicher frisch genug, um mit
+  /// dem Rosenweg-Konto zu entsperren.
+  Future<void> anmelden({String? nonce, String? auftrag, int? maxAlter});
 
   /// Gültiges Access-Token (erneuert bei Bedarf) oder null.
   Future<String?> zugangsToken();
@@ -38,11 +42,13 @@ abstract class Anmeldung {
   void abmelden();
 
   /// Frische Anmeldung bei authentik (Passwort nochmals eingeben, prompt=login),
-  /// z. B. bevor ein Admin einen Schlüssel bestätigt. [nonce] bindet das
+  /// z. B. bevor ein Admin einen Schlüssel bestätigt oder um nach dem
+  /// automatischen Sperren mit dem Rosenweg-Konto zu entsperren. [nonce] bindet das
   /// ID-Token an genau diese Bestätigung; [auftrag] überlebt den Seitenwechsel.
   Future<void> frischAnmelden({required String nonce, required String auftrag});
 
-  /// Nach der Rückkehr von [frischAnmelden]: Auftrag und ID-Token (nur einmal).
+  /// Nach der Rückkehr von [frischAnmelden] (oder [anmelden] mit Auftrag):
+  /// Auftrag und ID-Token (nur einmal).
   ({String auftrag, String idToken})? frischeAnmeldungAbholen();
 
   factory Anmeldung(OidcEinstellungen e) => plattform.erstellen(e);

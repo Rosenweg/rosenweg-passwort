@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:passwort_krypto/passwort_krypto.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
@@ -20,13 +22,55 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
   bool _arbeitet = false;
   String? _fehler;
   final _code = TextEditingController();
+  Timer? _freigabeTimer;
+  bool _prueft = false;
 
   TresorDienst get d => widget.dienst;
 
   @override
+  void initState() {
+    super.initState();
+    if (d.neueFreigabe != null) _freigabeBeobachten();
+  }
+
+  @override
   void dispose() {
+    _freigabeTimer?.cancel();
     _code.dispose();
     super.dispose();
+  }
+
+  /// Neues Gerät: Anfrage stellen und alle 2 Sekunden nachsehen.
+  Future<void> _freigabeStarten() => _los(() async {
+    await d.freigabeStarten();
+    _freigabeBeobachten();
+  });
+
+  void _freigabeBeobachten() {
+    _freigabeTimer?.cancel();
+    _freigabeTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
+      if (_prueft) return;
+      if (d.neueFreigabe == null) {
+        _freigabeTimer?.cancel();
+        if (mounted) setState(() {});
+        return;
+      }
+      _prueft = true;
+      try {
+        await d.freigabePruefen();
+        if (mounted && _fehler != null) setState(() => _fehler = null);
+      } catch (e) {
+        if (mounted) setState(() => _fehler = TresorDienst.fehlerText(e));
+      } finally {
+        _prueft = false;
+      }
+    });
+  }
+
+  Future<void> _freigabeAbbrechen() async {
+    _freigabeTimer?.cancel();
+    await d.freigabeAbbrechen();
+    if (mounted) setState(() {});
   }
 
   Future<void> _los(Future<void> Function() f) async {
@@ -49,14 +93,70 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
     if (mounted) setState(() => _arbeitet = false);
   }
 
+  /// Neues Gerät wartet auf die Freigabe durch ein offenes Gerät.
+  List<Widget> _freigabe() {
+    final f = d.neueFreigabe!;
+    final code = f.code;
+    return [
+      if (code == null) ...[
+        Text('Öffne Rosenweg Passwort auf einem Gerät, auf dem dein Tresor offen ist. Dort erscheint '
+            '«Neues Gerät möchte entsperrt werden». Die Anfrage gilt bis ${f.ablauf.hour.toString().padLeft(2, '0')}:'
+            '${f.ablauf.minute.toString().padLeft(2, '0')} Uhr.'),
+        const SizedBox(height: 24),
+        const Center(child: CircularProgressIndicator()),
+      ] else ...[
+        const Text('Vergleiche diesen Prüfcode mit dem Code auf dem anderen Gerät. Stimmt er überein, bestätige ihn dort.'),
+        const SizedBox(height: 16),
+        Semantics(
+          label: 'Prüfcode ${code.split('').join(' ')}',
+          child: ExcludeSemantics(
+            child: SelectableText(code, key: const Key('freigabe-code'), textAlign: TextAlign.center,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 32, fontWeight: FontWeight.bold, letterSpacing: 4)),
+          ),
+        ),
+        const SizedBox(height: 16),
+        const Text('Wartet auf die Bestätigung …', textAlign: TextAlign.center),
+      ],
+      if (_fehler != null) ...[const SizedBox(height: 16), Hinweis(_fehler!, art: HinweisArt.fehler)],
+      const SizedBox(height: 24),
+      TextButton(key: const Key('freigabe-abbrechen'), onPressed: _freigabeAbbrechen, child: const Text('Abbrechen')),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (d.neueFreigabe != null) {
+      return Karte(titel: 'Neues Gerät freigeben', kinder: _freigabe());
+    }
     final passkey = d.passkeyGeraete.isNotEmpty && d.passkeys.verfuegbar;
-    final code = _mitCode || !passkey;
+    final konto = d.kontoEntsperrenMoeglich;
+    final code = _mitCode || (!passkey && !konto);
     return Karte(titel: 'Tresor gesperrt', kinder: [
       Text('Angemeldet als ${d.nutzerName}.', textAlign: TextAlign.center),
       const SizedBox(height: 24),
-      if (passkey && !code) ...[
+      if (d.kontoMeldung != null) ...[Hinweis(d.kontoMeldung!, art: HinweisArt.warnung), const SizedBox(height: 16)],
+      if (d.freigabeMeldung != null) ...[Hinweis(d.freigabeMeldung!, art: HinweisArt.warnung), const SizedBox(height: 16)],
+      if (konto && !code) ...[
+        FilledButton.icon(
+          key: const Key('mit-konto'),
+          onPressed: _arbeitet ? null : () => _los(d.mitKontoEntsperren),
+          icon: const Icon(Icons.account_circle_outlined),
+          label: const Text('Mit Rosenweg-Konto entsperren'),
+        ),
+        const Padding(
+          padding: EdgeInsets.only(top: 8, bottom: 8),
+          child: Text('Du meldest dich dazu nochmals bei authentik an, z. B. mit deinem Passkey.', textAlign: TextAlign.center),
+        ),
+        if (passkey)
+          OutlinedButton.icon(
+            key: const Key('mit-passkey'),
+            onPressed: _arbeitet ? null : () => _los(d.mitPasskeyEntsperren),
+            icon: const Icon(Icons.fingerprint),
+            label: const Text('Mit Passkey entsperren'),
+          ),
+        TextButton(onPressed: () => setState(() => _mitCode = true), child: const Text('Wiederherstellungscode verwenden')),
+      ],
+      if (passkey && !konto && !code) ...[
         FilledButton.icon(
           key: const Key('mit-passkey'),
           onPressed: _arbeitet ? null : () => _los(d.mitPasskeyEntsperren),
@@ -66,11 +166,11 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
         TextButton(onPressed: () => setState(() => _mitCode = true), child: const Text('Wiederherstellungscode verwenden')),
       ],
       if (code) ...[
-        if (!passkey)
+        if (!passkey && !konto)
           const Padding(
             padding: EdgeInsets.only(bottom: 12),
-            child: Text('Gib deinen Wiederherstellungscode ein. Danach kannst du einen Passkey einrichten, '
-                'damit du ihn nicht mehr brauchst.'),
+            child: Text('Neues Gerät? Gib deinen Wiederherstellungscode ein oder lass es von einem Gerät freigeben, '
+                'auf dem dein Tresor offen ist. Danach entsperrst du hier mit deinem Rosenweg-Konto.'),
           ),
         TextField(
           key: const Key('code-eingabe'),
@@ -88,7 +188,19 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
           onPressed: _arbeitet ? null : () => _los(() => d.mitCodeEntsperren(_code.text)),
           child: Text(_arbeitet ? 'Wird geprüft …' : 'Entsperren'),
         ),
-        if (passkey) TextButton(onPressed: () => setState(() => _mitCode = false), child: const Text('Doch mit Passkey')),
+        if (konto)
+          TextButton(onPressed: () => setState(() => _mitCode = false), child: const Text('Doch mit Rosenweg-Konto'))
+        else if (passkey)
+          TextButton(onPressed: () => setState(() => _mitCode = false), child: const Text('Doch mit Passkey')),
+      ],
+      if (!konto) ...[
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          key: const Key('freigabe-starten'),
+          onPressed: _arbeitet ? null : _freigabeStarten,
+          icon: const Icon(Icons.devices_other),
+          label: const Text('Von einem anderen Gerät freigeben lassen'),
+        ),
       ],
       if (_fehler != null) ...[const SizedBox(height: 16), Hinweis(_fehler!, art: HinweisArt.fehler)],
       const SizedBox(height: 24),
