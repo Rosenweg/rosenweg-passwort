@@ -22,6 +22,15 @@ function lesen(env = process.env) {
     // Öffentliche Adresse; für CSP und Passkeys (rpId).
     adresse: env.OEFFENTLICHE_ADRESSE || 'https://passwort.rosenweg4303.ch',
     vertrauteProxies: env.TRUST_PROXY || 'loopback, uniquelocal',
+    // Admins des Passwortmanagers (Tresore anlegen, AD-Gruppen verknüpfen): authentik-Gruppen,
+    // ohne Gross/Klein verglichen.
+    adminGruppen: (env.ADMIN_GRUPPEN || 'technik,präsident,praesident').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
+    // AD-Abgleich über die authentik-API (nur lesend). Ohne URL und Token aus.
+    authentik: {
+      apiUrl: env.AUTHENTIK_API_URL || '',
+      apiToken: env.AUTHENTIK_API_TOKEN || '',
+    },
+    abgleichMinuten: env.ABGLEICH_MINUTEN === undefined ? 15 : Number(env.ABGLEICH_MINUTEN),
   };
 }
 
