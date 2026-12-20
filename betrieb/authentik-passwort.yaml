@@ -1,10 +1,10 @@
 # authentik-Blueprint: Anwendung + OAuth2-Provider «Passwort» (Slug passwort).
 # Einspielen (CT 114, authentik 2026.5):
 #   pct push 114 betrieb/authentik-passwort.yaml /tmp/authentik-passwort.yaml
-#   pct exec 114 -- sh -c 'cd <compose-verz> && docker compose cp /tmp/authentik-passwort.yaml server:/tmp/ \
-#     && docker compose exec server ak apply_blueprint /tmp/authentik-passwort.yaml'
-# Vorher prüfen: Name des Signaturschlüssels (den die übrigen Rosenweg-Provider
-# nutzen) und dass die Flows die üblichen Slugs haben.
+#   pct exec 114 -- sh -c 'cd <compose-verz> && docker compose cp /tmp/authentik-passwort.yaml server:/blueprints/authentik-passwort.yaml \
+#     && docker compose exec server ak apply_blueprint /blueprints/authentik-passwort.yaml'
+# ak apply_blueprint nimmt nur Pfade unter /blueprints an (sonst «Invalid blueprint path»).
+# Eingespielt am 12.12.2026 auf authentik 2026.5.3.
 version: 1
 metadata:
   name: Rosenweg Passwort
@@ -25,7 +25,7 @@ entries:
       redirect_uris:
         - matching_mode: strict
           url: https://passwort.rosenweg4303.ch/
-      signing_key: !Find [authentik_crypto.certificatekeypair, [name, authentik Self-signed Certificate]]
+      signing_key: !Find [authentik_crypto.certificatekeypair, [name, rosenweg-signing]  # wie die übrigen Rosenweg-Provider]
       issuer_mode: per_provider
       sub_mode: hashed_user_id
       include_claims_in_id_token: true
