@@ -77,3 +77,31 @@ test('Tresorzugang: Signatur prüfen und Siegel öffnen', async () => {
   const inhalt = s.crypto_box_seal_open(h(z.versiegelt), k.box.publicKey, k.box.privateKey);
   assert.equal(hex(inhalt), z.inhalt);
 });
+
+test('Etappe 2: Ablage der bekannten Schlüssel', async () => {
+  const s = await K.sodium();
+  const k = K.kontoschluesselAus(s, h(v.konto.geheimnis));
+  const a = v.ablage;
+  const schl = s.crypto_kdf_derive_from_key(32, 3, 'rwkonto1', k.geheimnis);
+  assert.equal(hex(schl), a.schluessel);
+  assert.equal(a.aad, `rwpw1|ablage|${v.konto.kontoId}|${a.version}`);
+  const u = K.verschluesseln(s, schl, s.pad(Buffer.from(a.klartext), 1024), Buffer.from(a.aad), h(a.nonce));
+  assert.equal(hex(u), a.umschlag);
+});
+
+test('Etappe 2: Schlüsselwechsel (Eintrag umschlüsseln, Name, Zugang Version 2)', async () => {
+  const s = await K.sodium();
+  const k = K.kontoschluesselAus(s, h(v.konto.geheimnis));
+  const t = v.tresor;
+  const w = v.wechsel;
+  // alter Umschlag → aufgefüllter Klartext → neuer Umschlag mit Version 2 in der AAD
+  const roh = K.entschluesseln(s, h(t.schluessel), h(t.eintragUmschlag), Buffer.from(t.eintragAad));
+  assert.equal(w.eintragAad, `rwpw1|eintrag|${t.tresorId}|${t.eintragId}|2`);
+  assert.equal(hex(K.verschluesseln(s, h(w.neuerSchluessel), roh, Buffer.from(w.eintragAad), h(w.eintragNonce))), w.eintragUmschlag);
+  assert.equal(Buffer.from(s.unpad(K.entschluesseln(s, h(w.neuerSchluessel), h(w.eintragUmschlag), Buffer.from(w.eintragAad)), 256)).toString(), t.eintragKlartext);
+  const name = K.verschluesseln(s, h(w.neuerSchluessel), s.pad(Buffer.from(w.name), 64), Buffer.from(w.nameAad), h(w.nameNonce));
+  assert.equal(hex(name), w.nameUmschlag);
+  assert.equal(hex(K.verbinden(K.zusatzdaten('tresorzugang', [t.tresorId, 2, v.konto.kontoId]), h(w.zugangVersiegelt))), w.zugangSignText);
+  assert.ok(s.crypto_sign_verify_detached(h(w.zugangSignatur), h(w.zugangSignText), k.sign.publicKey));
+  assert.equal(hex(s.crypto_box_seal_open(h(w.zugangVersiegelt), k.box.publicKey, k.box.privateKey)), w.zugangInhalt);
+});

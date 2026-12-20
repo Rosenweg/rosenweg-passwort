@@ -69,6 +69,28 @@ Future<void> main() async {
 
   final zugang = k.zugangErstellen(tresor: t, fuer: oeff, von: konto, vonKonto: kontoId);
 
+  // Etappe 2: Ablage der bekannten Schlüssel
+  final ablageDaten = <String, Object?>{
+    'v': 1,
+    'schluessel': {
+      '0c7f9b1e-2d3a-4b5c-8d6e-7f8091a2b3c4': {'box': hex(folge(0x01, 32)), 'sign': hex(folge(0x21, 32)), 'geprueft': true},
+    },
+  };
+  final nonceAblage = folge(0x50, 24);
+  warteschlange.add(nonceAblage);
+  final ablageUmschlag = k.ablageVerschluesseln(konto, kontoId, 1, ablageDaten);
+
+  // Etappe 2: Schlüsselwechsel auf Version 2
+  final neuSchl = folge(0x90, 32);
+  final t2 = Tresorschluessel(tresorId, 2, SecureKey.fromList(sodium, neuSchl));
+  final nonceUm = folge(0xa8, 24);
+  warteschlange.add(nonceUm);
+  final eintragV2 = k.eintragUmschluesseln(t, t2, eintragId, eintragUmschlag);
+  final nonceName2 = folge(0xb0, 24);
+  warteschlange.add(nonceName2);
+  final nameV2 = k.tresornameVerschluesseln(t2, 'Technik');
+  final zugang2 = k.zugangErstellen(tresor: t2, fuer: oeff, von: konto, vonKonto: kontoId);
+
   final vektoren = {
     'hinweis': 'Feste Testvektoren, erzeugt mit tool/testvektoren_erzeugen.dart. Nicht von Hand ändern.',
     'formatVersion': formatVersion,
@@ -124,6 +146,31 @@ Future<void> main() async {
       'signText': hex(verbinden([Krypto.zusatzdaten('tresorzugang', [tresorId, version, kontoId]), zugang.versiegelt])),
       'inhalt': hex(verbinden([
         Uint8List.fromList([formatVersion]), uuidBytes(tresorId), u32(version), uuidBytes(kontoId), tresorSchl,
+      ])),
+    },
+    'ablage': {
+      'schluessel': hex(k.ablageSchluessel(konto).extractBytes()),
+      'version': 1,
+      'klartext': jsonEncode(ablageDaten),
+      'nonce': hex(nonceAblage),
+      'aad': utf8.decode(Krypto.zusatzdaten('ablage', [kontoId, 1])),
+      'umschlag': hex(ablageUmschlag),
+    },
+    'wechsel': {
+      'neueVersion': 2,
+      'neuerSchluessel': hex(neuSchl),
+      'eintragNonce': hex(nonceUm),
+      'eintragAad': utf8.decode(Krypto.zusatzdaten('eintrag', [tresorId, eintragId, 2])),
+      'eintragUmschlag': hex(eintragV2),
+      'name': 'Technik',
+      'nameNonce': hex(nonceName2),
+      'nameAad': utf8.decode(Krypto.zusatzdaten('tresorname', [tresorId, 2])),
+      'nameUmschlag': hex(nameV2),
+      'zugangVersiegelt': hex(zugang2.versiegelt),
+      'zugangSignatur': hex(zugang2.signatur),
+      'zugangSignText': hex(verbinden([Krypto.zusatzdaten('tresorzugang', [tresorId, 2, kontoId]), zugang2.versiegelt])),
+      'zugangInhalt': hex(verbinden([
+        Uint8List.fromList([formatVersion]), uuidBytes(tresorId), u32(2), uuidBytes(kontoId), neuSchl,
       ])),
     },
   };

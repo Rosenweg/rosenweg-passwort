@@ -95,6 +95,58 @@ void main() {
     });
   });
 
+  group('Testvektoren Etappe 2', () {
+    test('Ablage der bekannten Schlüssel', () {
+      final kv = v['konto'], a = v['ablage'];
+      final konto = k.kontoschluesselAus(ausHex(kv['geheimnis']));
+      expect(hex(k.ablageSchluessel(konto).extractBytes()), a['schluessel']);
+      final daten = jsonDecode(a['klartext']) as Map<String, Object?>;
+      final u = mitZufall([ausHex(a['nonce'])]).ablageVerschluesseln(konto, kv['kontoId'], a['version'], daten);
+      expect(hex(u), a['umschlag']);
+      expect(jsonEncode(k.ablageEntschluesseln(konto, kv['kontoId'], a['version'], u)), a['klartext']);
+      expect(() => k.ablageEntschluesseln(konto, kv['kontoId'], 2, u), throwsA(isA<KryptoFehler>()));
+      expect(() => k.ablageEntschluesseln(konto, k.neueId(), 1, u), throwsA(isA<KryptoFehler>()));
+    });
+
+    test('Schlüsselwechsel: Eintrag umschlüsseln, Name und Zugang mit Version 2', () {
+      final kv = v['konto'], t = v['tresor'], w = v['wechsel'];
+      final konto = k.kontoschluesselAus(ausHex(kv['geheimnis']));
+      final alt = Tresorschluessel(t['tresorId'], 1, SecureKey.fromList(sodium, ausHex(t['schluessel'])));
+      final neu = Tresorschluessel(t['tresorId'], 2, SecureKey.fromList(sodium, ausHex(w['neuerSchluessel'])));
+      final e = mitZufall([ausHex(w['eintragNonce'])]).eintragUmschluesseln(alt, neu, t['eintragId'], ausHex(t['eintragUmschlag']));
+      expect(hex(e), w['eintragUmschlag']);
+      expect(jsonEncode(k.eintragEntschluesseln(neu, t['eintragId'], e)), t['eintragKlartext']);
+      expect(() => k.eintragEntschluesseln(alt, t['eintragId'], e), throwsA(isA<KryptoFehler>()));
+      final name = mitZufall([ausHex(w['nameNonce'])]).tresornameVerschluesseln(neu, w['name']);
+      expect(hex(name), w['nameUmschlag']);
+      final z = TresorZugang(versiegelt: ausHex(w['zugangVersiegelt']), signatur: ausHex(w['zugangSignatur']), vonKonto: kv['kontoId']);
+      final o = k.oeffentlich(konto, kv['kontoId']);
+      final geoeffnet = k.zugangOeffnen(zugang: z, tresorId: t['tresorId'], version: 2, ich: konto, meinKonto: kv['kontoId'], signierer: o);
+      expect(hex(geoeffnet.schluessel.extractBytes()), w['neuerSchluessel']);
+      expect(() => k.zugangOeffnen(zugang: z, tresorId: t['tresorId'], version: 1, ich: konto, meinKonto: kv['kontoId'], signierer: o),
+          throwsA(isA<KryptoFehler>()));
+    });
+
+    test('Umschlüsseln nur vorwärts und im gleichen Tresor', () {
+      final t = v['tresor'];
+      final alt = Tresorschluessel(t['tresorId'], 2, SecureKey.fromList(sodium, ausHex(t['schluessel'])));
+      final zurueck = Tresorschluessel(t['tresorId'], 1, k.neuerSchluessel());
+      final fremd = Tresorschluessel(k.neueId(), 3, k.neuerSchluessel());
+      expect(() => k.eintragUmschluesseln(alt, zurueck, t['eintragId'], ausHex(t['eintragUmschlag'])), throwsA(isA<KryptoFehler>()));
+      expect(() => k.eintragUmschluesseln(alt, fremd, t['eintragId'], ausHex(t['eintragUmschlag'])), throwsA(isA<KryptoFehler>()));
+    });
+
+    test('Prüfcode und Schlüsselvergleich', () {
+      final a = k.oeffentlich(k.neueKontoschluessel(), k.neueId());
+      final b = k.oeffentlich(k.neueKontoschluessel(), k.neueId());
+      expect(k.pruefcodeVon(a), matches(RegExp(r'^(\d{5} ){5}\d{5}$')));
+      expect(k.pruefcodeVon(a), isNot(k.pruefcodeVon(b)));
+      expect(k.gleicheSchluessel(a, a.box, a.sign), isTrue);
+      expect(k.gleicheSchluessel(a, b.box, a.sign), isFalse);
+      expect(k.gleicheSchluessel(a, a.box, b.sign), isFalse);
+    });
+  });
+
   group('Manipulation wird erkannt', () {
     late Kontoschluessel konto;
     late OeffentlicheSchluessel o;
