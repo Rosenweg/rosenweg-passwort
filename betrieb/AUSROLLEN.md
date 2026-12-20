@@ -201,7 +201,10 @@ Als Admin (Gruppe `technik` oder `Präsident`) in der App:
 Wer die AD-Gruppe verlässt oder deaktiviert wird, verliert den Zugriff beim
 nächsten Abgleich; der Tresorschlüssel wird gewechselt, sobald ein Mitglied
 mit Rolle Bearbeiten/Verwalten die App öffnet, und die App zeigt die Liste der
-Passwörter, die geändert werden sollten.
+Passwörter, die geändert werden sollten. Ausnahme: den **letzten aktiven
+Verwalter** entfernt der Abgleich nie – er bleibt drin, das Log warnt bei jedem
+Lauf und das Tresorprotokoll zeigt «Letzter Verwalter bleibt». Dann einen
+weiteren Verwalter bestimmen und ihn danach in der App entfernen.
 
 ## Update / Zurückrollen
 
