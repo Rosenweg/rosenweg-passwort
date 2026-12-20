@@ -22,6 +22,9 @@ services:
       ADMIN_GRUPPEN: ${ADMIN_GRUPPEN:-technik,präsident,praesident}
       TRESOR_DIENST_TOKEN_SHA256: ${TRESOR_DIENST_TOKEN_SHA256:-}
       BESTAETIGUNG_FRISCH_S: ${BESTAETIGUNG_FRISCH_S:-600}
+      # Entsperren mit dem Rosenweg-Konto: Frische der authentik-Anmeldung, Ablauf von Freigabe-Anfragen (Sekunden).
+      KONTO_FRISCH_S: ${KONTO_FRISCH_S:-600}
+      FREIGABE_ABLAUF_S: ${FREIGABE_ABLAUF_S:-600}
       TRUST_PROXY: ${TRUST_PROXY:-loopback, uniquelocal}
     ports:
       - "${PORT_AUSSEN:-3000}:3000"

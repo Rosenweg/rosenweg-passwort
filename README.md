@@ -12,6 +12,7 @@ Konzept: Claude-Doc [«Rosenweg-Passwortmanager – Konzept»](https://claude.ai
 - [Stand: Etappe 2 «Gruppen»](#stand-etappe-2-gruppen)
 - [Gruppentresore](#gruppentresore)
 - [Verwaltete AD-Tresore (Tresor-Dienst)](#verwaltete-ad-tresore-tresor-dienst)
+- [Entsperren mit dem Rosenweg-Konto](#entsperren-mit-dem-rosenweg-konto)
 - [Krypto in Kürze](#krypto-in-kürze)
 - [API](#api)
 - [Datenbank](#datenbank)
@@ -23,7 +24,7 @@ Konzept: Claude-Doc [«Rosenweg-Passwortmanager – Konzept»](https://claude.ai
 ## Grundsätze
 
 - **Zero-Knowledge:** Ver- und entschlüsselt wird nur in den Clients. Server und Datenbank sehen IDs, Rollen, Zeiten und Grössen – nie Titel, Benutzernamen, Adressen oder Passwörter.
-- **Kein Masterpasswort:** angemeldet wird nur über authentik (OIDC). authentik allein öffnet aber nichts: Den Tresor öffnet ein Passkey (Web, WebAuthn-PRF), später der Geräteschlüssel der App oder der Wiederherstellungscode.
+- **Kein Masterpasswort:** angemeldet wird nur über authentik (OIDC). authentik allein öffnet aber nichts: Den Tresor öffnet eine **frische authentik-Anmeldung zusammen mit einem eingerichteten Gerät** (Konto-Hülle), ein Passkey mit PRF (Web), später der Geräteschlüssel der App oder der Wiederherstellungscode.
 - **Nur libsodium**, keine eigenen Verfahren. Eine Krypto-Schicht in Dart für Web, Android und Desktop.
 - **Nichts Neues merken:** Den Wiederherstellungscode druckt man aus.
 
@@ -59,8 +60,9 @@ Browser (Flutter Web + libsodium.js)                passwort.rosenweg4303.ch (ei
 | Flutter-Web-Oberfläche mit strenger CSP | fertig; End-to-End-Test in Chromium mit virtuellem Passkey und Gruppenablauf mit zwei Konten |
 | Dockerfile, Compose, Betrieb | ausgerollt (CT 152, `betrieb/AUSROLLEN.md`), tägliche Sicherung |
 | Verwaltete AD-Tresore mit Tresor-Dienst (eigener LXC), Bestätigung durch Admins mit frischer Anmeldung | fertig, **noch nicht ausgerollt** (Migration 003, `betrieb/AUSROLLEN.md` Abschnitt 9) |
+| Entsperren mit dem Rosenweg-Konto (Konto-Hülle je Browser), Freigabe neuer Geräte mit Prüfcode | fertig, **noch nicht ausgerollt** (Migration 004, `betrieb/AUSROLLEN.md` Abschnitt 10) |
 
-Nicht in Etappe 2: Android mit Autofill, Desktop, Freigabe neuer Geräte mit Prüfcode, geteilte Telefone, FCM/MQTT (Etappe 3); TOTP, Anhänge, Passkeys speichern, Passwort-Gesundheit (Etappe 4). Das Datenmodell ist dafür vorbereitet (`geraet.art = 'geteilt'`, `anhang`).
+Nicht in Etappe 2: Android mit Autofill, Desktop, geteilte Telefone, FCM/MQTT (Etappe 3); TOTP, Anhänge, Passkeys speichern, Passwort-Gesundheit (Etappe 4). Das Datenmodell ist dafür vorbereitet (`geraet.art = 'geteilt'`, `anhang`).
 
 ## Gruppentresore
 
@@ -92,6 +94,16 @@ Nicht in Etappe 2: Android mit Autofill, Desktop, Freigabe neuer Geräte mit Pr�
 
 Befehle: `node tresor-dienst.js einrichten [--ersetzen]`, `wiederherstellen`, `pruefcode`, `gesund`, ohne Befehl: laufen.
 
+## Entsperren mit dem Rosenweg-Konto
+
+Für Passkey-Anbieter ohne PRF (z. B. Bitwarden), mit denen bisher nur der Wiederherstellungscode blieb.
+
+- **Alltag:** Entsperrt wird mit einer **frischen Anmeldung bei authentik** (dort z. B. mit dem Bitwarden-Passkey), kein Masterpasswort. Öffnet man die App kurz nach einer authentik-Anmeldung, entsperrt sie direkt; nach dem automatischen Sperren führt *Mit Rosenweg-Konto entsperren* nochmals zu authentik (`prompt=login`). Frisch heisst höchstens `KONTO_FRISCH_S` (600 s) alt; der Server prüft `auth_time` und `nonce` im ID-Token wie bei der Bestätigung des Tresor-Dienstes.
+- **Je Browser eine Konto-Hülle:** das Kontogeheimnis doppelt eingepackt – aussen mit einem nicht exportierbaren WebCrypto-Schlüssel des Browsers (IndexedDB), innen mit einer Serverhälfte (32 Byte), die der Server nur bei frischer Anmeldung derselben Person für genau dieses Gerät herausgibt. Weder Server noch Gerät allein können öffnen. Die App legt die Hülle nach jedem Entsperren mit Code, PRF-Passkey oder Freigabe an (mit Hinweis und «Rückgängig»).
+- **Geräteliste** unter Einstellungen → *Geräte und Passkeys*: Name, Art, zuletzt benutzt, Entfernen. Entfernen löscht die Serverhälfte.
+- **Neues Gerät:** Wiederherstellungscode **oder** *Von einem anderen Gerät freigeben lassen*: Das neue Gerät erzeugt ein kurzlebiges Schlüsselpaar, ein offenes Gerät sieht die Anfrage, beide zeigen einen 6-stelligen Prüfcode; nach dem Vergleich versiegelt das offene Gerät das Kontogeheimnis an das neue. Der Server leitet nur weiter. Anfragen laufen nach `FREIGABE_ABLAUF_S` (600 s) ab.
+- Format: [`docs/krypto.md`](docs/krypto.md#entsperren-mit-dem-rosenweg-konto-konto-hülle); was das für gestohlene Geräte, einen übernommenen Server oder authentik heisst: [`docs/sicherheit.md`](docs/sicherheit.md#entsperren-mit-dem-rosenweg-konto-konto-hülle-freigabe).
+
 ## Krypto in Kürze
 
 Ausführlich: [docs/krypto.md](docs/krypto.md).
@@ -101,6 +113,8 @@ Ausführlich: [docs/krypto.md](docs/krypto.md).
 | Kontogeheimnis (32 Byte Zufall) | im Browser erzeugt | daraus per `crypto_kdf` das X25519- und das Ed25519-Schlüsselpaar |
 | Wiederherstellungscode (128 Bit, 28 Zeichen Crockford-Base32 mit 2 Prüfzeichen) | Zufall, ausgedruckt | Argon2id → Schlüssel → Kopie des Kontogeheimnisses |
 | Passkey (WebAuthn PRF) | Authenticator | `crypto_kdf` → Geräteschlüssel → Kopie des Kontogeheimnisses |
+| Konto-Hülle | Serverhälfte (32 Byte, beim Server) + nicht exportierbarer AES-GCM-Schlüssel (Browser) | doppelt eingepackte Kopie des Kontogeheimnisses; Serverhälfte nur bei frischer authentik-Anmeldung |
+| Freigabe | kurzlebiges X25519-Paar des neuen Geräts | `crypto_box_seal` des Kontogeheimnisses nach Vergleich des Prüfcodes |
 | Tresorschlüssel (256 Bit) | Zufall je Tresor | pro Mitglied `crypto_box_seal` + Ed25519-Signatur des Ausstellers |
 | Eintrag | Tresorschlüssel | XChaCha20-Poly1305, AAD = Tresor-ID, Eintrags-ID, Schlüsselversion; auf 256 Byte aufgefüllt |
 
@@ -115,7 +129,11 @@ Alle Pfade unter `/api/v1`, JSON, Bytes als Base64. Ausser `gesundheit` und `kon
 | POST | `/konto` | Einrichtung: Konto + persönlicher Tresor (+ Gerät) in einem Schritt |
 | PUT | `/konto/wiederherstellung` | neuer Code (mit Kontosignatur) |
 | GET | `/konten/:id/schluessel` | öffentliche Schlüssel eines Kontos |
-| GET/POST/DELETE | `/geraete`, `/geraete/:id` | Geräte und Passkeys (Anmelden nur mit Kontosignatur) |
+| GET/POST/DELETE | `/geraete`, `/geraete/:id` | Geräte und Passkeys (Anmelden nur mit Kontosignatur); Art `konto` zusätzlich mit `serverHaelfte` (nie in Listen) |
+| POST | `/geraete/:id/entsperren` | Serverhälfte der Konto-Hülle: `idToken` einer frischen Anmeldung (`auth_time` ≤ `KONTO_FRISCH_S`, `nonce` = Gerät + `zufall`) → 403 `frische_anmeldung` |
+| POST / GET | `/freigaben`, `/freigaben/:id` | Freigabe neuer Geräte: Anfrage mit Kommitment (höchstens 5 offen → 429) / offene Anfragen bzw. Stand einer Anfrage |
+| POST | `/freigaben/:id/zufall`, `…/schluessel`, `…/freigeben` | Zufall des offenen Geräts (einmal), öffentlicher Schlüssel des neuen Geräts (erst danach), versiegeltes Kontogeheimnis → 409 bei falscher Reihenfolge |
+| DELETE | `/freigaben/:id` | ablehnen, abbrechen oder nach dem Abholen löschen |
 | GET | `/tresore` | eigene Tresore mit Rolle, Status, versiegeltem Zugang |
 | GET | `/tresore/:t/eintraege?seit=N` | Sync ab Änderungszähler, inkl. Gelöschte |
 | POST/PUT | `/tresore/:t/eintraege[/:id]` | anlegen / ändern mit `basisVersion` → 409 `konflikt` mit aktuellem Stand |
@@ -145,12 +163,12 @@ Alle Pfade unter `/api/v1`, JSON, Bytes als Base64. Ausser `gesundheit` und `kon
 
 ## Datenbank
 
-`server/migrationen/001_kern.sql`, `002_gruppen.sql` und `003_tresor_dienst.sql`, angewendet beim Start (`schema_version`, nur vorwärts).
+`server/migrationen/001_kern.sql`, `002_gruppen.sql`, `003_tresor_dienst.sql` und `004_konto_entsperren.sql`, angewendet beim Start (`schema_version`, nur vorwärts).
 
 | Tabelle | Inhalt | Klartext für den Server |
 |---|---|---|
 | `konto` | authentik-`sub`, öffentliche Schlüssel + Selbstsignatur, Wiederherstellungs-Umschlag mit Salz und Argon2-Parametern, Ablage (bekannte Schlüssel, verschlüsselt) mit Version | ID, Name, öffentliche Schlüssel |
-| `geraet` | Art (app/passkey/geteilt), Umschlag des Kontogeheimnisses, Credential-ID, Freigabe durch, FCM-Token, zuletzt gesehen | ja (ohne Umschlag) |
+| `geraet` | Art (app/passkey/geteilt/konto), Umschlag des Kontogeheimnisses, Credential-ID, Serverhälfte (nur `konto`), Freigabe durch, FCM-Token, zuletzt gesehen | ja (ohne Umschlag; die Serverhälfte allein öffnet nichts) |
 | `tresor` | Name (verschlüsselt), Art (persönlich/AD/eigen), AD-Gruppe, Schlüsselversion | Art, AD-Gruppe |
 | `mitglied` | Rolle, Status (aktiv/ausstehend), Quelle (besitzer/ad/manuell), versiegelter Tresorschlüssel + Signatur + Aussteller | Rolle, Status, Quelle |
 | `tresor_entfernt` | entfernte Mitglieder bis zum Schlüsselwechsel (Grund, Zeit, Schlüsselversion) | ja |
@@ -159,6 +177,7 @@ Alle Pfade unter `/api/v1`, JSON, Bytes als Base64. Ausser `gesundheit` und `kon
 | `protokoll` | wer (leer = AD-Abgleich), wann, was – ohne Inhalte | ja |
 | `bestaetigung` | Bestätigung eines Schlüssels (Dienst oder geänderter Personenschlüssel): angefragt, bestätigt von, Signatur, widerrufen | ja (Signatur prüfen die Clients) |
 | `hinweis` | Hinweise an ein Konto (Tresor, Art, Eintrags-IDs, Namen) bis gesehen | ja |
+| `freigabe` | Freigabe-Anfragen neuer Geräte: Name, Kommitment, Zufall, öffentlicher Schlüssel, versiegeltes Kontogeheimnis, Ablauf | Name, Zeiten (der Rest ist Zufall, öffentlich oder versiegelt) |
 
 `konto.art` ist `person` oder `dienst`, `tresor.art` zusätzlich `verwaltet` (Name erst nach dem Einrichten durch den Dienst), `mitglied.quelle` zusätzlich `dienst`.
 
@@ -209,6 +228,8 @@ Im Rosenweg-Betrieb läuft der Dienst in einem eigenen LXC mit dem fertigen Imag
 | `ABGLEICH_MINUTEN` | `15` | Abstand des AD-Abgleichs; `0` = aus. Nach Anlegen/Verknüpfen eines AD-Tresors läuft er sofort |
 | `TRESOR_DIENST_TOKEN_SHA256` | leer | SHA-256 (hex) des Anmeldegeheimnisses des Tresor-Dienstes; leer = kein Dienst |
 | `BESTAETIGUNG_FRISCH_S` | `600` | so alt darf die frische authentik-Anmeldung beim Bestätigen höchstens sein |
+| `KONTO_FRISCH_S` | `600` | so alt darf die authentik-Anmeldung beim Entsperren mit dem Rosenweg-Konto höchstens sein (die App verlangt beim Öffnen `max_age` = Wert − 60) |
+| `FREIGABE_ABLAUF_S` | `600` | so lange gilt eine Freigabe-Anfrage eines neuen Geräts |
 
 **authentik:** Anwendung + OAuth2-Provider «Passwort» (Slug `passwort`, Blueprint `betrieb/authentik-passwort.yaml`), Client-Typ *public*, Redirect-URI `https://passwort.rosenweg4303.ch/`, Scopes `openid email profile offline_access`, Signatur RS256. authentik muss CORS für diese Herkunft am Token-Endpunkt erlauben (macht es für registrierte Redirect-URIs).
 
@@ -222,6 +243,8 @@ Im Rosenweg-Betrieb läuft der Dienst in einem eigenen LXC mit dem fertigen Imag
 
 - **Eigene Anmeldung im Web statt Website-Sitzung:** Die anderen Rosenweg-Web-Apps nutzen die Sitzung der Website (`js/authentik-auth.js`, Inline-Skript). Das passt nicht zu einer eigenen Adresse und einer strengen CSP. Darum hier ein eigener PKCE-Ablauf mit dem Client `passwort`; die Tokens liegen nur im Arbeitsspeicher.
 - **Web in Etappe 1 ohne Handy:** Die Freigabe einer Web-Sitzung per Handy kommt mit der App (Etappe 3). Bis dahin entsperrt das Web mit Passkey (PRF) oder mit dem Wiederherstellungscode.
+- **Entsperren mit dem Rosenweg-Konto (Entscheid Stefan, 20.12.2026):** frische authentik-Anmeldung + Konto-Hülle je Browser statt Masterpasswort, weil Bitwarden-Passkeys kein PRF haben. Selbst gewählt: Frische 600 s (`KONTO_FRISCH_S`), beim Öffnen `max_age` = Frische − 60 s (Spielraum für die Rundreise), danach `prompt=login`; Hülle **automatisch** nach jedem Entsperren mit Hinweis und «Rückgängig» (statt Rückfrage); eine Hülle je Browser; die Serverhälfte erzeugt der Browser und vergisst sie sofort.
+- **Freigabe neuer Geräte:** Anfragen gelten 600 s (`FREIGABE_ABLAUF_S`), höchstens 5 offene je Konto. Ans neue Gerät geht nur das Kontogeheimnis (daraus folgen alle Schlüssel; Tresorzugänge, Ablage und Hülle holt bzw. legt es selbst an). Prüfcode 6 Ziffern, aber mit Kommitment des neuen Geräts und Zufall des offenen Geräts – ein Code nur aus dem öffentlichen Schlüssel wäre für einen Server, der dazwischen sitzt, in Sekunden nachzubauen.
 - **`material_ui`:** Material kommt aus `package:material_ui` (Flutter ≥ 3.47), passend zu rosenweg-basis v0.18.0. Die indirekten Pakete, die `flutter pub outdated` noch als älter zeigt, hält rosenweg-basis bewusst zurück (siehe dessen CHANGELOG).
 - **Neueste Versionen:** Node 24, PostgreSQL 18 (Volume auf `/var/lib/postgresql`, neues Layout ab 18), Express 5, alle Pakete auf aktuellem Stable. `embedded-postgres` (nur für Tests) gibt es ausschliesslich mit «beta»-Kennung; verwendet wird die neueste.
 - **Android:** `applicationId` `ch.rosenweg4303.passwort`, `minSdk 26` wie die übrigen Rosenweg-Apps.
