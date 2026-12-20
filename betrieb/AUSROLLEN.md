@@ -321,6 +321,57 @@ docker compose ps                         # healthy
 docker compose logs --tail 20 tresor-dienst
 ```
 
+## 10. Entsperren mit dem Rosenweg-Konto
+
+Neu: Migration `004_konto_entsperren.sql` (Geräteart `konto` mit Serverhälfte,
+Tabellen `freigabe` und `konto_nonce` für den Wiederholungsschutz) und zwei
+Umgebungsvariablen. `konto_nonce` räumt der Server selbst auf (bei jedem
+Entsperren); ein Cronjob braucht es nicht. Kein neuer LXC, keine neue
+authentik-Anwendung. **Noch nicht ausgerollt** – erst nach Freigabe durch Stefan.
+
+1. **authentik prüfen** (CT 114): Der Provider «Passwort» muss `max_age`
+   beachten und `auth_time` ins ID-Token schreiben (macht er für die
+   Bestätigung des Tresor-Dienstes schon). Test im Browser nach dem Ausrollen:
+   App öffnen, wenn die authentik-Sitzung älter als 10 Minuten ist → authentik
+   muss nachfragen. Der Passkey (z. B. Bitwarden) muss im Anmelde-Flow von
+   authentik als Anmeldung zählen (Flow `default-authentication-flow` mit
+   WebAuthn-Stufe); PRF braucht es dort nicht.
+2. **Dump ziehen** (Abschnitt 7), die Migration läuft beim Start nur vorwärts:
+   ```bash
+   pct exec 152 -- sh -c 'cd /opt/rosenweg-passwort && docker compose exec -T db pg_dump -U passwort -Fc passwort > sicherung/vor-004-$(date +%F).dump'
+   ```
+3. **Compose nachführen:** `betrieb/compose.yml` neu nach
+   `/opt/rosenweg-passwort/compose.yml` kopieren (reicht `KONTO_FRISCH_S` und
+   `FREIGABE_ABLAUF_S` durch). In `.env` nur eintragen, wenn vom Standard
+   abweichend:
+   ```bash
+   # KONTO_FRISCH_S=600       # so alt darf die authentik-Anmeldung beim Entsperren sein
+   #                          # (nur erhöhen, wenn nötig: benutzte nonces bleiben so lange + 120 s gemerkt)
+   # FREIGABE_ABLAUF_S=600    # so lange gilt eine Freigabe-Anfrage
+   ```
+4. **Ausrollen** wie unter *Update* unten (`docker compose pull && docker compose up -d`),
+   dann prüfen:
+   ```bash
+   curl -fsS https://passwort.rosenweg4303.ch/api/v1/konfiguration   # "konto":{"frischSekunden":600,"freigabeSekunden":600}
+   pct exec 152 -- sh -c 'cd /opt/rosenweg-passwort && docker compose exec -T db psql -U passwort -c "SELECT max(nummer) FROM schema_version"'   # 4
+   ```
+5. **Im Browser:** mit Code oder PRF-Passkey entsperren → Frage «Ist das dein
+   persönliches Gerät?» → *Ja, einrichten*; Einstellungen → *Geräte und
+   Passkeys* zeigt «(dieses Gerät)» und den Schalter «Das ist mein persönliches
+   Gerät». In einem zweiten Profil *Nein* wählen → keine Hülle, beim nächsten
+   Entsperren keine Frage mehr.
+   Sperren → *Mit Rosenweg-Konto entsperren* → authentik fragt nach → Tresor
+   offen. Neu laden → *Mit Rosenweg-Konto anmelden* → öffnet direkt (Sitzung
+   frisch). Zweiter Browser → *Von einem anderen Gerät freigeben lassen* →
+   im ersten Browser erscheint die Anfrage → Prüfcode vergleichen → freigeben.
+   In der Entwicklerkonsole keine CSP-Fehler.
+6. **Rate-Limit** am edge-traefik (Abschnitt 4) gilt auch für die neuen
+   Endpunkte `/api/v1/geraete/:id/entsperren` und `/api/v1/freigaben`.
+
+Zurück: `PASSWORT_TAG=<sha vorher>`; die Migration bleibt (die alte Version
+kennt die Geräteart `konto` nicht, zeigt solche Geräte aber nur in der Liste an).
+Wer ganz zurück will, spielt den Dump von Schritt 2 ein.
+
 ## Update / Zurückrollen
 
 ```bash

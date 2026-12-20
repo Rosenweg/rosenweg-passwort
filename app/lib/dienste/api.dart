@@ -119,4 +119,17 @@ class PasswortApi {
   Future<List<Map<String, dynamic>>> hinweise() async =>
       ((await _anfrage('GET', '/hinweise'))['hinweise'] as List).cast<Map<String, dynamic>>();
   Future<void> hinweisGesehen(int id) => _anfrage('DELETE', '/hinweise/$id');
+
+  // ───── Entsperren mit dem Rosenweg-Konto, Freigabe neuer Geräte ─────
+  Future<Map<String, dynamic>> kontoEntsperren(String geraetId, String idToken, String zufall) =>
+      _anfrage('POST', '/geraete/$geraetId/entsperren', {'idToken': idToken, 'zufall': zufall});
+  Future<void> freigabeAnfragen(String id, String kommitment, String name) =>
+      _anfrage('POST', '/freigaben', {'id': id, 'kommitment': kommitment, 'name': name});
+  Future<List<Map<String, dynamic>>> freigaben() async =>
+      ((await _anfrage('GET', '/freigaben'))['freigaben'] as List).cast<Map<String, dynamic>>();
+  Future<Map<String, dynamic>> freigabe(String id) => _anfrage('GET', '/freigaben/$id');
+  Future<void> freigabeZufall(String id, String zufall) => _anfrage('POST', '/freigaben/$id/zufall', {'zufall': zufall});
+  Future<void> freigabeSchluessel(String id, String boxPublic) => _anfrage('POST', '/freigaben/$id/schluessel', {'boxPublic': boxPublic});
+  Future<void> freigeben(String id, String versiegelt) => _anfrage('POST', '/freigaben/$id/freigeben', {'versiegelt': versiegelt});
+  Future<void> freigabeLoeschen(String id) => _anfrage('DELETE', '/freigaben/$id');
 }

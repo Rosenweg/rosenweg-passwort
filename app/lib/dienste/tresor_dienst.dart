@@ -13,7 +13,9 @@ import 'package:sodium/sodium_sumo.dart';
 
 import 'anmeldung.dart';
 import 'api.dart';
+import 'geraeteschluessel.dart';
 import 'gruppen.dart';
+import 'konto.dart';
 import 'passkey.dart';
 
 enum AppPhase { laden, abgemeldet, einrichten, gesperrt, offen, fehler }
@@ -42,12 +44,29 @@ class EintragZustand {
 enum Gespeichert { ok, alsKopie }
 
 class TresorDienst extends ChangeNotifier {
-  TresorDienst({required this.krypto, required this.api, required this.anmeldung, required this.passkeys});
+  TresorDienst({
+    required this.krypto,
+    required this.api,
+    required this.anmeldung,
+    required this.passkeys,
+    GeraeteSchluessel? geraeteSchluessel,
+    this.kontoFrischSekunden = 600,
+    this.freigabeSekunden = 600,
+  }) : geraeteSchluessel = geraeteSchluessel ?? GeraeteSchluessel();
 
   final Krypto krypto;
   final PasswortApi api;
   final Anmeldung anmeldung;
   final Passkeys passkeys;
+
+  /// Nicht exportierbarer Schlüssel dieses Browsers für die Konto-Hülle.
+  final GeraeteSchluessel geraeteSchluessel;
+
+  /// So frisch muss die authentik-Anmeldung zum Entsperren sein (vom Server, /konfiguration).
+  final int kontoFrischSekunden;
+
+  /// So lange gilt eine Freigabe-Anfrage (vom Server, /konfiguration).
+  final int freigabeSekunden;
 
   AppPhase phase = AppPhase.laden;
   String? fehler;
@@ -72,6 +91,34 @@ class TresorDienst extends ChangeNotifier {
   /// Zurück von der frischen Anmeldung: Auftrag und ID-Token, bis entsperrt ist.
   ({String auftrag, String idToken})? _frisch;
   bool get bestaetigungWartet => _frisch != null;
+
+  // ───── Entsperren mit dem Rosenweg-Konto ─────
+
+  /// Konto-Hülle dieses Browsers (Geräteschlüssel in IndexedDB), falls vorhanden.
+  GespeicherteHuelle? _huelle;
+
+  /// Zurück von der Anmeldung zum Entsperren: Gerät, Zufall der nonce, ID-Token.
+  ({KontoAuftrag auftrag, String idToken})? _kontoAnmeldung;
+
+  /// Meldung auf der Entsperren-Seite (z. B. Anmeldung nicht frisch genug).
+  String? kontoMeldung;
+
+  /// Nach dem ersten Entsperren in diesem Browser: die Oberfläche fragt
+  /// «Ist das dein persönliches Gerät?» (siehe [persoenlichSetzen]).
+  bool geraetFrage = false;
+
+  /// Antwort dieser Person für diesen Browser (null = noch nicht gefragt).
+  bool? persoenlichesGeraet;
+
+  /// Das neue Gerät wartet auf eine Freigabe.
+  NeueFreigabe? neueFreigabe;
+
+  /// Meldung zur Freigabe auf dem neuen Gerät (abgelehnt, abgelaufen).
+  String? freigabeMeldung;
+
+  /// Offenes Gerät: Anfragen neuer Geräte desselben Kontos.
+  List<FreigabeAnfrage> freigabeAnfragen = [];
+  final Map<String, FreigabeAntwort> _antworten = {};
 
   /// Alle Tresore des Kontos (auch die wartenden) und ihre geöffneten Schlüssel.
   List<TresorInfo> tresore = [];
@@ -108,6 +155,16 @@ class TresorDienst extends ChangeNotifier {
 
   List<Map<String, dynamic>> get passkeyGeraete => geraete.where((g) => g['art'] == 'passkey').toList();
 
+  /// ID dieses Browsers in der Geräteliste (Konto-Hülle), sonst null.
+  String? get diesesGeraet {
+    final h = _huelle;
+    if (h == null || h.kontoId != kontoId || !geraete.any((g) => g['id'] == h.geraetId)) return null;
+    return h.geraetId;
+  }
+
+  /// Lässt sich dieser Browser mit dem Rosenweg-Konto entsperren?
+  bool get kontoEntsperrenMoeglich => diesesGeraet != null && geraeteSchluessel.verfuegbar;
+
   List<EintragZustand> eintraege({String suche = '', bool papierkorb = false}) {
     final l = _eintraege.values
         .where((e) => (e.geloescht != null) == papierkorb)
@@ -136,7 +193,15 @@ class TresorDienst extends ChangeNotifier {
       final angemeldet = await anmeldung.beimStart();
       if (!angemeldet) return _setze(AppPhase.abgemeldet);
       _frisch = anmeldung.frischeAnmeldungAbholen();
+      _kontoAnmeldung = null;
+      if (_frisch case final f? when KontoAuftrag.aus(f.auftrag) != null) {
+        final a = KontoAuftrag.aus(f.auftrag)!;
+        _kontoAnmeldung = (auftrag: a, idToken: f.idToken);
+        _frisch = a.bestaetigung;
+      }
+      _huelle = await geraeteSchluessel.laden();
       await kontoLaden();
+      if (phase == AppPhase.gesperrt && _kontoAnmeldung != null) await _kontoAnmeldungEinloesen();
     } on AnmeldeFehler catch (e) {
       _setze(AppPhase.abgemeldet, f: e.meldung);
     } catch (e) {
@@ -144,9 +209,16 @@ class TresorDienst extends ChangeNotifier {
     }
   }
 
+  /// Anmelden. Hat dieser Browser eine Konto-Hülle, gleich mit nonce und
+  /// max_age: Ist die authentik-Anmeldung jünger, entsperrt die App nach der
+  /// Rückkehr direkt; sonst fragt authentik vorher nochmals nach.
   Future<void> anmelden() async {
     try {
-      await anmeldung.anmelden();
+      final h = geraeteSchluessel.verfuegbar ? await geraeteSchluessel.laden() : null;
+      if (h == null) return await anmeldung.anmelden();
+      final a = KontoAuftrag(geraetId: h.geraetId, zufall: _zufallText());
+      await anmeldung.anmelden(
+          nonce: entsperrenNonce(a.geraetId, a.zufall), auftrag: a.toJson(), maxAlter: (kontoFrischSekunden - 60).clamp(0, kontoFrischSekunden));
     } catch (e) {
       _setze(AppPhase.abgemeldet, f: _text(e));
     }
@@ -293,6 +365,279 @@ class TresorDienst extends ChangeNotifier {
     }
   }
 
+  String _zufallText() => base64Url.encode(krypto.zufall(24)).replaceAll('=', '');
+
+  /// Mit dem Rosenweg-Konto entsperren: zu authentik (verlässt die Seite).
+  /// Normalerweise mit prompt=login (frisch anmelden). Wartet noch eine
+  /// Bestätigung von eben, reicht max_age – die Anmeldung ist ja frisch.
+  Future<void> mitKontoEntsperren() async {
+    final g = diesesGeraet;
+    if (g == null) throw StateError('Dieses Gerät ist nicht eingerichtet.');
+    final a = KontoAuftrag(geraetId: g, zufall: _zufallText(), bestaetigung: _frisch);
+    final nonce = entsperrenNonce(g, a.zufall);
+    if (_frisch != null) {
+      await anmeldung.anmelden(nonce: nonce, auftrag: a.toJson(), maxAlter: (kontoFrischSekunden - 60).clamp(0, kontoFrischSekunden));
+    } else {
+      await anmeldung.frischAnmelden(nonce: nonce, auftrag: a.toJson());
+    }
+  }
+
+  /// Nach der Rückkehr von authentik: Serverhälfte holen, beide Schichten öffnen.
+  Future<void> _kontoAnmeldungEinloesen() async {
+    final (:auftrag, :idToken) = _kontoAnmeldung!;
+    _kontoAnmeldung = null;
+    // Hülle einer anderen Person in diesem Browser: still übergehen.
+    if (_huelle == null || _huelle!.kontoId != kontoId) return;
+    final g = diesesGeraet;
+    if (g == null || g != auftrag.geraetId) {
+      await _huelleVergessen();
+      kontoMeldung = 'Dieses Gerät ist nicht mehr eingerichtet (entfernt). Entsperre mit dem Wiederherstellungscode '
+          'oder lass es von einem anderen Gerät freigeben.';
+      return notifyListeners();
+    }
+    try {
+      final r = await api.kontoEntsperren(g, idToken, auftrag.zufall);
+      final umschlag = ausB64(geraete.firstWhere((x) => x['id'] == g)['umschlag'] as String);
+      final innen = await geraeteSchluessel.auspacken(geraetId: g, aussen: umschlag, aad: Krypto.kontoHuelleGeraetAad(kontoId!, g));
+      final s = SecureKey.fromList(krypto.sodium, ausB64(r['serverHaelfte'] as String));
+      final Kontoschluessel k;
+      try {
+        k = krypto.vonKontoHuelle(innen, s, kontoId!, g);
+      } finally {
+        s.dispose();
+        innen.fillRange(0, innen.length, 0);
+      }
+      _pruefeEigeneSchluessel(k);
+      _konto = k;
+      kontoMeldung = null;
+      await _nachEntsperren();
+    } on AntwortFehler catch (e) {
+      if (e.status == 404) {
+        await _huelleVergessen();
+        kontoMeldung = 'Dieses Gerät ist nicht mehr eingerichtet (entfernt). Entsperre mit dem Wiederherstellungscode '
+            'oder lass es von einem anderen Gerät freigeben.';
+      } else if (e.fehler == 'frische_anmeldung') {
+        kontoMeldung = 'Die Anmeldung bei authentik war nicht frisch genug. Bitte nochmals mit dem Rosenweg-Konto entsperren.';
+      } else {
+        kontoMeldung = 'Entsperren ging nicht: ${_text(e)}';
+      }
+      notifyListeners();
+    } on GeraeteSchluesselFehler catch (e) {
+      kontoMeldung = '${e.meldung} Entsperre mit dem Wiederherstellungscode; danach richtet die App dieses Gerät neu ein.';
+      await _huelleVergessen();
+      notifyListeners();
+    } on KryptoFehler catch (e) {
+      kontoMeldung = e.meldung.startsWith('Die') ? e.meldung : 'Die Hülle dieses Geräts lässt sich nicht öffnen.';
+      notifyListeners();
+    }
+  }
+
+  Future<void> _huelleVergessen() async {
+    await geraeteSchluessel.vergessen();
+    _huelle = null;
+  }
+
+  /// Nach jedem Entsperren: Hat dieser Browser noch keine (gültige)
+  /// Konto-Hülle, je nach Antwort auf «Ist das dein persönliches Gerät?»
+  /// eine anlegen (ja), nichts tun (nein) oder fragen (noch keine Antwort).
+  Future<void> _huelleSicherstellen() async {
+    if (!geraeteSchluessel.verfuegbar || _konto == null) return;
+    persoenlichesGeraet = await geraeteSchluessel.persoenlich(kontoId!);
+    if (diesesGeraet != null || persoenlichesGeraet == false) return;
+    if (persoenlichesGeraet == null) {
+      geraetFrage = true;
+      return notifyListeners();
+    }
+    try {
+      await _huelleAnlegen();
+    } catch (_) {
+      // nicht schlimm – dann eben ohne Hülle (nächstes Mal wieder versuchen)
+    }
+  }
+
+  /// Konto-Hülle für diesen Browser anlegen. Wirft bei Fehlern (der
+  /// Geräteschlüssel wird dann wieder vergessen).
+  Future<void> _huelleAnlegen() async {
+    final kId = kontoId!;
+    final gId = krypto.neueId();
+    final s = krypto.neuerSchluessel();
+    var gespeichert = false;
+    try {
+      final innen = krypto.kontoHuelleInnen(_konto!, s, kId, gId);
+      final aussen = await geraeteSchluessel.einpacken(kontoId: kId, geraetId: gId, innen: innen, aad: Krypto.kontoHuelleGeraetAad(kId, gId));
+      gespeichert = true;
+      await api.geraetAnmelden({
+        'id': gId,
+        'art': 'konto',
+        'name': geraeteSchluessel.geraetName,
+        'umschlag': b64(aussen),
+        'serverHaelfte': b64(s.extractBytes()),
+        'signatur': b64(krypto.geraetAnmeldungSignieren(_konto!, kId, gId, 'konto', aussen)),
+      });
+      _huelle = GespeicherteHuelle(kontoId: kId, geraetId: gId);
+      geraete = await api.geraete();
+      notifyListeners();
+    } catch (_) {
+      if (gespeichert && _huelle?.geraetId != gId) await geraeteSchluessel.vergessen();
+      rethrow;
+    } finally {
+      s.dispose();
+    }
+  }
+
+  /// Antwort auf «Ist das dein persönliches Gerät?» (oder der Schalter in
+  /// den Einstellungen): ja = Konto-Hülle anlegen, nein = keine Hülle und eine
+  /// vorhandene entfernen. Gilt für diesen Browser und diese Person.
+  Future<void> persoenlichSetzen(bool persoenlich) async {
+    if (!geraeteSchluessel.verfuegbar || kontoId == null) return;
+    await geraeteSchluessel.persoenlichSetzen(kontoId!, persoenlich);
+    persoenlichesGeraet = persoenlich;
+    geraetFrage = false;
+    notifyListeners();
+    if (persoenlich) {
+      if (_konto != null && diesesGeraet == null) await _huelleAnlegen();
+    } else if (diesesGeraet case final g?) {
+      await geraetEntfernen(g);
+    }
+  }
+
+  // ───── Freigabe: neues Gerät ─────
+
+  /// Anfrage stellen: kurzlebiges Schlüsselpaar, erst nur das Kommitment.
+  Future<void> freigabeStarten() async {
+    neueFreigabe?.vernichten();
+    neueFreigabe = null;
+    freigabeMeldung = null;
+    final id = krypto.neueId();
+    final paar = krypto.freigabePaar();
+    try {
+      await api.freigabeAnfragen(id, b64(krypto.freigabeKommitment(id, paar.publicKey)), geraeteSchluessel.geraetName);
+    } catch (_) {
+      paar.secretKey.dispose();
+      rethrow;
+    }
+    neueFreigabe = NeueFreigabe(id, paar, DateTime.now().add(Duration(seconds: freigabeSekunden)));
+    notifyListeners();
+  }
+
+  /// Nachsehen (die Seite fragt regelmässig). Hat das offene Gerät geantwortet,
+  /// den eigenen Schlüssel zeigen und den Prüfcode berechnen; ist das
+  /// Kontogeheimnis da, öffnen, prüfen und entsperren. true = entsperrt.
+  Future<bool> freigabePruefen() async {
+    final f = neueFreigabe;
+    if (f == null) return false;
+    final Map<String, dynamic> j;
+    try {
+      j = await api.freigabe(f.id);
+    } on AntwortFehler catch (e) {
+      if (e.status != 404) rethrow;
+      _freigabeBeenden('Die Anfrage wurde abgelehnt oder ist abgelaufen.');
+      return false;
+    }
+    if (f.code == null && j['zufall'] != null) {
+      f.code = krypto.freigabeCode(f.id, f.paar.publicKey, ausB64(j['zufall'] as String));
+      if (j['boxPublic'] == null) await api.freigabeSchluessel(f.id, b64(f.paar.publicKey));
+      notifyListeners();
+      return false;
+    }
+    final v = j['versiegelt'] as String?;
+    if (v == null || f.code == null) return false;
+    final Kontoschluessel k;
+    try {
+      k = krypto.freigabeOeffnen(f.paar, ausB64(v), f.id, kontoId!);
+      _pruefeEigeneSchluessel(k);
+    } on KryptoFehler {
+      unawaited(api.freigabeLoeschen(f.id).catchError((_) {}));
+      _freigabeBeenden('Die Freigabe passt nicht zu deinem Konto. Bitte nochmals versuchen.');
+      return false;
+    }
+    unawaited(api.freigabeLoeschen(f.id).catchError((_) {}));
+    _freigabeBeenden(null);
+    _konto = k;
+    await _nachEntsperren();
+    return true;
+  }
+
+  Future<void> freigabeAbbrechen() async {
+    final f = neueFreigabe;
+    if (f == null) return;
+    _freigabeBeenden(null);
+    await api.freigabeLoeschen(f.id).catchError((_) {});
+  }
+
+  void _freigabeBeenden(String? meldung) {
+    neueFreigabe?.vernichten();
+    neueFreigabe = null;
+    freigabeMeldung = meldung;
+    notifyListeners();
+  }
+
+  // ───── Freigabe: offenes Gerät ─────
+
+  /// Offene Anfragen neuer Geräte holen (die Oberfläche fragt regelmässig).
+  Future<void> freigabenLaden() async {
+    if (_konto == null) return;
+    final neu = [for (final j in await api.freigaben()) FreigabeAnfrage.ausJson(j)];
+    final vorher = freigabeAnfragen.map((f) => '${f.id}${f.beantwortet}').join();
+    freigabeAnfragen = neu;
+    _antworten.removeWhere((id, _) => !neu.any((f) => f.id == id));
+    if (neu.map((f) => '${f.id}${f.beantwortet}').join() != vorher) notifyListeners();
+  }
+
+  /// Schritt 1: Anfrage annehmen – eigenen Zufall schicken, Kommitment merken.
+  Future<void> freigabeBeantworten(String id) async {
+    if (_konto == null) throw StateError('Der Tresor ist gesperrt.');
+    if (_antworten.containsKey(id)) return;
+    final j = await api.freigabe(id);
+    if (j['zufall'] != null) throw StateError('Diese Anfrage bearbeitet schon ein anderes Gerät.');
+    final a = FreigabeAntwort(ausB64(j['kommitment'] as String), krypto.zufall(32));
+    try {
+      await api.freigabeZufall(id, b64(a.zufall));
+    } on AntwortFehler catch (e) {
+      if (e.status == 409) throw StateError('Diese Anfrage bearbeitet schon ein anderes Gerät.');
+      rethrow;
+    }
+    _antworten[id] = a;
+  }
+
+  /// Schritt 2: Prüfcode, sobald das neue Gerät seinen Schlüssel zeigt (sonst null).
+  /// Passt der Schlüssel nicht zum Kommitment, wird abgelehnt.
+  Future<String?> freigabeCode(String id) async {
+    final a = _antworten[id] ?? (throw StateError('Diese Anfrage ist nicht angenommen.'));
+    final Map<String, dynamic> j;
+    try {
+      j = await api.freigabe(id);
+    } on AntwortFehler catch (e) {
+      if (e.status == 404) throw StateError('Das neue Gerät hat abgebrochen, oder die Anfrage ist abgelaufen.');
+      rethrow;
+    }
+    final box = j['boxPublic'] as String?;
+    if (box == null) return null;
+    final pk = ausB64(box);
+    if (!krypto.freigabeKommitmentPasst(id, pk, a.kommitment)) {
+      await freigabeAblehnen(id);
+      throw KryptoFehler('Der Schlüssel des neuen Geräts passt nicht zu seiner Anfrage. Die Anfrage wurde abgelehnt.');
+    }
+    a.boxPublic = pk;
+    return krypto.freigabeCode(id, pk, a.zufall);
+  }
+
+  /// Schritt 3 (Codes stimmen überein): Kontogeheimnis an das neue Gerät versiegeln.
+  Future<void> freigeben(String id) async {
+    final a = _antworten[id];
+    final pk = a?.boxPublic ?? (throw StateError('Zuerst den Prüfcode vergleichen.'));
+    await api.freigeben(id, b64(krypto.freigabeVersiegeln(_konto!, id, kontoId!, pk)));
+    _antworten.remove(id);
+    await freigabenLaden();
+  }
+
+  Future<void> freigabeAblehnen(String id) async {
+    _antworten.remove(id);
+    await api.freigabeLoeschen(id).catchError((_) {});
+    freigabeAnfragen.removeWhere((f) => f.id == id);
+    notifyListeners();
+  }
+
   Future<void> passkeyEinrichten(String name) async {
     final k = _konto!;
     final p = await passkeys.erstellen(
@@ -329,6 +674,14 @@ class TresorDienst extends ChangeNotifier {
 
   Future<void> geraetEntfernen(String id) async {
     await api.geraetEntfernen(id);
+    if (id == _huelle?.geraetId) {
+      await _huelleVergessen();
+      // Selbst entfernt: nicht beim nächsten Entsperren gleich wieder anlegen.
+      if (kontoId != null && persoenlichesGeraet != false) {
+        await geraeteSchluessel.persoenlichSetzen(kontoId!, false);
+        persoenlichesGeraet = false;
+      }
+    }
     geraete = await api.geraete();
     notifyListeners();
   }
@@ -355,6 +708,9 @@ class TresorDienst extends ChangeNotifier {
     wechsel = [];
     gruppenHinweis = null;
     dienstMeldung = null;
+    geraetFrage = false;
+    freigabeAnfragen = [];
+    _antworten.clear();
     bekannte = BekannteSchluessel();
     _eintraege.clear();
     _stand = 0;
@@ -379,8 +735,11 @@ class TresorDienst extends ChangeNotifier {
     _eintraege.clear();
     _stand = 0;
     await synchronisieren();
+    kontoMeldung = null;
     _setze(AppPhase.offen);
     if (_frisch != null) await _bestaetigungAbschliessen();
+    await _huelleSicherstellen();
+    unawaited(freigabenLaden().catchError((_) {}));
     unawaited(gruppenPflegen());
   }
 

@@ -3,12 +3,39 @@
 | Angreifer | Was er erreicht | Schutz |
 |---|---|---|
 | Liest Datenbank/Backup | nur Umschläge, IDs, Zeiten, ungefähre Grössen (256-Byte-Blöcke) | Zero-Knowledge |
-| Übernimmt authentik-Konto | kann sich anmelden, aber nichts öffnen und keine Geräte anmelden (Signatur nötig); kann Geräte entfernen (wird protokolliert) | Passkey/Gerät/Code nötig |
+| Übernimmt authentik-Konto | kann sich anmelden, aber ohne eines der Geräte nichts öffnen und keine Geräte anmelden (Signatur nötig); kann Geräte entfernen und Freigaben anfragen (wird protokolliert) | Passkey/Gerät/Code nötig; zusammen mit einem Gerät mit Konto-Hülle reicht es (siehe unten) |
 | Server tauscht Umschläge oder Schlüssel | wird erkannt: AAD bindet IDs/Version, Tresorzugänge sind signiert, eigene Schlüssel werden gegen die Selbstsignatur und das entschlüsselte Geheimnis geprüft | Client prüft |
 | Server spielt alten Stand ein (Rollback) | Client sieht ältere Fassung eines Eintrags | **nicht verhindert** (bewusst; spätere Etappe: signierter Tresorstand) |
 | Server liefert manipulierten Web-Code | könnte Schlüssel abgreifen | strenge CSP, keine fremden Skripte; Apps (Etappe 3) sind davon nicht betroffen. Web bleibt zweite Wahl |
 | Schadsoftware im Browser/auf dem Gerät | sieht entsperrte Daten | ausserhalb des Modells; automatisches Sperren, Zwischenablage nach 30 s leer |
 | Verliert Wiederherstellungscode und alle Passkeys | persönlicher Tresor verloren; Gruppentresore nach «Konto zurücksetzen» wieder über Freischalten | Erinnerung beim Einrichten, neuer Code in den Einstellungen |
+
+## Entsperren mit dem Rosenweg-Konto (Konto-Hülle, Freigabe)
+
+Im Alltag entsperrt eine frische authentik-Anmeldung (höchstens `KONTO_FRISCH_S`, Standard 600 s
+alt) zusammen mit dem nicht exportierbaren Geräteschlüssel des Browsers. Damit hängt der Schutz
+des Tresors an **authentik und dem Gerät zusammen** – nicht mehr an einem Geheimnis, das nur die
+Person kennt (Passkey mit PRF oder Code). Das ist der bewusste Tausch für Passkey-Anbieter ohne
+PRF (Bitwarden). PRF-Passkeys und der Wiederherstellungscode gehen weiterhin.
+
+| Angreifer / Fall | Was er erreicht | Schutz |
+|---|---|---|
+| Gerät gestohlen, gesperrt (authentik-Sitzung alt oder abgemeldet) | nichts: ohne Serverhälfte lässt sich die Hülle nicht öffnen, und die gibt der Server nur nach einer frischen authentik-Anmeldung derselben Person heraus | authentik-Anmeldung (Passwort, Passkey, ggf. 2FA). Gerät in den Einstellungen eines anderen Geräts **entfernen**: Serverhälfte gelöscht, die Hülle ist danach wertlos |
+| Gerät gestohlen, kurz nach einer authentik-Anmeldung (Sitzung jünger als `KONTO_FRISCH_S`) bzw. Gerät offen | öffnet den Tresor | wie jedes entsperrte Gerät; automatisches Sperren, danach braucht es wieder eine frische Anmeldung (`prompt=login`). Gerät entfernen, betroffene Passwörter ändern |
+| Jemand kopiert den Browser-Speicher (IndexedDB, Festplatte) | den Geräteschlüssel nicht als Bytes (`extractable: false`); wer aber den Browser selbst bedient oder Schadsoftware darin hat, kann ihn benutzen | Schadsoftware im Browser ist ausserhalb des Modells (wie bisher) |
+| Übernimmt nur das authentik-Konto (ohne Gerät) | kann frisch anmelden, hat aber keinen Geräteschlüssel; kann eine **Freigabe anfragen** | die Freigabe braucht ein offenes Gerät, auf dem die Person den Prüfcode vergleicht und bestätigt. Wer blind bestätigt, gibt den Tresor frei (Hinweis im Dialog). Anfragen laufen nach `FREIGABE_ABLAUF_S` ab, höchstens 5 offene, alles im Protokoll |
+| Übernimmt authentik-Konto **und** Gerät mit Konto-Hülle | öffnet den Tresor | nicht verhindert – das ist die Grenze dieses Verfahrens. Wer das ausschliessen will, entfernt die Geräte und entsperrt nur mit PRF-Passkey oder Code |
+| authentik selbst kompromittiert (Admin, Schlüssel, Datenbank) | kann ID-Tokens für jede Person ausstellen und damit Serverhälften abholen – nützt aber nur zusammen mit dem Gerät (Geräteschlüssel) | Geräteschlüssel bleibt im Browser. Ohne Gerät: nichts. Persönliche Tresore ohne Konto-Hülle sind davon nicht betroffen |
+| Server (oder Datenbank) kompromittiert | hat Serverhälften und äussere Hüllen, aber keine Geräteschlüssel: kann nichts öffnen. Kann Serverhälften verweigern (dann Code/Passkey) | Doppelte Hülle; der Server sieht nie das Kontogeheimnis |
+| Server **und** authentik kompromittiert | wie «authentik kompromittiert» – braucht weiterhin das Gerät | Geräteschlüssel |
+| Server will sich bei der Freigabe dazwischenschalten | würde das Kontogeheimnis an einen eigenen Schlüssel versiegeln lassen | Prüfcode auf beiden Geräten; Kommitment vor dem Zufall verhindert, dass der Server einen passenden Code sucht (1 : 1 000 000 je Versuch, jeder Versuch braucht eine Bestätigung). Das offene Gerät prüft das Kommitment, das neue Gerät die Freigabe- und Konto-ID und die Schlüssel |
+| Gestohlenes oder abgefangenes ID-Token (z. B. aus einem anderen Client, Protokoll, Proxy) | nonce bindet es an Gerät und Zufall; ohne Geräteschlüssel nutzlos. Schon benutzt: abgelehnt | Gerätebindung, kurze Frische, **jede nonce nur einmal** (Tabelle `konto_nonce`, gemerkt bis zum Ende der Frische) |
+| Geteiltes oder fremdes Gerät (Familien-PC, Gerät im Büro) | eine Konto-Hülle dort hiesse: wer danach am Gerät sitzt und die authentik-Sitzung dieser Person übernimmt oder ihr Passwort kennt, öffnet den Tresor | Die App fragt vor dem Anlegen «Ist das dein persönliches Gerät?». Bei «Nein» legt sie nichts ab und fragt diese Person in diesem Browser nicht mehr; umstellbar in den Einstellungen. Wer versehentlich «Ja» sagt, schaltet es dort aus oder entfernt das Gerät von einem anderen Gerät aus |
+
+Die Konto-Hülle gibt es nur im Browser (WebCrypto + IndexedDB, sicherer Kontext). Private
+Fenster, die IndexedDB beim Schliessen löschen, verlieren sie; dann wieder Code, Passkey oder
+Freigabe, und die App fragt wieder nach dem persönlichen Gerät. Ein Browser hält eine Hülle (die
+der zuletzt eingerichteten Person).
 
 ## Gruppentresore (Etappe 2)
 
@@ -96,13 +123,18 @@ Freigabe steht im Tresorprotokoll (`automatisch_freigegeben`, für alle Mitglied
   (`server/lib/app.js`, `cspFuer`). Keine Inline-Skripte, kein `eval`, alles vom eigenen Server
   (Flutter mit `--no-web-resources-cdn`, libsodium.js eingecheckt).
   `'unsafe-inline'` nur für Styles (Flutter setzt Inline-Styles).
-- Schlüssel und Tokens nur im Arbeitsspeicher; Neuladen sperrt.
+- Schlüssel und Tokens nur im Arbeitsspeicher; Neuladen sperrt. Ausnahme: der nicht exportierbare
+  Geräteschlüssel der Konto-Hülle in IndexedDB (öffnet nur mit der Serverhälfte nach frischer
+  Anmeldung) und während der Weiterleitung zu authentik der Auftrag im sessionStorage (Zufall der
+  nonce, bei einer offenen Bestätigung auch deren ID-Token).
 - Der End-to-End-Test prüft, dass keine CSP-Verstösse und keine Anfragen an fremde Adressen vorkommen.
 
 ## Offene Punkte vor dem breiten Einsatz
 
 - Externe Prüfung der Krypto-Schicht (Konzept: «externe Prüfung vor dem breiten Einsatz»).
-- Rate-Limit am Proxy für `/api/v1` (der Server selbst hat keins).
+- Rate-Limit am Proxy für `/api/v1` (der Server selbst hat keins); wichtig auch für
+  `/geraete/:id/entsperren` und `/freigaben`.
+- Konto-Hülle für die Apps (Etappe 3: Keystore/Schlüsselbund statt IndexedDB).
 - Schutz vor Rollback (signierter Stand je Tresor, auch Mitgliederliste und Schlüsselversion).
 - Prüfcode auch für den ersten Aussteller eines Zugangs und für Admin-Schlüssel (heute Vertrauen beim ersten Mal).
 - Benachrichtigung per Mail, wenn ein Schlüssel auf Bestätigung wartet (heute nur in der App).

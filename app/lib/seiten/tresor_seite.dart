@@ -8,6 +8,7 @@ import '../dienste/tresor_dienst.dart';
 import '../werkzeuge.dart';
 import 'eintrag_seite.dart';
 import 'einstellungen.dart';
+import 'freigabe_dialog.dart';
 import 'gruppen_dialoge.dart';
 import 'dienst_seite.dart';
 import 'mitglieder_seite.dart';
@@ -71,6 +72,22 @@ class _TresorSeiteState extends State<TresorSeite> {
     _papierkorb = false;
     try {
       await d.tresorWaehlen(t.id);
+    } catch (e) {
+      if (mounted) zeigeMeldung(context, TresorDienst.fehlerText(e), fehler: true);
+    }
+  }
+
+  Future<void> _persoenlich(TresorDienst d, bool ja) async {
+    try {
+      await d.persoenlichSetzen(ja);
+      if (!mounted) return;
+      zeigeMeldung(
+          context,
+          ja
+              ? (d.diesesGeraet != null
+                  ? 'Dieses Gerät ist eingerichtet: Ab jetzt entsperrst du hier mit deinem Rosenweg-Konto.'
+                  : 'Dieses Gerät liess sich nicht einrichten. Versuch es später in den Einstellungen nochmals.')
+              : 'Gut, auf diesem Gerät legt die App nichts ab. Ändern kannst du das in den Einstellungen.');
     } catch (e) {
       if (mounted) zeigeMeldung(context, TresorDienst.fehlerText(e), fehler: true);
     }
@@ -165,6 +182,43 @@ class _TresorSeiteState extends State<TresorSeite> {
     final warnung = a == null ? null : verwalterWarnung(a);
     Widget abstand(Widget w) => Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 0), child: w);
     return [
+      for (final f in d.freigabeAnfragen.where((f) => !f.beantwortet))
+        abstand(WarnKarte(
+          art: HinweisArt.info,
+          symbol: Icons.devices_other,
+          titel: 'Neues Gerät möchte entsperrt werden',
+          text: '«${f.name}» bittet um Freigabe. Vergleiche den Prüfcode, bevor du freigibst.',
+          aktion: FilledButton(
+            key: const Key('freigabe-pruefen'),
+            onPressed: () async {
+              await freigabeDialog(context, d, f);
+              if (mounted) setState(() {});
+            },
+            child: const Text('Prüfen'),
+          ),
+        )),
+      if (d.geraetFrage)
+        abstand(WarnKarte(
+          art: HinweisArt.info,
+          symbol: Icons.computer,
+          titel: 'Ist das dein persönliches Gerät?',
+          text: 'Auf deinem eigenen Gerät entsperrst du künftig einfach mit deinem Rosenweg-Konto (frische Anmeldung '
+              'bei authentik). Auf einem geteilten oder fremden Gerät wähle «Nein»: Dann legt die App hier nichts ab.',
+          aktion: Wrap(spacing: 8, children: [
+            TextButton(
+              key: const Key('geraet-persoenlich-nein'),
+              // gut lesbar auf der Info-Karte (Grund primaryContainer)
+              style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer),
+              onPressed: () => _persoenlich(d, false),
+              child: const Text('Nein'),
+            ),
+            FilledButton(
+              key: const Key('geraet-persoenlich-ja'),
+              onPressed: () => _persoenlich(d, true),
+              child: const Text('Ja, einrichten'),
+            ),
+          ]),
+        )),
       if (d.dienstMeldung != null)
         abstand(WarnKarte(
           art: HinweisArt.info,

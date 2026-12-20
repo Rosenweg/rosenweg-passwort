@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Kleine OIDC-Attrappe für den End-to-End-Test: verhält sich für den PKCE-Ablauf
 // wie authentik (Discovery, authorize, token mit PKCE, refresh, JWKS, ID-Token
-// mit nonce und auth_time; prompt=login/max_age=0 = Passwort nochmals eingeben).
+// mit nonce und auth_time; prompt=login/max_age=0 = Passwort nochmals eingeben,
+// max_age=N: nur wenn die Anmeldung älter als N Sekunden ist).
 'use strict';
 const http = require('node:http');
 const crypto = require('node:crypto');
@@ -63,7 +64,9 @@ async function starten({ clientId = 'passwort', benutzer = 'e2e-person', name = 
       if (q.get('client_id') !== clientId || q.get('code_challenge_method') !== 'S256') return json(400, { error: 'invalid_request' });
       const code = crypto.randomBytes(16).toString('hex');
       // Erste Anmeldung oder ausdrücklich frisch verlangt: «Passwort eingegeben» jetzt.
-      const frisch = q.get('prompt') === 'login' || q.get('max_age') === '0';
+      // max_age wie authentik: ist die Anmeldung älter, nochmals anmelden.
+      const zuAlt = q.has('max_age') && angemeldet.has(aktuell) && Date.now() / 1000 - angemeldet.get(aktuell) > Number(q.get('max_age'));
+      const frisch = q.get('prompt') === 'login' || q.get('max_age') === '0' || zuAlt;
       if (frisch) zaehler.frisch++;
       if (frisch || !angemeldet.has(aktuell)) angemeldet.set(aktuell, Math.floor(Date.now() / 1000));
       codes.set(code, { challenge: q.get('code_challenge'), redirect: q.get('redirect_uri'), sub: aktuell, nonce: q.get('nonce') });

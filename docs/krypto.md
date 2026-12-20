@@ -51,7 +51,8 @@ Konto) verschieben.
 
 ## Geräte und Passkeys
 
-- Geräteschlüssel (32 Byte): App → Keystore/Schlüsselbund (Etappe 3); Web → Passkey:
+- Geräteschlüssel (32 Byte): App → Keystore/Schlüsselbund (Etappe 3); Web → Passkey (oder die
+  Konto-Hülle, siehe unten):
   `crypto_kdf(PRF-Ausgabe, id 1, "rwpasky1")`, PRF-Eingabe `BLAKE2b-256("rwpw1|passkey-prf|")`.
 - Umschlag des Kontogeheimnisses, AAD `geraet|<kontoId>|<geraetId>`.
 - Anmelden beim Server nur mit Signatur über `geraet-anmelden|<kontoId>|<geraetId>|<art>` ‖
@@ -59,6 +60,92 @@ Konto) verschieben.
   keine Geräte anmelden.
 - Geteilte Telefone (Etappe 3): Geräteschlüssel doppelt gesichert (PIN-Argon2id + Keystore),
   `geraet.art = 'geteilt'`.
+
+## Entsperren mit dem Rosenweg-Konto (Konto-Hülle)
+
+Für Passkey-Anbieter ohne PRF (z. B. Bitwarden): entsperrt wird mit einer **frischen
+authentik-Anmeldung** (dort darf auch ein Passkey ohne PRF stehen). Kein Masterpasswort.
+
+Je Browser eine doppelt eingepackte Hülle des Kontogeheimnisses `G`, `geraet.art = 'konto'`:
+
+```
+innen  = Umschlag(S, G, AAD 'konto-huelle|<kontoId>|<geraetId>')            (XChaCha20-Poly1305, libsodium)
+aussen = 1 ‖ IV (12) ‖ AES-256-GCM(D, innen, AAD 'rwpw1|konto-huelle-geraet|<kontoId>|<geraetId>')   (WebCrypto)
+```
+
+- `S` (Serverhälfte): 32 Byte Zufall, im Browser erzeugt, beim Anmelden des Geräts an den Server
+  geschickt und dort in `geraet.server_haelfte` gespeichert; der Browser vergisst sie sofort.
+- `D` (Gerätehälfte): AES-256-GCM-Schlüssel, im Browser mit `extractable: false` erzeugt und als
+  `CryptoKey` in IndexedDB (`rosenweg-passwort` / `geraet` / `konto-huelle`) abgelegt. Er lässt
+  sich nie als Bytes auslesen, auch nicht von der App.
+- `aussen` liegt in `geraet.umschlag`. Anmelden wie jedes Gerät mit der Kontosignatur über
+  `geraet-anmelden|<kontoId>|<geraetId>|konto` ‖ `aussen` (ohne Credential-ID).
+- Öffnen braucht beides: `D` (nur dieser Browser) und `S` (nur der Server, nur bei frischer
+  Anmeldung). Der Server sieht nie `G`, der Browser ohne `S` auch nicht.
+
+**Frische Anmeldung:** Die App schickt zu authentik eine nonce, die das ID-Token an dieses Gerät
+bindet:
+
+```
+zufall = 24 Byte Zufall, base64url (ohne «=»), überlebt die Weiterleitung im sessionStorage
+nonce  = base64url(SHA-256('rwpw1|konto-entsperren|<geraetId>|<zufall>'))   (ohne «=»)
+```
+
+`POST /geraete/:id/entsperren` mit `idToken` und `zufall` gibt `S` nur heraus, wenn das ID-Token
+gültig signiert ist (Aussteller, `aud` = unser Client), `sub` = angemeldete Person, das Gerät ihr
+gehört und `art = 'konto'` hat, `nonce` stimmt und `auth_time` höchstens `KONTO_FRISCH_S`
+(Standard 600 s) alt ist. Gleiche Prüfung wie bei der Bestätigung durch Admins
+(`auth.js`, `idToken`). **Jede nonce gilt nur einmal:** Nach der Prüfung legt der Server
+`SHA-256(nonce)` in der Tabelle `konto_nonce` ab, gültig bis `auth_time + KONTO_FRISCH_S + 120 s`
+(danach wäre das Token ohnehin nicht mehr frisch). Ist sie schon da, antwortet er 403
+`frische_anmeldung` mit Grund `schon_verwendet`. Abgelaufene Einträge räumt jedes Entsperren
+weg. Abgelehnte Versuche (nicht frisch, falsche Person …) verbrauchen die nonce nicht.
+
+- Beim **Öffnen der App** (Hülle vorhanden) geht die App mit nonce und `max_age = KONTO_FRISCH_S − 60`
+  zu authentik: Ist die authentik-Sitzung jünger, entsperrt die App nach der Rückkehr direkt; sonst
+  fragt authentik vorher nochmals nach.
+- **Nach dem automatischen Sperren** führt «Mit Rosenweg-Konto entsperren» mit `prompt=login` und
+  `max_age=0` zu authentik. Wartet noch eine Bestätigung (Tresor-Dienst) von eben, reicht
+  `max_age`; deren Auftrag und ID-Token reisen dann im Auftrag dieser Anmeldung mit.
+- **Anlegen:** nach einem erfolgreichen Entsperren (Wiederherstellungscode, PRF-Passkey, Freigabe),
+  wenn der Browser noch keine gültige Hülle hat. Beim ersten Mal fragt die App «Ist das dein
+  persönliches Gerät?». «Ja» legt die Hülle an, «Nein» legt nichts an. Die Antwort merkt sich die
+  App im selben IndexedDB-Speicher (`persoenlich|<kontoId>` = `ja`/`nein`), also je Browser und
+  Person; danach fragt sie nicht mehr. Ohne Antwort fragt sie beim nächsten Entsperren wieder.
+  Ändern lässt sich das in den Einstellungen (Schalter «Das ist mein persönliches Gerät»: aus =
+  Hülle entfernen). Ein Browser hält eine Hülle (die zuletzt eingerichtete Person).
+- **Entfernen** (Einstellungen → Geräte) löscht die Zeile und damit `S`; die App löscht `D`, wenn es
+  der eigene Browser ist, und merkt sich dann «nicht persönlich» (sonst legte sie die Hülle beim
+  nächsten Entsperren gleich wieder an). Danach lässt sich die Hülle nie mehr öffnen.
+
+## Freigabe neuer Geräte
+
+Ein neues Gerät bekommt `G` entweder über den Wiederherstellungscode oder von einem offenen Gerät
+desselben Kontos. Der Server leitet nur weiter (Tabelle `freigabe`, läuft nach
+`FREIGABE_ABLAUF_S`, Standard 600 s, ab; höchstens 5 offene je Konto).
+
+| Schritt | wer | was |
+|---|---|---|
+| 1 | neues Gerät | kurzlebiges X25519-Paar (`crypto_box_seed_keypair` aus 32 Byte Zufall); schickt nur `kommitment = BLAKE2b-256('rwpw1\|freigabe-kommitment\|<freigabeId>' ‖ pk)` und einen Gerätenamen |
+| 2 | offenes Gerät | Person tippt «Prüfen»; schickt `zufall` (32 Byte) und merkt sich das Kommitment |
+| 3 | neues Gerät | sobald `zufall` da ist: schickt `pk`; zeigt den Prüfcode |
+| 4 | offenes Gerät | prüft `kommitment` gegen `pk` (sonst Ablehnen) und zeigt den Prüfcode |
+| 5 | offenes Gerät | Person vergleicht beide Codes und bestätigt: `crypto_box_seal(1 ‖ freigabeId (16) ‖ kontoId (16) ‖ G, pk)` |
+| 6 | neues Gerät | öffnet, prüft Freigabe-ID und Konto-ID, leitet die Schlüssel ab und vergleicht sie mit den öffentlichen Schlüsseln des Kontos (wie nach dem Code); löscht die Anfrage und legt danach die eigene Konto-Hülle an |
+
+```
+prüfcode = 6 Ziffern «ddd ddd»: (erste 5 Byte von BLAKE2b-128('rwpw1|freigabe-code|<freigabeId>' ‖ pk ‖ zufall)) mod 10⁶
+```
+
+Warum Kommitment und Zufall: Ein Code nur aus `pk` liesse sich mit 6 Ziffern von einem Server,
+der dazwischen sitzt, in Sekunden nachbauen (eigene Schlüssel erzeugen, bis der Code passt). So
+muss er sich auf einen Schlüssel festlegen, bevor er den Zufall des offenen Geräts kennt, und das
+neue Gerät zeigt `pk` erst, wenn der Zufall da ist; der Code liegt dann fest. Die Chance, dass die
+beiden Codes bei einem untergeschobenen Schlüssel zufällig gleich sind, ist 1 : 1 000 000 je Versuch,
+und jeder Versuch braucht eine Bestätigung durch die Person. Beide Geräte nehmen den ersten Wert,
+den sie sehen, und ändern den Code danach nicht mehr.
+
+Testvektoren: Abschnitte `kontoHuelle` und `freigabe`.
 
 ## Tresore
 

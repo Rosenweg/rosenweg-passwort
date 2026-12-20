@@ -29,6 +29,8 @@ Future<void> main() async {
       api: PasswortApi(basis, token: anmeldung.zugangsToken),
       anmeldung: anmeldung,
       passkeys: Passkeys(),
+      kontoFrischSekunden: ((konf['konto'] as Map<String, dynamic>?)?['frischSekunden'] as num?)?.toInt() ?? 600,
+      freigabeSekunden: ((konf['konto'] as Map<String, dynamic>?)?['freigabeSekunden'] as num?)?.toInt() ?? 600,
     );
     runApp(PasswortApp(dienst: dienst));
     await dienst.starten();

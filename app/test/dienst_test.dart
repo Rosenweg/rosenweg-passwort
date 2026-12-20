@@ -28,7 +28,7 @@ class FakeAnmeldung implements Anmeldung {
   @override
   Future<bool> beimStart() async => true;
   @override
-  Future<void> anmelden() async {}
+  Future<void> anmelden({String? nonce, String? auftrag, int? maxAlter}) async {}
   @override
   Future<String?> zugangsToken() async => 't';
   @override

@@ -7,7 +7,9 @@
 //   cd server && node test/e2e/lauf.js
 //
 // Prüft: Anmeldung (PKCE), Einrichtung mit Code, Passkey, Eintrag anlegen,
-// suchen, sperren, mit Passkey und mit Code entsperren, ändern, Papierkorb,
+// suchen, sperren, mit Passkey, mit dem Rosenweg-Konto (Konto-Hülle in
+// IndexedDB, frische Anmeldung) und mit Code entsperren, Freigabe eines neuen
+// Geräts mit Prüfcode, ändern, Papierkorb,
 // Gruppentresor mit zwei Konten (anlegen, hinzufügen, Prüfcode, freischalten,
 // entfernen mit Schlüsselwechsel), verwalteter AD-Tresor mit Tresor-Dienst
 // (Dienst bestätigen mit frischer Anmeldung, automatischer Zugang, Austritt mit
@@ -153,7 +155,11 @@ async function main() {
     await tippen('Gruppe 2', gruppen[1].toLowerCase());
     await knopf('Fertig').click();
     await sichtbar(text('Noch keine Einträge'), 30000);
+    // Nach dem ersten Entsperren: persönliches Gerät? → Konto-Hülle für diesen Browser
+    await sichtbar(text('Ist das dein persönliches Gerät?'), 30000);
     await bild('tresor-leer');
+    await knopf('Ja, einrichten').click();
+    await sichtbar(text('Dieses Gerät ist eingerichtet'), 30000);
 
     // 3. Passkey einrichten (virtueller Authenticator mit PRF)
     await knopf('Einrichten').click();
@@ -188,10 +194,25 @@ async function main() {
     await knopf('Mit Passkey entsperren').click();
     await sichtbar(text('Rosenweg Bank'), 30000);
 
-    // 6. Neu laden: Schlüssel weg, wieder anmelden, mit Code entsperren
+    // 6. Neu laden: Schlüssel weg, wieder anmelden – die Anmeldung ist frisch,
+    //    also entsperrt die Konto-Hülle direkt
+    const frischVorNeuLaden = oidc.zaehler.frisch;
     await seite.reload();
     await sichtbar(knopf('Mit Rosenweg-Konto anmelden'), 60000);
     await knopf('Mit Rosenweg-Konto anmelden').click();
+    await sichtbar(text('Rosenweg Bank'), 30000);
+    assert.equal(oidc.zaehler.frisch, frischVorNeuLaden, 'ohne erneute Anmeldung (max_age, Sitzung frisch)');
+    // 6a. Sperren → «Mit Rosenweg-Konto entsperren» = frische Anmeldung (prompt=login)
+    await knopf('Sperren').click();
+    await sichtbar(knopf('Mit Rosenweg-Konto entsperren'));
+    await bild('gesperrt-konto');
+    await knopf('Mit Rosenweg-Konto entsperren').click();
+    await sichtbar(text('Rosenweg Bank'), 30000);
+    assert.equal(oidc.zaehler.frisch, frischVorNeuLaden + 1, 'frische Anmeldung');
+    const { rows: [ke] } = await pool.query("SELECT count(*)::int AS n FROM protokoll WHERE aktion = 'konto_entsperrt'");
+    assert.equal(ke.n, 2);
+    // 6b. Sperren und mit dem Wiederherstellungscode entsperren
+    await knopf('Sperren').click();
     await sichtbar(knopf('Wiederherstellungscode verwenden'), 30000);
     await knopf('Wiederherstellungscode verwenden').click();
     await tippen('Wiederherstellungscode', code.replace(/-/g, ' ').toLowerCase().replace(/^./, 'X'));
@@ -201,18 +222,14 @@ async function main() {
     await knopf('Entsperren').click();
     await sichtbar(text('Rosenweg Bank'), 30000);
 
-    // 6b. Konflikt: zweites Fenster ändert denselben Eintrag gleichzeitig
+    // 6c. Konflikt: zweites Fenster ändert denselben Eintrag gleichzeitig
+    //     (gleicher Browser, also gleiche Konto-Hülle: entsperrt direkt)
     const seite2 = await kontext.newPage();
     const text2 = textIn(seite2);
     seite2.on('console', (m) => { if (/Content.Security.Policy|Refused to/i.test(m.text())) verstoesse.push(m.text()); });
     await seite2.goto(adresse);
     await seite2.getByRole('button', { name: 'Mit Rosenweg-Konto anmelden' }).first().waitFor({ timeout: 60000 });
     await seite2.getByRole('button', { name: 'Mit Rosenweg-Konto anmelden' }).click();
-    await seite2.getByRole('button', { name: 'Wiederherstellungscode verwenden' }).first().waitFor({ timeout: 30000 });
-    await seite2.getByRole('button', { name: 'Wiederherstellungscode verwenden' }).click();
-    await seite2.getByRole('textbox', { name: 'Wiederherstellungscode' }).click();
-    await seite2.keyboard.type(code, { delay: 20 });
-    await seite2.getByRole('button', { name: 'Entsperren' }).click();
     await text2('WLAN Haus').first().waitFor({ timeout: 30000 });
     await text2('WLAN Haus').first().click();          // Fenster 2 öffnet (Version 1)
     await seite.bringToFront();
@@ -263,8 +280,54 @@ async function main() {
     const { rows: [e] } = await pool.query("SELECT max(version) AS v, count(*) AS n FROM eintrag");
     assert.equal(e.v, 4, 'angelegt, geändert, gelöscht, wiederhergestellt');
     assert.equal(Number(e.n), 3, 'zwei Einträge und eine Konflikt-Kopie');
-    const { rows: g } = await pool.query("SELECT art FROM geraet");
-    assert.deepEqual(g.map((x) => x.art), ['passkey']);
+    const { rows: g } = await pool.query("SELECT art FROM geraet ORDER BY art");
+    assert.deepEqual(g.map((x) => x.art), ['konto', 'passkey']);
+
+    // 8b. Neues Gerät (eigener Browser): Freigabe durch Erikas offenes Fenster mit Prüfcode
+    const kontextN = await browser.newContext({ viewport: { width: 1100, height: 800 } });
+    const sn = await kontextN.newPage();
+    sn.on('console', (m) => { if (/Content.Security.Policy|Refused to/i.test(m.text())) verstoesse.push(m.text()); });
+    const knopfN = (name) => sn.getByRole('button', { name, exact: false });
+    await sn.goto(adresse);
+    await sichtbar(knopfN('Mit Rosenweg-Konto anmelden'), 60000);
+    await knopfN('Mit Rosenweg-Konto anmelden').click();
+    await sichtbar(knopfN('Von einem anderen Gerät freigeben lassen'), 30000);
+    await knopfN('Von einem anderen Gerät freigeben lassen').click();
+    await seite.bringToFront();
+    await sichtbar(text('Neues Gerät möchte entsperrt werden'), 30000);
+    await bild('freigabe-anfrage');
+    await seite.getByRole('button', { name: 'Prüfen', exact: true }).click();
+    await sichtbar(knopf('Stimmt überein – freigeben'), 30000);
+    const codeLesen = (p) => p.evaluate(() => {
+      // Flutter gibt Semantik-Labels je nach Version als aria-label oder als DOM-Text aus.
+      for (const e of document.querySelectorAll('flt-semantics, flt-semantics *, [aria-label]')) {
+        const t = e.getAttribute('aria-label') || (e.children.length === 0 ? e.textContent : '') || '';
+        const m = /^Prüfcode ([\d ]+)$/.exec(t.trim());
+        if (m) return m[1].replace(/ /g, '');
+      }
+      return /\b(\d{3} \d{3})\b/.exec(document.body.innerText)?.[1]?.replace(/ /g, '');
+    });
+    const codeOffen = await codeLesen(seite);
+    await sn.bringToFront();
+    await textIn(sn)('Vergleiche diesen Prüfcode').first().waitFor({ timeout: 30000 });
+    const codeNeu = await codeLesen(sn);
+    assert.ok(codeOffen && codeOffen.length === 6, `Prüfcode auf dem offenen Gerät: ${codeOffen}`);
+    assert.equal(codeNeu, codeOffen, 'gleicher Prüfcode auf beiden Geräten');
+    await seite.bringToFront();
+    await bild('freigabe-code');
+    await knopf('Stimmt überein – freigeben').click();
+    await sn.bringToFront();
+    await textIn(sn)('WLAN Haus').first().waitFor({ timeout: 30000 });
+    await textIn(sn)('Ist das dein persönliches Gerät?').first().waitFor({ timeout: 30000 });
+    await sn.getByRole('button', { name: 'Ja, einrichten' }).click();
+    await textIn(sn)('Dieses Gerät ist eingerichtet').first().waitFor({ timeout: 30000 });
+    await sn.screenshot({ path: path.join(BILDER, 'freigabe-neues-geraet.png') });
+    const { rows: [gn] } = await pool.query("SELECT count(*)::int AS n FROM geraet WHERE art = 'konto'");
+    assert.equal(gn.n, 2, 'eigene Konto-Hülle für das neue Gerät');
+    const { rows: [fr] } = await pool.query('SELECT count(*)::int AS n FROM freigabe');
+    assert.equal(fr.n, 0, 'Freigabe abgeholt und gelöscht');
+    await kontextN.close();
+    await seite.bringToFront();
 
     // 9. Gruppentresor mit zwei Konten: Bruno richtet sich in einem eigenen Browser ein
     const kontextB = await browser.newContext({ viewport: { width: 1100, height: 800 } });
@@ -295,6 +358,14 @@ async function main() {
     await tippenB('Gruppe 6', codeB.split('-')[5]);
     await knopfB('Fertig').click();
     await sichtbar(textB('Noch keine Einträge'), 30000);
+    // Bruno ist an einem geteilten Gerät: «Nein» → keine Konto-Hülle, keine Frage mehr
+    await sichtbar(textB('Ist das dein persönliches Gerät?'), 30000);
+    await knopfB('Nein').click();
+    await sichtbar(textB('legt die App nichts ab'), 30000);
+    {
+      const { rows } = await pool.query("SELECT g.art FROM geraet g JOIN konto k ON k.id = g.konto_id WHERE k.authentik_sub = 'e2e-bruno'");
+      assert.deepEqual(rows.map((x) => x.art), [], 'Bruno: keine Konto-Hülle');
+    }
     await sb.getByRole('button', { name: 'Gruppentresor anlegen' }).count().then((n) => assert.equal(n, 0, 'Bruno ist kein Admin'));
 
     // Erika legt einen Gruppentresor an und einen Eintrag darin
@@ -411,8 +482,6 @@ async function main() {
     await seite.reload(); // /ich neu: offene Bestätigungen
     await sichtbar(knopf('Mit Rosenweg-Konto anmelden'), 60000);
     await knopf('Mit Rosenweg-Konto anmelden').click();
-    await sichtbar(knopf('Mit Passkey entsperren'), 30000);
-    await knopf('Mit Passkey entsperren').click();
     await sichtbar(text('1 Schlüssel wartet auf Bestätigung'), 30000);
     await seite.getByRole('button', { name: 'Ansehen', exact: true }).click();
     await sichtbar(knopf('Bestätigen'), 20000);
@@ -422,10 +491,12 @@ async function main() {
     assert.equal(await pruefcode(seite), KR.pruefcode(dO.box, dO.sign), 'Fingerabdruck wie beim Dienst');
     const frischVorher = oidc.zaehler.frisch;
     await knopf('Stimmt überein').click();
-    await sichtbar(knopf('Mit Passkey entsperren'), 60000);
+    await sichtbar(knopf('Mit Rosenweg-Konto entsperren'), 60000);
     assert.equal(oidc.zaehler.frisch, frischVorher + 1, 'frische Anmeldung (prompt=login)');
-    await knopf('Mit Passkey entsperren').click();
+    // Entsperren mit dem Konto: die Anmeldung ist eben frisch, kein zweites Mal prompt=login
+    await knopf('Mit Rosenweg-Konto entsperren').click();
     await sichtbar(text('Der Tresor-Dienst ist bestätigt'), 30000);
+    assert.equal(oidc.zaehler.frisch, frischVorher + 1, 'Bestätigung überlebt das Entsperren mit dem Konto');
     await bild('dienst-bestaetigt');
     const { rows: [best] } = await pool.query(
       "SELECT b.bestaetigt, k.name FROM bestaetigung b JOIN konto k ON k.id = b.bestaetigt_von WHERE b.konto_id = $1", [dKontoId]);
