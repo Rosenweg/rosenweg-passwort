@@ -392,12 +392,10 @@ void main() {
       await tester.pump();
       expect(find.byType(EntsperrenSeite), findsOneWidget);
       expect(find.byKey(const Key('mit-bildschirmsperre')), findsOneWidget);
-      // von selbst gefragt
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
-      await tester.pump();
-      expect(h.s.abfragen, greaterThanOrEqualTo(2));
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
-      await tester.pump();
+      // von selbst gefragt (einmal), danach offen
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(h.s.abfragen, 2);
       expect(h.d.phase, AppPhase.offen);
       await tester.pumpWidget(const SizedBox());
     });

@@ -40,8 +40,7 @@ jobs:
               - '.github/workflows/pruefen.yml'
             app:
               - 'app/**'
-              - 'krypto/lib/**'
-              - 'krypto/pubspec.*'
+              - 'krypto/**'
               - '.github/workflows/pruefen.yml'
 
   krypto:
@@ -76,6 +75,19 @@ jobs:
     defaults: { run: { working-directory: app } }
     steps:
       - uses: actions/checkout@v7
+      # app/pubspec.yaml holt passwort_krypto aus einer festen Revision dieses Repos
+      # (wegen der App-Pipeline aus rosenweg-basis); sie muss krypto/ gleich haben
+      # wie dieser Stand. Geprüft wird hier, gebaut dann mit ../krypto.
+      - name: krypto/ in der Revision aus app/pubspec.yaml gleich wie hier
+        run: |
+          set -euo pipefail
+          ref=$(sed -n '/passwort_krypto:/,/ref:/s/^ *ref: *//p' pubspec.yaml)
+          git fetch -q --depth=1 origin "$ref"
+          if ! git diff --quiet "$ref" HEAD -- ../krypto; then
+            echo "::error file=app/pubspec.yaml::krypto/ weicht von der Revision $ref ab. ref in app/pubspec.yaml auf den Commit mit der Änderung setzen, dann ohne pubspec_overrides.yaml 'flutter pub get' und pubspec.lock committen."
+            exit 1
+          fi
+      - run: printf 'dependency_overrides:\n  passwort_krypto:\n    path: ../krypto\n' > pubspec_overrides.yaml
       - uses: subosito/flutter-action@v2
         with: { flutter-version: 3.50.3, channel: stable, cache: true }
       - run: flutter pub get

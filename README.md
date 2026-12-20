@@ -224,6 +224,8 @@ cd app && flutter build web --release --no-web-resources-cdn
 cd server && node test/e2e/lauf.js     # Bilder unter /tmp/pw-e2e; braucht playwright(-core) mit Chromium
 ```
 
+**Krypto-Schicht in der App:** `app/pubspec.yaml` holt `passwort_krypto` als Git-Abhängigkeit aus einer festen Revision dieses Repos, weil die App-Pipeline aus rosenweg-basis keine `path`-Einträge in `pubspec.lock` annimmt. Tests, Web-Build und Docker-Image nehmen `../krypto` über `app/pubspec_overrides.yaml` (nicht eingecheckt; `printf 'dependency_overrides:\n  passwort_krypto:\n    path: ../krypto\n' > app/pubspec_overrides.yaml`). `pruefen.yml` prüft, dass `krypto/` in dieser Revision gleich ist wie im Arbeitsstand. Nach einer Änderung an `krypto/`: `ref` in `app/pubspec.yaml` auf den Commit mit der Änderung setzen, die Override-Datei weg, `flutter pub get` und `pubspec.lock` committen.
+
 Testvektoren neu erzeugen nur bei einer bewussten Formatänderung (dann `formatVersion` erhöhen): `cd krypto && dart run tool/testvektoren_erzeugen.dart`.
 
 ## Betrieb
