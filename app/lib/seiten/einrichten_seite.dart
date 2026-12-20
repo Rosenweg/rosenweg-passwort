@@ -55,8 +55,14 @@ class _EinrichtenSeiteState extends State<EinrichtenSeite> {
       titel: switch (_schritt) { 0 => 'Willkommen', 1 => 'Dein Wiederherstellungscode', _ => 'Code bestätigen' },
       kinder: [
         if (_schritt == 0) ...[
-          Text('Hallo ${d.nutzerName}. Dein persönlicher Tresor wird jetzt eingerichtet.'),
-          const SizedBox(height: 12),
+          if (d.zuruecksetzen) ...[
+            const Hinweis('Konto zurücksetzen: Du bekommst neue Schlüssel, einen neuen Code und einen neuen, leeren persönlichen Tresor. '
+                'Gruppentresore warten danach auf Freischaltung.', art: HinweisArt.warnung),
+            const SizedBox(height: 12),
+          ] else ...[
+            Text('Hallo ${d.nutzerName}. Dein persönlicher Tresor wird jetzt eingerichtet.'),
+            const SizedBox(height: 12),
+          ],
           const Text('Du brauchst kein neues Passwort. Du bekommst einen Wiederherstellungscode zum Ausdrucken. '
               'Er ist nur nötig, wenn du keinen anderen Weg mehr hast, den Tresor zu öffnen.'),
           const SizedBox(height: 24),
@@ -68,8 +74,9 @@ class _EinrichtenSeiteState extends State<EinrichtenSeite> {
                     _code = d.einrichtungVorbereiten();
                     setState(() => _schritt = 1);
                   }),
-            child: Text(_arbeitet ? 'Schlüssel werden erzeugt …' : 'Tresor einrichten'),
+            child: Text(_arbeitet ? 'Schlüssel werden erzeugt …' : d.zuruecksetzen ? 'Neu einrichten' : 'Tresor einrichten'),
           ),
+          if (d.zuruecksetzen) TextButton(onPressed: d.zuruecksetzenAbbrechen, child: const Text('Abbrechen')),
         ],
         if (_schritt == 1) ...[
           const Text('Drucke diesen Code aus oder schreibe ihn ab und bewahre ihn sicher auf. '

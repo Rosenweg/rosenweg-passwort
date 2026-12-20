@@ -7,11 +7,13 @@ import '../dienste/api.dart';
 import '../dienste/tresor_dienst.dart';
 import '../werkzeuge.dart';
 
-/// Eintrag ansehen und bearbeiten (neu: [zustand] == null).
+/// Eintrag ansehen und bearbeiten (neu: [zustand] == null). Mit der Rolle
+/// «Lesen» nur ansehen ([nurLesen]).
 class EintragSeite extends StatefulWidget {
-  const EintragSeite({super.key, required this.dienst, this.zustand});
+  const EintragSeite({super.key, required this.dienst, this.zustand, this.nurLesen = false});
   final TresorDienst dienst;
   final EintragZustand? zustand;
+  final bool nurLesen;
 
   @override
   State<EintragSeite> createState() => _EintragSeiteState();
@@ -94,7 +96,7 @@ class _EintragSeiteState extends State<EintragSeite> {
       appBar: AppBar(
         title: Text(_neu ? 'Neuer Eintrag' : _e.titel.isEmpty ? 'Eintrag' : _e.titel),
         actions: [
-          if (!_neu) IconButton(tooltip: 'In den Papierkorb', icon: const Icon(Icons.delete_outline), onPressed: _loeschen),
+          if (!_neu && !widget.nurLesen) IconButton(tooltip: 'In den Papierkorb', icon: const Icon(Icons.delete_outline), onPressed: _loeschen),
         ],
       ),
       body: Form(
@@ -103,6 +105,7 @@ class _EintragSeiteState extends State<EintragSeite> {
           Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 640), child: Column(children: [
             TextFormField(
               key: const Key('feld-titel'),
+              readOnly: widget.nurLesen,
               controller: _titel,
               autofocus: _neu,
               decoration: const InputDecoration(labelText: 'Titel', hintText: 'z. B. Bank, E-Mail, WLAN'),
@@ -111,6 +114,7 @@ class _EintragSeiteState extends State<EintragSeite> {
             const SizedBox(height: 12),
             TextFormField(
               key: const Key('feld-benutzer'),
+              readOnly: widget.nurLesen,
               controller: _benutzer,
               autocorrect: false,
               decoration: InputDecoration(
@@ -122,6 +126,7 @@ class _EintragSeiteState extends State<EintragSeite> {
             const SizedBox(height: 12),
             TextFormField(
               key: const Key('feld-passwort'),
+              readOnly: widget.nurLesen,
               controller: _passwort,
               obscureText: !_zeigen,
               autocorrect: false,
@@ -132,7 +137,7 @@ class _EintragSeiteState extends State<EintragSeite> {
                 suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
                   IconButton(tooltip: _zeigen ? 'Verbergen' : 'Zeigen', icon: Icon(_zeigen ? Icons.visibility_off : Icons.visibility),
                       onPressed: () => setState(() => _zeigen = !_zeigen)),
-                  IconButton(tooltip: 'Neues Passwort erzeugen', icon: const Icon(Icons.casino_outlined), onPressed: () {
+                  if (!widget.nurLesen) IconButton(tooltip: 'Neues Passwort erzeugen', icon: const Icon(Icons.casino_outlined), onPressed: () {
                     setState(() {
                       _passwort.text = passwortErzeugen(widget.dienst.krypto);
                       _zeigen = true;
@@ -146,6 +151,7 @@ class _EintragSeiteState extends State<EintragSeite> {
             const SizedBox(height: 12),
             TextFormField(
               key: const Key('feld-url'),
+              readOnly: widget.nurLesen,
               controller: _url,
               minLines: 1,
               maxLines: 4,
@@ -156,13 +162,16 @@ class _EintragSeiteState extends State<EintragSeite> {
             const SizedBox(height: 12),
             TextFormField(
               key: const Key('feld-notiz'),
+              readOnly: widget.nurLesen,
               controller: _notiz,
               minLines: 3,
               maxLines: 10,
               decoration: const InputDecoration(labelText: 'Notiz', alignLabelWithHint: true),
             ),
             const SizedBox(height: 20),
-            Align(
+            if (widget.nurLesen)
+              const Hinweis('Du hast in diesem Tresor die Rolle «Lesen» und kannst nichts ändern.')
+            else Align(
               alignment: Alignment.centerRight,
               child: FilledButton.icon(
                 key: const Key('speichern'),

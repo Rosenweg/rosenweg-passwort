@@ -3,10 +3,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
 
 import '../app_info.dart';
+import '../dienste/gruppen.dart';
 import '../dienste/tresor_dienst.dart';
 import '../werkzeuge.dart';
 import 'eintrag_seite.dart';
 import 'einstellungen.dart';
+import 'gruppen_dialoge.dart';
+import 'mitglieder_seite.dart';
 
 class TresorSeite extends StatefulWidget {
   const TresorSeite({super.key, required this.dienst});
@@ -29,26 +32,169 @@ class _TresorSeiteState extends State<TresorSeite> {
   }
 
   Future<void> _oeffnen(EintragZustand? z) async {
-    await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => EintragSeite(dienst: d, zustand: z)));
+    await Navigator.push(context, MaterialPageRoute<void>(
+        builder: (_) => EintragSeite(dienst: d, zustand: z, nurLesen: !d.rolle.darfSchreiben)));
     if (mounted) setState(() {});
   }
 
-  Future<void> _sync() async {
+  void _oeffnenId(String id) {
+    final z = d.eintraege().where((e) => e.id == id).firstOrNull;
+    if (z != null) _oeffnen(z);
+  }
+
+  Future<void> _waehlen(TresorInfo t) async {
+    Navigator.of(context).maybePop(); // Drawer zu
+    if (!t.aktiv || t.problem != null) {
+      await showDialog<void>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text(t.anzeigeName),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (t.problem != null)
+              Hinweis(t.problem!, art: HinweisArt.fehler)
+            else ...[
+              const Text('Dieser Tresor wartet auf Freischaltung. Sobald ein Mitglied mit Zugriff Rosenweg Passwort öffnet, '
+                  'wird er für dich freigeschaltet. Das Mitglied vergleicht dabei deinen Prüfcode:'),
+              const SizedBox(height: 12),
+              PruefcodeAnzeige(d.meinPruefcode),
+            ],
+          ]),
+          actions: [FilledButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+        ),
+      );
+      return;
+    }
+    _suche.clear();
+    _papierkorb = false;
     try {
-      await d.synchronisieren();
+      await d.tresorWaehlen(t.id);
     } catch (e) {
       if (mounted) zeigeMeldung(context, TresorDienst.fehlerText(e), fehler: true);
     }
   }
 
+  Future<void> _aktualisieren() async {
+    try {
+      await d.tresoreLaden();
+      await d.synchronisieren();
+      await d.gruppenPflegen();
+    } catch (e) {
+      if (mounted) zeigeMeldung(context, TresorDienst.fehlerText(e), fehler: true);
+    }
+  }
+
+  Widget _schublade() => Drawer(
+    child: SafeArea(
+      child: ListView(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+          child: Text('Tresore', style: Theme.of(context).textTheme.titleLarge),
+        ),
+        for (final t in d.tresore)
+          ListTile(
+            key: Key('tresor-${t.id}'),
+            leading: Icon(switch (t.art) { 'persoenlich' => Icons.person_outline, 'ad' => Icons.domain, _ => Icons.group_outlined }),
+            title: Text(t.anzeigeName),
+            subtitle: t.problem != null
+                ? const Text('lässt sich nicht öffnen')
+                : t.aktiv
+                ? Text(t.persoenlich ? 'nur du' : '${t.artText} · ${t.rolle.text}')
+                : const Text('wartet auf Freischaltung'),
+            selected: t.id == d.tresorId,
+            trailing: t.problem != null
+                ? const Icon(Icons.error_outline)
+                : !t.aktiv
+                ? const Icon(Icons.hourglass_empty)
+                : (t.wartend > 0 && t.rolle.darfFreischalten)
+                ? Badge(label: Text('${t.wartend}'))
+                : null,
+            onTap: () => _waehlen(t),
+          ),
+        if (d.admin) ...[
+          const Divider(),
+          ListTile(
+            key: const Key('tresor-neu'),
+            leading: const Icon(Icons.add),
+            title: const Text('Gruppentresor anlegen'),
+            onTap: () async {
+              Navigator.pop(context);
+              await tresorAnlegenDialog(context, d);
+            },
+          ),
+        ],
+      ]),
+    ),
+  );
+
+  /// Hinweise oben: Wartende freischalten, Passwörter ändern, eigene Wartezeit, Verwalter.
+  List<Widget> _hinweise() {
+    final a = d.aktiver;
+    final eigeneWarten = d.tresore.where((t) => !t.aktiv).length;
+    final warnung = a == null ? null : verwalterWarnung(a);
+    Widget abstand(Widget w) => Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 0), child: w);
+    return [
+      if (d.wartende.isNotEmpty)
+        abstand(WarnKarte(
+          art: HinweisArt.info,
+          symbol: Icons.how_to_reg_outlined,
+          titel: d.wartende.length == 1 ? '1 Person wartet auf Freischaltung' : '${d.wartende.length} Personen warten auf Freischaltung',
+          text: d.wartende.map((w) => '${w.mitglied.name} (${w.tresor.anzeigeName})').join(', '),
+          aktion: FilledButton(
+            key: const Key('freischalten'),
+            onPressed: () async {
+              await wartendeFreischalten(context, d);
+              if (mounted) setState(() {});
+            },
+            child: const Text('Prüfen und freischalten'),
+          ),
+        )),
+      for (final w in d.wechsel)
+        abstand(WarnKarte(
+          titel: 'Schlüssel von «${w.tresorName}» gewechselt',
+          text: w.zuAendern.isEmpty
+              ? 'Weil ${w.entfernte.join(', ')} nicht mehr Mitglied ist.'
+              : '${w.zuAendern.length} ${w.zuAendern.length == 1 ? 'Passwort sollte' : 'Passwörter sollten'} geändert werden, '
+                    'weil ${w.entfernte.join(', ')} sie gesehen haben könnte.',
+          aktion: TextButton(
+            key: const Key('zu-aendern'),
+            onPressed: () => zuAendernZeigen(context, d, w, oeffnen: _oeffnenId),
+            child: const Text('Liste ansehen'),
+          ),
+        )),
+      if (eigeneWarten > 0)
+        abstand(Hinweis(eigeneWarten == 1
+            ? '1 Gruppentresor wartet auf Freischaltung durch ein anderes Mitglied.'
+            : '$eigeneWarten Gruppentresore warten auf Freischaltung durch ein anderes Mitglied.')),
+      if (warnung != null && a!.rolle.darfVerwalten) abstand(Hinweis(warnung, art: HinweisArt.warnung)),
+      if (d.gruppenHinweis != null) abstand(Hinweis(d.gruppenHinweis!, art: HinweisArt.warnung)),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final liste = d.eintraege(suche: _suche.text, papierkorb: _papierkorb);
+    final a = d.aktiver;
+    final schreiben = d.rolle.darfSchreiben;
     return Scaffold(
+      drawer: _schublade(),
       appBar: AppBar(
-        title: Text(_papierkorb ? 'Papierkorb' : d.tresorName),
+        title: Text(_papierkorb ? 'Papierkorb · ${d.tresorName}' : d.tresorName),
         actions: [
-          IconButton(tooltip: 'Aktualisieren', icon: const Icon(Icons.sync), onPressed: _sync),
+          if (a != null && a.gruppe)
+            IconButton(
+              key: const Key('mitglieder'),
+              tooltip: 'Mitglieder',
+              icon: Badge(
+                isLabelVisible: a.wartend > 0 && a.rolle.darfFreischalten,
+                label: Text('${a.wartend}'),
+                child: const Icon(Icons.group_outlined),
+              ),
+              onPressed: () async {
+                await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => MitgliederSeite(dienst: d, tresorId: a.id)));
+                if (mounted) setState(() {});
+              },
+            ),
+          IconButton(tooltip: 'Aktualisieren', icon: const Icon(Icons.sync), onPressed: _aktualisieren),
           IconButton(
             key: const Key('papierkorb'),
             tooltip: _papierkorb ? 'Zurück zum Tresor' : 'Papierkorb',
@@ -77,7 +223,7 @@ class _TresorSeiteState extends State<TresorSeite> {
           ),
         ],
       ),
-      floatingActionButton: _papierkorb
+      floatingActionButton: _papierkorb || !schreiben
           ? null
           : FloatingActionButton.extended(
               key: const Key('neu'),
@@ -89,6 +235,7 @@ class _TresorSeiteState extends State<TresorSeite> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 840),
           child: Column(children: [
+            ..._hinweise(),
             if (!_papierkorb && d.passkeyGeraete.isEmpty && d.passkeys.verfuegbar)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -118,7 +265,8 @@ class _TresorSeiteState extends State<TresorSeite> {
               child: liste.isEmpty
                   ? Center(child: Padding(
                       padding: const EdgeInsets.all(24),
-                      child: Text(_suche.text.isNotEmpty ? 'Nichts gefunden.' : _papierkorb ? 'Der Papierkorb ist leer.' : 'Noch keine Einträge. Lege mit «Neuer Eintrag» den ersten an.',
+                      child: Text(_suche.text.isNotEmpty ? 'Nichts gefunden.' : _papierkorb ? 'Der Papierkorb ist leer.'
+                          : schreiben ? 'Noch keine Einträge. Lege mit «Neuer Eintrag» den ersten an.' : 'Noch keine Einträge.',
                           textAlign: TextAlign.center),
                     ))
                   : ListView.separated(
@@ -151,7 +299,7 @@ class _TresorSeiteState extends State<TresorSeite> {
       subtitle: unter.isEmpty ? null : Text(unter),
       onTap: _papierkorb ? null : () => _oeffnen(z),
       trailing: _papierkorb
-          ? TextButton(
+          ? !d.rolle.darfSchreiben ? null : TextButton(
               onPressed: () async {
                 try {
                   await d.ausPapierkorb(z);
