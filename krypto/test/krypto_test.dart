@@ -182,6 +182,52 @@ void main() {
     });
   });
 
+  group('Entsperren mit dem Rosenweg-Konto', () {
+    test('Konto-Hülle, innere Schicht (Testvektor)', () {
+      final kv = v['konto'], hv = v['kontoHuelle'];
+      final konto = k.kontoschluesselAus(ausHex(kv['geheimnis']));
+      final s = SecureKey.fromList(sodium, ausHex(hv['serverHaelfte']));
+      final innen = mitZufall([ausHex(hv['nonce'])]).kontoHuelleInnen(konto, s, kv['kontoId'], hv['geraetId']);
+      expect(hex(innen), hv['innen']);
+      expect(utf8.decode(Krypto.kontoHuelleGeraetAad(kv['kontoId'], hv['geraetId'])), hv['geraetAad']);
+      expect(hex(k.vonKontoHuelle(innen, s, kv['kontoId'], hv['geraetId']).signPublic), kv['signPublic']);
+      // anderes Gerät, andere Serverhälfte
+      expect(() => k.vonKontoHuelle(innen, s, kv['kontoId'], k.neueId()), throwsA(isA<KryptoFehler>()));
+      expect(() => k.vonKontoHuelle(innen, k.neuerSchluessel(), kv['kontoId'], hv['geraetId']), throwsA(isA<KryptoFehler>()));
+    });
+
+    test('Freigabe: Kommitment, Prüfcode, Siegel (Testvektor)', () {
+      final kv = v['konto'], f = v['freigabe'];
+      final paar = mitZufall([ausHex(f['seed'])]).freigabePaar();
+      expect(hex(paar.publicKey), f['boxPublic']);
+      expect(hex(k.freigabeKommitment(f['freigabeId'], paar.publicKey)), f['kommitment']);
+      expect(k.freigabeKommitmentPasst(f['freigabeId'], paar.publicKey, ausHex(f['kommitment'])), isTrue);
+      expect(k.freigabeCode(f['freigabeId'], paar.publicKey, ausHex(f['zufall'])), f['code']);
+      expect(f['code'], matches(RegExp(r'^\d{3} \d{3}$')));
+      final konto = k.freigabeOeffnen(paar, ausHex(f['versiegelt']), f['freigabeId'], kv['kontoId']);
+      expect(hex(konto.signPublic), kv['signPublic']);
+    });
+
+    test('Freigabe: fremde Freigabe, fremdes Konto, anderer Schlüssel', () {
+      final konto = k.neueKontoschluessel();
+      final kontoId = k.neueId(), fId = k.neueId();
+      final paar = k.freigabePaar();
+      final versiegelt = k.freigabeVersiegeln(konto, fId, kontoId, paar.publicKey);
+      expect(hex(k.freigabeOeffnen(paar, versiegelt, fId, kontoId).boxPublic), hex(konto.boxPublic));
+      expect(() => k.freigabeOeffnen(paar, versiegelt, k.neueId(), kontoId), throwsA(isA<KryptoFehler>()));
+      expect(() => k.freigabeOeffnen(paar, versiegelt, fId, k.neueId()), throwsA(isA<KryptoFehler>()));
+      expect(() => k.freigabeOeffnen(k.freigabePaar(), versiegelt, fId, kontoId), throwsA(isA<KryptoFehler>()));
+      // Kommitment bindet Schlüssel und Freigabe-ID; Code hängt am Zufall des offenen Geräts
+      final c = k.freigabeKommitment(fId, paar.publicKey);
+      expect(k.freigabeKommitmentPasst(fId, k.freigabePaar().publicKey, c), isFalse);
+      expect(k.freigabeKommitmentPasst(k.neueId(), paar.publicKey, c), isFalse);
+      final z = k.zufall(32);
+      expect(k.freigabeCode(fId, paar.publicKey, z), k.freigabeCode(fId, paar.publicKey, z));
+      final andere = {for (var i = 0; i < 20; i++) k.freigabeCode(fId, paar.publicKey, k.zufall(32))};
+      expect(andere.length, greaterThan(15));
+    });
+  });
+
   group('Manipulation wird erkannt', () {
     late Kontoschluessel konto;
     late OeffentlicheSchluessel o;

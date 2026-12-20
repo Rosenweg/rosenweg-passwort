@@ -384,6 +384,85 @@ class Krypto {
 
   SecureKey neuerSchluessel() => SecureKey.fromList(sodium, _zufall(32));
 
+  // ───────────────────────── Konto-Hülle (Entsperren mit dem Rosenweg-Konto) ─────────────────────────
+  //
+  // Je Browser das Kontogeheimnis doppelt eingepackt: innen mit der
+  // Serverhälfte (32 Byte Zufall, liegt nur beim Server, der sie nur bei
+  // frischer authentik-Anmeldung herausgibt), aussen mit einem nicht
+  // exportierbaren AES-GCM-Schlüssel des Browsers (WebCrypto, IndexedDB).
+  // Hier nur die innere Schicht; die äussere macht die App mit WebCrypto,
+  // Zusatzdaten [kontoHuelleGeraetAad].
+
+  Uint8List kontoHuelleInnen(Kontoschluessel k, SecureKey serverHaelfte, String kontoId, String geraetId) =>
+      verschluesseln(serverHaelfte, k.geheimnis.extractBytes(), zusatzdaten('konto-huelle', [kontoId, geraetId]));
+
+  Kontoschluessel vonKontoHuelle(Uint8List innen, SecureKey serverHaelfte, String kontoId, String geraetId) =>
+      kontoschluesselAus(entschluesseln(serverHaelfte, innen, zusatzdaten('konto-huelle', [kontoId, geraetId])));
+
+  /// Zusatzdaten der äusseren Schicht (AES-GCM im Browser).
+  static Uint8List kontoHuelleGeraetAad(String kontoId, String geraetId) => zusatzdaten('konto-huelle-geraet', [kontoId, geraetId]);
+
+  // ───────────────────────── Freigabe neuer Geräte ─────────────────────────
+  //
+  // Das neue Gerät erzeugt ein kurzlebiges X25519-Paar und legt zuerst nur ein
+  // Kommitment darauf vor. Das offene Gerät antwortet mit eigenem Zufall; erst
+  // dann zeigt das neue Gerät den öffentlichen Schlüssel. Der Prüfcode hängt an
+  // beidem: Ein Server, der dazwischen sitzt, muss sich auf einen Schlüssel
+  // festlegen, bevor er den Zufall kennt, und kann so nicht gezielt einen
+  // passenden Code suchen (Erfolg je Versuch 1:1 000 000).
+
+  KeyPair freigabePaar() {
+    final seed = SecureKey.fromList(sodium, _zufall(32));
+    try {
+      return sodium.crypto.box.seedKeyPair(seed);
+    } finally {
+      seed.dispose();
+    }
+  }
+
+  Uint8List freigabeKommitment(String freigabeId, Uint8List boxPublic) =>
+      sodium.crypto.genericHash(message: verbinden([zusatzdaten('freigabe-kommitment', [freigabeId]), boxPublic]), outLen: 32);
+
+  bool freigabeKommitmentPasst(String freigabeId, Uint8List boxPublic, Uint8List kommitment) =>
+      boxPublic.length == 32 && kommitment.length == 32 && sodium.memcmp(freigabeKommitment(freigabeId, boxPublic), kommitment);
+
+  /// Prüfcode der Freigabe: 6 Ziffern («123 456»), beide Geräte zeigen ihn.
+  String freigabeCode(String freigabeId, Uint8List boxPublic, Uint8List zufall) {
+    if (boxPublic.length != 32 || zufall.length != 32) throw KryptoFehler('Freigabe ungültig');
+    final h = sodium.crypto.genericHash(message: verbinden([zusatzdaten('freigabe-code', [freigabeId]), boxPublic, zufall]), outLen: 16);
+    var v = 0;
+    for (var j = 0; j < 5; j++) {
+      v = v * 256 + h[j];
+    }
+    final z = (v % 1000000).toString().padLeft(6, '0');
+    return '${z.substring(0, 3)} ${z.substring(3)}';
+  }
+
+  Uint8List _freigabeInhalt(String freigabeId, String kontoId, Uint8List geheimnis) =>
+      verbinden([Uint8List.fromList([formatVersion]), uuidBytes(freigabeId), uuidBytes(kontoId), geheimnis]);
+
+  /// Offenes Gerät: Kontogeheimnis an den Schlüssel des neuen Geräts versiegeln.
+  Uint8List freigabeVersiegeln(Kontoschluessel k, String freigabeId, String kontoId, Uint8List boxPublic) {
+    if (boxPublic.length != 32) throw KryptoFehler('Schlüssel ungültig');
+    return sodium.crypto.box.seal(message: _freigabeInhalt(freigabeId, kontoId, k.geheimnis.extractBytes()), publicKey: boxPublic);
+  }
+
+  /// Neues Gerät: öffnen und Freigabe-ID und Konto prüfen. Ob die Schlüssel zum
+  /// Konto passen, prüft der Aufrufer (wie nach dem Wiederherstellungscode).
+  Kontoschluessel freigabeOeffnen(KeyPair paar, Uint8List versiegelt, String freigabeId, String kontoId) {
+    final Uint8List inhalt;
+    try {
+      inhalt = sodium.crypto.box.sealOpen(cipherText: versiegelt, publicKey: paar.publicKey, secretKey: paar.secretKey);
+    } on SodiumException {
+      throw KryptoFehler('Freigabe lässt sich nicht öffnen');
+    }
+    final kopf = _freigabeInhalt(freigabeId, kontoId, Uint8List(0));
+    if (inhalt.length != kopf.length + 32 || !sodium.memcmp(inhalt.sublist(0, kopf.length), kopf)) {
+      throw KryptoFehler('Freigabe gehört nicht zu diesem Konto');
+    }
+    return kontoschluesselAus(inhalt.sublist(kopf.length));
+  }
+
   // ───────────────────────── Tresore ─────────────────────────
 
   Tresorschluessel neuerTresorschluessel(String tresorId, int version) =>

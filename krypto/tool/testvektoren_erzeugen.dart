@@ -97,6 +97,20 @@ Future<void> main() async {
   final dienstOeff = k.oeffentlich(dienst, dienstId);
   final bestaetigung = k.schluesselBestaetigen(konto, kontoId, dienstOeff);
 
+  // Entsperren mit dem Rosenweg-Konto: innere Schicht der Konto-Hülle
+  final serverHaelfte = folge(0x44, 32);
+  final nonceHuelle = folge(0x48, 24);
+  warteschlange.add(nonceHuelle);
+  final huelleInnen = k.kontoHuelleInnen(konto, SecureKey.fromList(sodium, serverHaelfte), kontoId, geraetId);
+
+  // Freigabe eines neuen Geräts
+  const freigabeId = '7e6d5c4b-3a29-4180-9f7e-6d5c4b3a2918';
+  final freigabeSeed = folge(0x55, 32);
+  warteschlange.add(freigabeSeed);
+  final freigabePaar = k.freigabePaar();
+  final freigabeZufall = folge(0x66, 32);
+  final freigabeVersiegelt = k.freigabeVersiegeln(konto, freigabeId, kontoId, freigabePaar.publicKey);
+
   final vektoren = {
     'hinweis': 'Feste Testvektoren, erzeugt mit tool/testvektoren_erzeugen.dart. Nicht von Hand ändern.',
     'formatVersion': formatVersion,
@@ -188,6 +202,24 @@ Future<void> main() async {
       'adminKonto': kontoId,
       'signText': hex(verbinden([Krypto.zusatzdaten('dienstschluessel', [dienstId, kontoId]), dienst.boxPublic, dienst.signPublic])),
       'bestaetigung': hex(bestaetigung),
+    },
+    'kontoHuelle': {
+      'geraetId': geraetId,
+      'serverHaelfte': hex(serverHaelfte),
+      'nonce': hex(nonceHuelle),
+      'aad': utf8.decode(Krypto.zusatzdaten('konto-huelle', [kontoId, geraetId])),
+      'innen': hex(huelleInnen),
+      'geraetAad': utf8.decode(Krypto.kontoHuelleGeraetAad(kontoId, geraetId)),
+    },
+    'freigabe': {
+      'freigabeId': freigabeId,
+      'seed': hex(freigabeSeed),
+      'boxPublic': hex(freigabePaar.publicKey),
+      'kommitment': hex(k.freigabeKommitment(freigabeId, freigabePaar.publicKey)),
+      'zufall': hex(freigabeZufall),
+      'code': k.freigabeCode(freigabeId, freigabePaar.publicKey, freigabeZufall),
+      'inhalt': hex(verbinden([Uint8List.fromList([formatVersion]), uuidBytes(freigabeId), uuidBytes(kontoId), geheimnis])),
+      'versiegelt': hex(freigabeVersiegelt),
     },
   };
   if (warteschlange.isNotEmpty) throw StateError('Zufall nicht aufgebraucht');
