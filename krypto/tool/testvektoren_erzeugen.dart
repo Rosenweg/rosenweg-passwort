@@ -91,6 +91,12 @@ Future<void> main() async {
   final nameV2 = k.tresornameVerschluesseln(t2, 'Technik');
   final zugang2 = k.zugangErstellen(tresor: t2, fuer: oeff, von: konto, vonKonto: kontoId);
 
+  // Tresor-Dienst: eigenes Konto, von einem Admin (hier: dem Testkonto) bestätigt
+  const dienstId = '5d4c3b2a-1908-4f7e-8d5c-4b3a29180f7e';
+  final dienst = k.kontoschluesselAus(folge(0x33, 32));
+  final dienstOeff = k.oeffentlich(dienst, dienstId);
+  final bestaetigung = k.schluesselBestaetigen(konto, kontoId, dienstOeff);
+
   final vektoren = {
     'hinweis': 'Feste Testvektoren, erzeugt mit tool/testvektoren_erzeugen.dart. Nicht von Hand ändern.',
     'formatVersion': formatVersion,
@@ -172,6 +178,16 @@ Future<void> main() async {
       'zugangInhalt': hex(verbinden([
         Uint8List.fromList([formatVersion]), uuidBytes(tresorId), u32(2), uuidBytes(kontoId), neuSchl,
       ])),
+    },
+    'dienst': {
+      'kontoId': dienstId,
+      'geheimnis': hex(folge(0x33, 32)),
+      'boxPublic': hex(dienst.boxPublic),
+      'signPublic': hex(dienst.signPublic),
+      'signatur': hex(dienstOeff.signatur),
+      'adminKonto': kontoId,
+      'signText': hex(verbinden([Krypto.zusatzdaten('dienstschluessel', [dienstId, kontoId]), dienst.boxPublic, dienst.signPublic])),
+      'bestaetigung': hex(bestaetigung),
     },
   };
   if (warteschlange.isNotEmpty) throw StateError('Zufall nicht aufgebraucht');
