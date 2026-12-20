@@ -1,7 +1,7 @@
 # Prüft nur die Teile, die sich geändert haben (CI-Minuten sparen):
 #   krypto/**        → dart analyze + dart test (Testvektoren)
 #   server/**, krypto/test/testvektoren.json → npm test (API gegen PostgreSQL, Vektoren mit libsodium.js)
-#   app/**, krypto/lib/** → flutter analyze + Web-Build
+#   app/**, krypto/lib/** → flutter analyze + flutter test (Dienst-Logik) + Web-Build
 # Runner: nur von GitHub gehostete.
 name: Prüfen
 
@@ -80,4 +80,5 @@ jobs:
         with: { flutter-version: 3.50.3, channel: stable, cache: true }
       - run: flutter pub get
       - run: flutter analyze
+      - run: flutter test -j 2
       - run: flutter build web --release --no-web-resources-cdn --no-source-maps
