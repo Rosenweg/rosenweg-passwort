@@ -32,7 +32,7 @@ ENV NODE_ENV=production
 WORKDIR /app
 COPY server/package.json server/package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
-COPY server/server.js ./
+COPY server/server.js server/tresor-dienst.js ./
 COPY server/lib/ ./lib/
 COPY server/migrationen/ ./migrationen/
 COPY --from=web /src/app/build/web/ ./web/
@@ -41,4 +41,5 @@ USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD wget -qO- http://localhost:3000/api/v1/gesundheit || exit 1
+# Tresor-Dienst aus demselben Image: command ["node", "tresor-dienst.js"] (siehe betrieb/tresor-dienst/compose.yml)
 CMD ["node", "server.js"]

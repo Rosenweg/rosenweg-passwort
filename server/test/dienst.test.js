@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Tresor-Dienst: verwaltete AD-Tresore, Bestätigung durch Admins (frische
+// Anmeldung), automatische Freigabe, Austritt mit Schlüsselwechsel, geänderte
+// Schlüssel nur mit Bestätigung, Widerruf, neuer Dienstschlüssel – jeweils
+// auch mit Rechteverletzungen.
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { umgebung, uuid } = require('./hilfe');
+const K = require('./klient');
+const KR = require('../lib/krypto');
+const { dienst } = require('../lib/tresordienst');
+const { bestaetigungNonce } = require('../lib/dienst');
+const authentikLib = require('../lib/authentik');
+
+const B = (x) => Buffer.from(x, 'base64');
+const b64 = (b) => Buffer.from(b).toString('base64');
+
+// authentik-Attrappe (eigenes Token des Dienstes)
+const ak = { gruppen: ['technik', 'Präsident', 'verwaltung', 'stweg1-ausschuss'], benutzer: [] };
+async function holen(url) {
+  const u = new URL(url);
+  const json = (d) => ({ ok: true, status: 200, json: async () => d });
+  if (u.pathname === '/api/v3/core/groups/') return json({ pagination: { next: 0 }, results: ak.gruppen.map((name, i) => ({ pk: `g${i}`, name })) });
+  if (u.pathname === '/api/v3/core/users/') {
+    return json({ pagination: { next: 0 }, results: ak.benutzer.map((b) => ({
+      pk: b.uid, uid: b.uid, username: b.uid, name: b.uid, is_active: b.aktiv !== false, groups_obj: b.gruppen.map((g) => ({ name: g })),
+    })) });
+  }
+  return { ok: false, status: 404, json: async () => ({}) };
+}
+const benutzer = (sub, gruppen) => {
+  const b = ak.benutzer.find((x) => x.uid === sub);
+  if (b) b.gruppen = gruppen;
+  else ak.benutzer.push({ uid: sub, gruppen });
+};
+
+let u;
+const geteilt = {};
+test.before(async () => { u = await umgebung(); await KR.laden(); });
+test.after(async () => { await u?.ende(); });
+
+async function person(sub, gruppen = []) {
+  const c = await K.neuerClient();
+  const api = await u.als(sub, gruppen.length ? { gruppen } : {});
+  const r = await api.post('/konto', c.einrichtung);
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  benutzer(sub, gruppen);
+  return { c, api, sub, id: c.kontoId };
+}
+
+/** Wie «tresor-dienst einrichten», mit kleinen Argon2-Parametern. */
+async function dienstEinrichten(api = u.dienstApi()) {
+  const kontoId = KR.neueId();
+  const geheimnis = Buffer.from(require('node:crypto').randomBytes(32));
+  const konto = KR.kontoschluesselAus(geheimnis);
+  const codeBytes = Buffer.from(require('node:crypto').randomBytes(16));
+  const w = KR.wiederherstellungErstellen(konto, kontoId, codeBytes, { ops: 1, mem: 8 * 1024 * 1024 });
+  const o = KR.oeffentlich(konto, kontoId);
+  const r = await api.post('/dienst/konto', {
+    id: kontoId, boxPublic: b64(o.box), signPublic: b64(o.sign), signatur: b64(o.signatur),
+    wiederherstellung: { salz: b64(w.salz), ops: w.ops, mem: w.mem, umschlag: b64(w.umschlag) },
+  });
+  const log = { log() {}, warn() {}, error: (m) => process.env.DIENST_LOG && console.error(m) };
+  const d = dienst({
+    api, konto, kontoId, adminGruppen: ['technik', 'präsident'], log,
+    authentik: authentikLib.klient({ apiUrl: 'https://authentik.test', apiToken: 't', holen }),
+  });
+  return { d, kontoId, konto, o, code: KR.codeAus(codeBytes), r };
+}
+
+/** Admin bestätigt Schlüssel (wie die App): frisches ID-Token mit nonce, Signatur mit dem Kontoschlüssel. */
+async function bestaetigen(admin, kontoId, { authTime, nonce, zweck = KR.ZWECK_DIENST } = {}) {
+  const sk = (await admin.api.get(`/konten/${kontoId}/schluessel`)).body;
+  const o = { kontoId, box: B(sk.boxPublic), sign: B(sk.signPublic), signatur: B(sk.signatur) };
+  const signatur = admin.c.signieren(KR.signText(zweck, [kontoId, admin.id], o.box, o.sign));
+  const idToken = await u.idToken(admin.sub, { nonce: nonce ?? bestaetigungNonce(kontoId, o.box, o.sign), authTime });
+  return admin.api.post(`/bestaetigungen/${kontoId}`, { signatur: b64(signatur), idToken });
+}
+
+const tresorVon = async (p, id) => (await p.api.get('/tresore')).body.tresore.find((t) => t.id === id);
+
+/** Zugang eines Mitglieds öffnen und die Kette prüfen: Admin-Schlüssel → Bestätigung → Dienstschlüssel → Zugang. */
+async function oeffnen(p, tId) {
+  const t = await tresorVon(p, tId);
+  assert.equal(t.status, 'aktiv');
+  const sk = (await p.api.get(`/konten/${t.zugang.vonKonto}/schluessel`)).body;
+  assert.equal(sk.art, 'dienst');
+  assert.ok(sk.bestaetigung?.bestaetigt && !sk.bestaetigung.widerrufen);
+  const admin = (await p.api.get(`/konten/${sk.bestaetigung.vonKonto}/schluessel`)).body;
+  const dOeff = { kontoId: sk.id, box: B(sk.boxPublic), sign: B(sk.signPublic), signatur: B(sk.signatur) };
+  assert.ok(KR.bestaetigungPruefen({ kontoId: admin.id, sign: B(admin.signPublic) }, dOeff, B(sk.bestaetigung.signatur)), 'Kette');
+  return { schl: p.c.zugangOeffnen(tId, t.zugang, sk.signPublic), version: t.zugang.version };
+}
+
+test('Anmeldung des Dienstes: eigenes Geheimnis, wenige Endpunkte, «dienst:» nicht über authentik', async () => {
+  const falsch = u.dienstApi('falsches-geheimnis-falsches-geheimnis-0000');
+  await assert.rejects(falsch.get('/dienst/konto'), (e) => e.status === 401);
+  const api = u.dienstApi();
+  await assert.rejects(api.get('/dienst/konto'), (e) => e.status === 404);
+  await assert.rejects(api.post('/konto', {}), (e) => e.status === 403 && e.body.fehler === 'nicht_fuer_dienst');
+  await assert.rejects(api.get('/protokoll'), (e) => e.status === 403);
+  await assert.rejects(api.post(`/tresore/${uuid()}/eintraege`, {}), (e) => e.status === 403);
+  const vortaeuschen = await u.als('dienst:tresor');
+  assert.equal((await vortaeuschen.get('/ich')).status, 401, 'authentik-sub «dienst:…» ist gesperrt');
+  const p = await person('dienst-normal');
+  assert.equal((await p.api.get('/dienst/stand')).body.fehler, 'nur_dienst');
+  assert.equal((await p.api.post('/dienst/konto', {})).status, 403);
+});
+
+test('Verwalteter Tresor: Bestätigen, automatische Freigabe, Rechte, Austritt mit Schlüsselwechsel', async () => {
+  const admin = await person('v-admin', ['technik']);
+  const anna = await person('v-anna', ['verwaltung']);
+  const bert = await person('v-bert', ['verwaltung']);
+  const clara = await person('v-clara', ['stweg1-ausschuss']);
+
+  // Anlegen nur als Admin, eine AD-Gruppe nur einmal
+  assert.equal((await anna.api.post('/tresore', { id: uuid(), art: 'verwaltet', adGruppe: 'verwaltung' })).status, 403);
+  const tId = uuid();
+  let r = await admin.api.post('/tresore', { id: tId, art: 'verwaltet', adGruppe: 'verwaltung' });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.dienst, false, 'noch kein Dienst');
+  assert.equal((await admin.api.post('/tresore', { id: uuid(), art: 'verwaltet', adGruppe: 'Verwaltung' })).body.fehler, 'gruppe_vergeben');
+  assert.equal(await tresorVon(admin, tId), undefined, 'der Admin wird nicht Mitglied');
+
+  const { d, kontoId: dId, o: dOeff } = await dienstEinrichten();
+  // Noch nicht bestätigt: der Dienst tut nichts
+  let e = await d.lauf();
+  assert.equal(e.status, 'wartet');
+  await assert.rejects(u.dienstApi().post(`/dienst/tresore/${tId}/einrichten`, { name: 'x' }), (f) => f.body.fehler === 'dienst_nicht_bestaetigt');
+
+  // Bestätigen: Admin offen sichtbar, nur frisch, nur mit passender nonce, nur Admins
+  assert.equal((await admin.api.get('/ich')).body.nutzer.offeneBestaetigungen, 1);
+  const liste = (await admin.api.get('/bestaetigungen')).body.bestaetigungen;
+  assert.deepEqual(liste.map((b) => [b.kontoId, b.zweck]), [[dId, 'dienst']]);
+  assert.equal(KR.pruefcode(B(liste[0].schluessel.boxPublic), B(liste[0].schluessel.signPublic)), d.pruefcode(), 'Prüfcode zum Vergleichen');
+  assert.equal((await anna.api.get('/bestaetigungen')).status, 403);
+  r = await bestaetigen(anna, dId);
+  assert.equal(r.status, 403);
+  r = await bestaetigen(admin, dId, { authTime: Math.floor(Date.now() / 1000) - 3600 });
+  assert.deepEqual([r.status, r.body.grund], [403, 'nicht_frisch']);
+  r = await bestaetigen(admin, dId, { nonce: 'andere-nonce' });
+  assert.deepEqual([r.status, r.body.grund], [403, 'nonce']);
+  r = await bestaetigen(admin, dId, { zweck: KR.ZWECK_KONTO });
+  assert.equal(r.body.feld, 'signatur', 'falscher Zweck');
+  r = await bestaetigen(admin, dId);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal((await bestaetigen(admin, dId)).body.fehler, 'schon_bestaetigt');
+
+  // Lauf: einrichten und AD-Mitglieder mit Konto automatisch freigeben
+  e = await d.lauf();
+  assert.equal(e.status, 'bestaetigt');
+  assert.equal(e.eingerichtet, 1);
+  assert.equal(e.freigegeben, 2);
+  const a = await oeffnen(anna, tId);
+  const b = await oeffnen(bert, tId);
+  assert.ok(a.schl.equals(b.schl));
+  assert.equal(await tresorVon(clara, tId), undefined);
+  assert.equal(await tresorVon(admin, tId), undefined);
+  const ta = await tresorVon(anna, tId);
+  assert.deepEqual([ta.art, ta.adGruppe, ta.rolle], ['verwaltet', 'verwaltung', 'bearbeiten']);
+  assert.equal(K.entschluesseln(await K.sodium(), a.schl, B(ta.name), K.zusatzdaten('tresorname', [tId, 1])).subarray(0, 10).toString(), 'verwaltung');
+  r = await anna.api.get(`/tresore/${tId}/protokoll`);
+  const auto = r.body.protokoll.filter((p) => p.aktion === 'automatisch_freigegeben');
+  assert.deepEqual(auto.map((p) => p.details.konto).sort(), [anna.id, bert.id].sort());
+  assert.ok(auto.every((p) => p.kontoId === dId), 'Freigabe durch den Dienst im Protokoll');
+  assert.equal((await d.lauf()).freigegeben, 0, 'nichts doppelt');
+
+  // Mitglieder arbeiten normal mit Einträgen, aber verwalten nichts
+  const eId = uuid();
+  r = await anna.api.post(`/tresore/${tId}/eintraege`, { id: eId, umschlag: anna.c.eintragMit(tId, a.schl, 1, eId, { titel: 'Kopierer' }), schluesselVersion: 1 });
+  assert.equal(r.status, 201);
+  for (const [m, p, body] of [
+    ['post', `/tresore/${tId}/mitglieder`, { kontoId: clara.id }],
+    ['put', `/tresore/${tId}/mitglieder/${bert.id}`, { rolle: 'lesen' }],
+    ['del', `/tresore/${tId}/mitglieder/${bert.id}`],
+    ['del', `/tresore/${tId}/mitglieder/${anna.id}`],
+    ['put', `/tresore/${tId}/name`, { schluesselVersion: 1, name: anna.c.name(tId, 1, a.schl, 'x') }],
+    ['put', `/tresore/${tId}/ad-gruppe`, { adGruppe: null }],
+    ['post', `/tresore/${tId}/schluesselwechsel`, { basisVersion: 1, name: anna.c.name(tId, 2, a.schl, 'x'), zugaenge: [], eintraege: [] }],
+    ['post', `/tresore/${tId}/freischalten`, { schluesselVersion: 1, zugaenge: [anna.c.zugang(tId, 1, a.schl, clara.c.ich)] }],
+  ]) {
+    r = await anna.api[m](p, body);
+    assert.ok([403, 409].includes(r.status), `${m} ${p}: ${r.status}`);
+  }
+  // Der Dienst darf nicht in fremde Tresore wechseln
+  await assert.rejects(u.dienstApi().post(`/tresore/${anna.c.tresorId}/schluesselwechsel`, { basisVersion: 1 }), (f) => f.status === 404);
+
+  // bert verlässt die AD-Gruppe → entfernt, Schlüsselwechsel, Hinweis an anna
+  benutzer(bert.sub, []);
+  e = await d.lauf();
+  assert.deepEqual([e.entfernt, e.gewechselt], [1, 1]);
+  assert.equal(await tresorVon(bert, tId), undefined);
+  const a2 = await oeffnen(anna, tId);
+  assert.equal(a2.version, 2);
+  const { body: { eintraege } } = await anna.api.get(`/tresore/${tId}/eintraege`);
+  assert.equal(anna.c.eintragLesenMit(tId, a2.schl, 2, eId, eintraege[0].umschlag).titel, 'Kopierer');
+  const h = (await anna.api.get('/hinweise')).body.hinweise;
+  assert.equal(h.length, 1);
+  assert.deepEqual([h[0].art, h[0].tresorId, h[0].details.eintraege, h[0].details.entfernt], ['passwoerter_aendern', tId, [eId], ['Person v-bert']]);
+  assert.equal((await bert.api.del(`/hinweise/${h[0].id}`)).status, 404, 'fremde Hinweise nicht');
+  assert.equal((await anna.api.del(`/hinweise/${h[0].id}`)).status, 200);
+  assert.deepEqual((await anna.api.get('/hinweise')).body.hinweise, []);
+  assert.equal((await d.lauf()).gewechselt, 0);
+
+  // Geänderter Schlüssel: bert kommt mit zurückgesetztem Konto zurück → wartet auf Admin
+  benutzer(bert.sub, ['verwaltung']);
+  e = await d.lauf();
+  assert.equal(e.freigegeben, 1, 'bert ist mit seinem bekannten Schlüssel wieder dabei');
+  const bertNeu = await K.neuerClient();
+  r = await bert.api.post('/konto/zuruecksetzen', { ...bertNeu.einrichtung, bestaetigung: 'ZURÜCKSETZEN' });
+  assert.equal(r.status, 201);
+  const bert2 = { c: bertNeu, api: bert.api, sub: bert.sub, id: bertNeu.kontoId };
+  e = await d.lauf();
+  assert.deepEqual(e.wartet, ['Person v-bert']);
+  assert.equal(e.freigegeben, 0);
+  assert.equal(e.gewechselt, 1, 'altes Konto weg → Schlüsselwechsel');
+  assert.deepEqual([(await tresorVon(bert2, tId)).status, (await tresorVon(bert2, tId)).wartetAuf], ['ausstehend', 'admin']);
+  assert.equal((await admin.api.get('/ich')).body.nutzer.offeneBestaetigungen, 1);
+  // Betroffene Person (auch wenn sie Admin wäre) darf nicht selbst bestätigen
+  const bertAlsAdmin = { ...bert2, api: await u.als(bert.sub, { gruppen: ['technik'] }) };
+  assert.equal((await bestaetigen(bertAlsAdmin, bert2.id, { zweck: KR.ZWECK_KONTO })).body.fehler, 'selbst');
+
+  // Ein Admin, dessen Schlüssel der Dienst erst nach der Anfrage kennt, zählt nicht
+  const neuAdmin = await person('v-neu-admin', ['technik']);
+  await d.lauf();
+  r = await bestaetigen(neuAdmin, bert2.id, { zweck: KR.ZWECK_KONTO });
+  assert.equal(r.status, 200);
+  e = await d.lauf();
+  assert.deepEqual(e.wartet, ['Person v-bert'], 'Admin-Schlüssel zu neu → neu anfragen');
+  assert.equal((await tresorVon(bert2, tId)).wartetAuf, 'admin');
+  // Der bekannte Admin bestätigt → freigegeben
+  r = await bestaetigen(admin, bert2.id, { zweck: KR.ZWECK_KONTO });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  e = await d.lauf();
+  assert.equal(e.freigegeben, 1);
+  await oeffnen(bert2, tId);
+  r = await anna.api.get(`/tresore/${tId}/protokoll`);
+  assert.equal(r.body.protokoll.find((p) => p.aktion === 'automatisch_freigegeben' && p.details.konto === bert2.id).details.grund, 'bestaetigt');
+  assert.ok(r.body.protokoll.some((p) => p.aktion === 'schluessel_bestaetigt' && p.details.konto === bert2.id));
+
+  // Neue Person in der Gruppe (noch nie freigegeben) → automatisch
+  const dora = await person('v-dora', ['verwaltung']);
+  e = await d.lauf();
+  assert.equal(e.freigegeben, 1);
+  await oeffnen(dora, tId);
+  void dOeff;
+  Object.assign(geteilt, { anna, tId });
+});
+
+test('Widerruf und neuer Dienstschlüssel: Mitglieder schalten den neuen Dienst frei', async () => {
+  const admin = await person('w-admin', ['technik']);
+  const eva = await person('w-eva', ['stweg1-ausschuss']);
+  // Der Dienst aus dem vorigen Test läuft weiter: Schlüssel aus der Ablage
+  const tId = uuid();
+  assert.equal((await admin.api.post('/tresore', { id: tId, art: 'verwaltet', adGruppe: 'stweg1-ausschuss' })).body.dienst, true);
+  // neuer Dienst (Schlüssel verloren): ersetzt den alten
+  const alt = (await u.dienstApi().get('/dienst/konto')).kontoId;
+  const { d, kontoId: neu } = await dienstEinrichten();
+  assert.notEqual(neu, alt);
+  const altSk = (await admin.api.get(`/konten/${alt}/schluessel`)).body;
+  assert.ok(altSk.ersetzt && altSk.bestaetigung.widerrufen, 'alter Dienst ersetzt und widerrufen');
+  // Der alte Dienst ist aus allen verwalteten Tresoren entfernt, der neue wartet
+  const { rows } = await u.pool.query(
+    "SELECT m.konto_id, m.status FROM mitglied m JOIN tresor t ON t.id = m.tresor_id WHERE t.art = 'verwaltet' AND m.quelle = 'dienst'");
+  assert.ok(rows.every((x) => x.konto_id === neu && x.status === 'ausstehend'));
+  assert.equal((await d.lauf()).status, 'wartet');
+  assert.equal((await bestaetigen(admin, neu)).status, 200);
+
+  // Neuer Tresor: der neue Dienst richtet ein
+  let e = await d.lauf();
+  assert.equal(e.eingerichtet, 1);
+  assert.ok(e.ohneZugang.includes('verwaltung'), 'im alten Tresor wartet der Dienst auf ein Mitglied');
+  await oeffnen(eva, tId);
+
+  // In «verwaltung» schaltet ein Mitglied (anna) den bestätigten neuen Dienst frei (die App macht das automatisch).
+  const { anna, tId: tV } = geteilt;
+  const t = await tresorVon(anna, tV);
+  assert.equal(t.wechselNoetig, true, 'der alte Dienstschlüssel muss raus');
+  const schl = anna.c.zugangOeffnen(tV, t.zugang, altSk.signPublic);
+  const st = (await anna.api.get('/dienst/status')).body.dienst;
+  assert.equal(st.kontoId, neu);
+  let r = await anna.api.post(`/tresore/${tV}/freischalten`, {
+    schluesselVersion: t.zugang.version, zugaenge: [anna.c.zugang(tV, t.zugang.version, schl, { kontoId: neu, boxPublic: st.boxPublic })],
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  e = await d.lauf();
+  assert.equal(e.gewechselt, 1, 'Zugang von einem Mitglied → sofort neuer Schlüssel vom Dienst');
+  const a3 = await oeffnen(anna, tV);
+  assert.equal(a3.version, t.zugang.version + 1);
+  assert.equal((await tresorVon(anna, tV)).zugang.vonKonto, neu);
+
+  // Widerruf: danach tut der Dienst nichts mehr
+  assert.equal((await eva.api.post(`/bestaetigungen/${neu}/widerrufen`)).status, 403, 'nur Admins');
+  assert.equal((await admin.api.post(`/bestaetigungen/${neu}/widerrufen`)).status, 200);
+  e = await d.lauf();
+  assert.equal(e.status, 'widerrufen');
+  assert.ok((await admin.api.get(`/konten/${neu}/schluessel`)).body.bestaetigung.widerrufen);
+  await assert.rejects(u.dienstApi().post(`/dienst/tresore/${tId}/mitglieder`, { kontoId: admin.id }), (f) => f.body.fehler === 'dienst_nicht_bestaetigt');
+  void r;
+});
+
+test('Wiederherstellen mit dem Code vom Papier ergibt dieselben Schlüssel', async () => {
+  const api = u.dienstApi();
+  await KR.laden();
+  const kontoId = KR.neueId();
+  const konto = KR.kontoschluesselAus(Buffer.alloc(32, 7));
+  const codeBytes = Buffer.alloc(16, 9);
+  const w = KR.wiederherstellungErstellen(konto, kontoId, codeBytes, { ops: 1, mem: 8 * 1024 * 1024 });
+  const o = KR.oeffentlich(konto, kontoId);
+  await api.post('/dienst/konto', {
+    id: kontoId, boxPublic: b64(o.box), signPublic: b64(o.sign), signatur: b64(o.signatur),
+    wiederherstellung: { salz: b64(w.salz), ops: w.ops, mem: w.mem, umschlag: b64(w.umschlag) },
+  });
+  const d = await api.get('/dienst/konto');
+  const wh = d.wiederherstellung;
+  const zurueck = KR.wiederherstellen({ salz: B(wh.salz), ops: wh.ops, mem: wh.mem, umschlag: B(wh.umschlag) }, d.kontoId, KR.codeAus(codeBytes));
+  assert.equal(b64(zurueck.box.publicKey), d.boxPublic);
+  assert.throws(() => KR.wiederherstellen({ salz: B(wh.salz), ops: wh.ops, mem: wh.mem, umschlag: B(wh.umschlag) }, d.kontoId, KR.codeAus(Buffer.alloc(16, 1))));
+  // gleiche ID, andere Schlüssel → abgelehnt; gleiche Schlüssel → nichts Neues
+  const r = await api.post('/dienst/konto', {
+    id: kontoId, boxPublic: b64(o.box), signPublic: b64(o.sign), signatur: b64(o.signatur),
+    wiederherstellung: { salz: b64(w.salz), ops: w.ops, mem: w.mem, umschlag: b64(w.umschlag) },
+  });
+  assert.equal(r.neu, false);
+});

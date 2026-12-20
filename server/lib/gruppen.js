@@ -18,6 +18,9 @@ const ROLLEN = Object.keys(RANG);
 /** Antwort mit Status und Body, die eine Transaktion zurückgibt. */
 const antwort = (status, body) => ({ status, body });
 
+/** Verwaltete AD-Tresore pflegt nur der Tresor-Dienst (authentik ist massgebend). */
+const VERWALTET = { status: 409, body: { fehler: 'verwaltet' } };
+
 function rolleLesen(wert, feld = 'rolle') {
   if (!ROLLEN.includes(wert)) throw new P.EingabeFehler(feld, 'keine_rolle');
   return wert;
@@ -123,7 +126,10 @@ function einbinden(api, h) {
     if (!(await istAdmin(req))) return antwort(403, { fehler: 'nur_admin' });
     const b = req.body || {};
     const id = P.uuid(b.id, 'id');
-    if (b.art !== 'ad' && b.art !== 'eigen') throw new P.EingabeFehler('art');
+    if (b.art === 'verwaltet') return verwaltetAnlegen(db, k, id, b);
+    // Neue AD-Verknüpfungen gibt es nur noch als verwaltete Tresore (Tresor-Dienst).
+    if (b.art === 'ad') return antwort(409, { fehler: 'ad_nur_verwaltet' });
+    if (b.art !== 'eigen') throw new P.EingabeFehler('art');
     const adGruppe = b.art === 'ad' ? P.text(b.adGruppe, 'adGruppe', { max: 150, leer: false }) : null;
     const name = P.umschlag(b.name, 'name', 4096);
     const z = zugangLesen({ ...b.zugang, kontoId: k.id }, 'zugang', { tresorId: id, version: 1, signPublic: k.sign_public });
@@ -139,6 +145,28 @@ function einbinden(api, h) {
     return antwort(201, { id, abgleichen: b.art === 'ad' });
   }, abgleichAnstossen));
 
+  /**
+   * Verwalteter AD-Tresor: Der Admin legt nur Tresor und AD-Gruppe fest; den
+   * Schlüssel erzeugt der Tresor-Dienst («einrichten»). Der Admin wird nicht Mitglied.
+   */
+  async function verwaltetAnlegen(db, k, id, b) {
+    const adGruppe = P.text(b.adGruppe, 'adGruppe', { max: 150, leer: false });
+    const { rows: [doppelt] } = await db.query(
+      "SELECT id FROM tresor WHERE art = 'verwaltet' AND lower(ad_gruppe) = lower($1)", [adGruppe]);
+    if (doppelt) return antwort(409, { fehler: 'gruppe_vergeben', tresor: doppelt.id });
+    const { rowCount } = await db.query(
+      `INSERT INTO tresor (id, art, name_umschlag, ad_gruppe, erstellt_von) VALUES ($1,'verwaltet',NULL,$2,$3) ON CONFLICT (id) DO NOTHING`,
+      [id, adGruppe, k.id]);
+    if (!rowCount) return antwort(409, { fehler: 'id_vergeben' });
+    const { rows: [d] } = await db.query("SELECT id FROM konto WHERE art = 'dienst' AND ersetzt_durch IS NULL");
+    if (d) {
+      await db.query(
+        `INSERT INTO mitglied (tresor_id, konto_id, rolle, status, quelle) VALUES ($1,$2,'verwalten','ausstehend','dienst')`, [id, d.id]);
+    }
+    await protokoll(db, k.id, 'tresor_angelegt', { tresor: id }, { art: 'verwaltet', adGruppe });
+    return antwort(201, { id, dienst: Boolean(d) });
+  }
+
   // ───── Personen suchen (zum Hinzufügen) ─────
   api.get('/konten', asynchron(async (req, res) => {
     const k = await mussKonto(req, res);
@@ -146,7 +174,7 @@ function einbinden(api, h) {
     const suche = P.text(String(req.query.suche ?? ''), 'suche', { max: 100 });
     if (suche.length < 2) return res.json({ konten: [] });
     const { rows } = await pool.query(
-      `SELECT id, name FROM konto WHERE ersetzt_durch IS NULL AND id <> $1 AND name ILIKE $2 ESCAPE '\\' ORDER BY name LIMIT 20`,
+      `SELECT id, name FROM konto WHERE ersetzt_durch IS NULL AND art = 'person' AND id <> $1 AND name ILIKE $2 ESCAPE '\\' ORDER BY name LIMIT 20`,
       [k.id, `%${suche.replace(/[\\%_]/g, (c) => `\\${c}`)}%`]);
     res.json({ konten: rows });
   }));
@@ -193,10 +221,11 @@ function einbinden(api, h) {
     const z = await zugriff(req, res, db, { min: 'verwalten' });
     if (!z) return null;
     if (z.tresor.art === 'persoenlich') return antwort(409, { fehler: 'persoenlich' });
+    if (z.tresor.art === 'verwaltet') return VERWALTET;
     const b = req.body || {};
     const kontoId = P.uuid(b.kontoId, 'kontoId');
     const rolle = rolleLesen(b.rolle ?? 'bearbeiten');
-    const { rows: [ziel] } = await db.query('SELECT id FROM konto WHERE id = $1 AND ersetzt_durch IS NULL', [kontoId]);
+    const { rows: [ziel] } = await db.query("SELECT id FROM konto WHERE id = $1 AND ersetzt_durch IS NULL AND art = 'person'", [kontoId]);
     if (!ziel) return antwort(404, { fehler: 'konto_unbekannt' });
     const { rowCount } = await db.query(
       `INSERT INTO mitglied (tresor_id, konto_id, rolle, status, quelle) VALUES ($1,$2,$3,'ausstehend','manuell')
@@ -210,6 +239,7 @@ function einbinden(api, h) {
     const z = await zugriff(req, res, db, { min: 'verwalten' });
     if (!z) return null;
     if (z.tresor.art === 'persoenlich') return antwort(409, { fehler: 'persoenlich' });
+    if (z.tresor.art === 'verwaltet') return VERWALTET;
     const kontoId = P.uuid(req.params.konto, 'konto');
     const rolle = rolleLesen(req.body?.rolle);
     const { rows: [m] } = await db.query('SELECT * FROM mitglied WHERE tresor_id = $1 AND konto_id = $2', [z.tresor.id, kontoId]);
@@ -231,6 +261,7 @@ function einbinden(api, h) {
     const z = await zugriff(req, res, db, { min: selbst ? 'lesen' : 'verwalten' });
     if (!z) return null;
     if (z.tresor.art === 'persoenlich') return antwort(409, { fehler: 'persoenlich' });
+    if (z.tresor.art === 'verwaltet') return VERWALTET;
     const { rows: [m] } = await db.query('SELECT * FROM mitglied WHERE tresor_id = $1 AND konto_id = $2', [z.tresor.id, kontoId]);
     if (!m) return antwort(404, { fehler: 'unbekannt' });
     // AD-Mitglieder kämen beim nächsten Abgleich wieder: in authentik aus der Gruppe nehmen.
@@ -255,6 +286,11 @@ function einbinden(api, h) {
     const zugaenge = b.zugaenge.map((x, i) => zugangLesen(x, `zugaenge.${i}`,
       { tresorId: z.tresor.id, version, signPublic: z.konto.sign_public }));
     if (new Set(zugaenge.map((x) => x.kontoId)).size !== zugaenge.length) throw new P.EingabeFehler('zugaenge', 'doppelt');
+    if (z.tresor.art === 'verwaltet') {
+      // In verwalteten Tresoren schalten Mitglieder nur den Tresor-Dienst frei (neuer Dienstschlüssel).
+      const { rows } = await db.query("SELECT id FROM konto WHERE id = ANY($1::uuid[]) AND art = 'dienst'", [zugaenge.map((x) => x.kontoId)]);
+      if (rows.length !== zugaenge.length) return VERWALTET;
+    }
     for (const x of zugaenge) {
       const r = await db.query(
         `UPDATE mitglied SET status = 'aktiv', zugang_versiegelt = $3, zugang_signatur = $4, zugang_von = $5,
@@ -276,6 +312,8 @@ function einbinden(api, h) {
     const z = await zugriff(req, res, db, { min: 'bearbeiten' });
     if (!z) return null;
     const t = z.tresor;
+    if (t.art === 'verwaltet' && z.konto.art !== 'dienst') return VERWALTET;
+    if (t.art !== 'verwaltet' && z.konto.art === 'dienst') return antwort(403, { fehler: 'nicht_fuer_dienst' });
     const b = req.body || {};
     const basis = P.ganzzahl(b.basisVersion, 'basisVersion', { min: 1 });
     if (basis !== t.schluessel_version) return antwort(409, { fehler: 'schluessel_veraltet', schluesselVersion: t.schluessel_version });
@@ -329,6 +367,15 @@ function einbinden(api, h) {
       entfernt: entfernt.map((e) => ({ konto: e.konto_id, grund: e.grund, entfernt: e.entfernt })),
       eintraege: zuAendern,
     });
+    // Die anderen Mitglieder erfahren es beim nächsten Öffnen der App («diese Passwörter ändern»).
+    if (zuAendern.length) {
+      const { rows: namen } = await db.query('SELECT name FROM konto WHERE id = ANY($1::uuid[]) ORDER BY name', [entfernt.map((e) => e.konto_id)]);
+      await db.query(
+        `INSERT INTO hinweis (konto_id, tresor_id, art, details)
+         SELECT m.konto_id, $1, 'passwoerter_aendern', $3 FROM mitglied m JOIN konto k ON k.id = m.konto_id
+          WHERE m.tresor_id = $1 AND m.status = 'aktiv' AND m.konto_id <> $2 AND k.art = 'person'`,
+        [t.id, z.konto.id, { version: neu, eintraege: zuAendern, entfernt: [...new Set(namen.map((n) => n.name))] }]);
+    }
     return antwort(200, { schluesselVersion: neu, zuAendern });
   }));
 
@@ -336,6 +383,7 @@ function einbinden(api, h) {
   api.put('/tresore/:tresor/name', mitTransaktion(async (req, res, db) => {
     const z = await zugriff(req, res, db, { min: 'verwalten' });
     if (!z) return null;
+    if (z.tresor.art === 'verwaltet') return VERWALTET;
     const version = P.ganzzahl(req.body?.schluesselVersion, 'schluesselVersion', { min: 1 });
     const name = P.umschlag(req.body?.name, 'name', 4096);
     if (version !== z.tresor.schluessel_version) return antwort(409, { fehler: 'schluessel_veraltet' });
@@ -344,24 +392,21 @@ function einbinden(api, h) {
     return antwort(200, { ok: true });
   }));
 
-  // ───── AD-Gruppe verknüpfen / lösen (Admin und Verwalter des Tresors) ─────
+  // ───── AD-Verknüpfung lösen (Admin und Verwalter; nur alte AD-Tresore aus Etappe 2) ─────
   api.put('/tresore/:tresor/ad-gruppe', mitTransaktion(async (req, res, db) => {
     const z = await zugriff(req, res, db, { min: 'verwalten' });
     if (!z) return null;
     if (!(await istAdmin(req))) return antwort(403, { fehler: 'nur_admin' });
     if (z.tresor.art === 'persoenlich') return antwort(409, { fehler: 'persoenlich' });
-    const roh = req.body?.adGruppe;
-    const gruppe = roh === null ? null : P.text(roh, 'adGruppe', { max: 150, leer: false });
-    if (gruppe === null) {
-      await db.query("UPDATE tresor SET art = 'eigen', ad_gruppe = NULL WHERE id = $1", [z.tresor.id]);
-      // bisherige AD-Mitglieder bleiben, werden aber von Hand gepflegt
-      await db.query("UPDATE mitglied SET quelle = 'manuell' WHERE tresor_id = $1 AND quelle = 'ad'", [z.tresor.id]);
-    } else {
-      await db.query("UPDATE tresor SET art = 'ad', ad_gruppe = $2 WHERE id = $1", [z.tresor.id, gruppe]);
-    }
-    await protokoll(db, z.konto.id, 'ad_gruppe_geaendert', { tresor: z.tresor.id }, { von: z.tresor.ad_gruppe, zu: gruppe });
-    return antwort(200, { ok: true, abgleich: Boolean(abgleich?.an), abgleichen: gruppe !== null });
-  }, abgleichAnstossen));
+    if (z.tresor.art === 'verwaltet') return VERWALTET;
+    // Verknüpfen gibt es nur noch als verwalteter Tresor; bestehende AD-Tresore lassen sich lösen.
+    if (req.body?.adGruppe !== null) return antwort(409, { fehler: 'ad_nur_verwaltet' });
+    await db.query("UPDATE tresor SET art = 'eigen', ad_gruppe = NULL WHERE id = $1", [z.tresor.id]);
+    // bisherige AD-Mitglieder bleiben, werden aber von Hand gepflegt
+    await db.query("UPDATE mitglied SET quelle = 'manuell' WHERE tresor_id = $1 AND quelle = 'ad'", [z.tresor.id]);
+    await protokoll(db, z.konto.id, 'ad_gruppe_geaendert', { tresor: z.tresor.id }, { von: z.tresor.ad_gruppe, zu: null });
+    return antwort(200, { ok: true });
+  }));
 
   // ───── Protokoll eines Tresors (alle aktiven Mitglieder) ─────
   api.get('/tresore/:tresor/protokoll', mitTransaktion(async (req, res, db) => {

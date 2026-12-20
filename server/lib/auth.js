@@ -14,6 +14,10 @@ const jose = () => (josePromise ||= import('jose'));
 
 class AnmeldeFehler extends Error {}
 
+const crypto = require('node:crypto');
+const DIENST_PRAEFIX = 'dienst:';
+const DIENST_SUB = 'dienst:tresor';
+
 /**
  * @param {object} oidc  config.oidc
  * @param {object} [opt] { jwks } – für Tests ein lokales Schlüsselset
@@ -30,7 +34,33 @@ function pruefer(oidc, opt = {}) {
     return jwks;
   }
 
-  return async function pruefen(token) {
+  /**
+   * ID-Token einer frischen Anmeldung prüfen (Bestätigungen durch Admins):
+   * Signatur, Aussteller, Empfänger = unser Client, Ablauf, auth_time und nonce.
+   */
+  async function idToken(token, { sub, nonce, hoechstensSekunden }) {
+    const { jwtVerify, errors } = await jose();
+    let payload;
+    try {
+      ({ payload } = await jwtVerify(token, await schluessel(), {
+        issuer: oidc.issuer,
+        audience: [...clients],
+        algorithms: ['RS256', 'ES256', 'ES384', 'RS384', 'RS512', 'ES512', 'EdDSA'],
+        clockTolerance: 30,
+      }));
+    } catch (e) {
+      if (e instanceof errors.JOSEError) throw new AnmeldeFehler(e.code || 'id_token_ungueltig');
+      throw e;
+    }
+    if (payload.sub !== sub) throw new AnmeldeFehler('andere_person');
+    if (payload.nonce !== nonce) throw new AnmeldeFehler('nonce');
+    const authTime = Number(payload.auth_time);
+    if (!Number.isFinite(authTime)) throw new AnmeldeFehler('ohne_auth_time');
+    if (Date.now() / 1000 - authTime > hoechstensSekunden) throw new AnmeldeFehler('nicht_frisch');
+    return { authTime };
+  }
+
+  const pruefen = async function pruefen(token) {
     const { jwtVerify, errors } = await jose();
     let payload;
     try {
@@ -47,6 +77,8 @@ function pruefer(oidc, opt = {}) {
     const azp = payload.azp;
     if (!aud.some((a) => clients.has(a)) && !(azp && clients.has(azp))) throw new AnmeldeFehler('fremder_client');
     if (typeof payload.sub !== 'string' || !payload.sub) throw new AnmeldeFehler('ohne_sub');
+    // «dienst:…» ist für den Tresor-Dienst reserviert (authentik vergibt Hashes).
+    if (payload.sub.startsWith(DIENST_PRAEFIX)) throw new AnmeldeFehler('sub_reserviert');
     return {
       sub: payload.sub,
       name: String(payload.name || payload.preferred_username || payload.email || ''),
@@ -54,12 +86,27 @@ function pruefer(oidc, opt = {}) {
       gruppen: Array.isArray(payload.groups) ? payload.groups.filter((g) => typeof g === 'string') : [],
     };
   };
+  pruefen.idToken = idToken;
+  return pruefen;
+}
+
+/** Anmeldung des Tresor-Dienstes: «Authorization: Dienst <geheimnis>», verglichen über SHA-256. */
+function dienstPruefen(sha256hex, geheimnis) {
+  if (!sha256hex || !/^[0-9a-f]{64}$/.test(sha256hex)) return false;
+  const ist = crypto.createHash('sha256').update(geheimnis, 'utf8').digest();
+  return crypto.timingSafeEqual(ist, Buffer.from(sha256hex, 'hex'));
 }
 
 /** Express-Middleware: setzt req.nutzer oder antwortet 401. */
-function middleware(pruefen) {
+function middleware(pruefen, { dienstTokenSha256 = '' } = {}) {
   return async (req, res, next) => {
     const h = req.get('authorization') || '';
+    const d = /^Dienst ([A-Za-z0-9._~+/=-]{32,200})$/.exec(h);
+    if (d) {
+      if (!dienstPruefen(dienstTokenSha256, d[1])) return res.status(401).json({ fehler: 'nicht_angemeldet', grund: 'dienst' });
+      req.nutzer = { sub: DIENST_SUB, name: 'Rosenweg Tresor-Dienst', email: null, gruppen: [], dienst: true };
+      return next();
+    }
     const m = /^Bearer ([A-Za-z0-9._~+/=-]+)$/.exec(h);
     if (!m) return res.status(401).json({ fehler: 'nicht_angemeldet' });
     try {
@@ -72,4 +119,4 @@ function middleware(pruefen) {
   };
 }
 
-module.exports = { pruefer, middleware, AnmeldeFehler };
+module.exports = { pruefer, middleware, AnmeldeFehler, dienstPruefen, DIENST_SUB };
