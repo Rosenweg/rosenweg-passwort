@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'dart:math';
@@ -26,6 +27,8 @@ Uint8List? _bytes(JSAny? x) {
   return null;
 }
 
+String _b64url(Uint8List b) => base64Url.encode(b).replaceAll('=', '');
+
 class _WebPasskeys implements Passkeys {
   JSObject? get _credentials {
     final nav = globalContext.getProperty<JSObject?>('navigator'.toJS);
@@ -42,12 +45,6 @@ class _WebPasskeys implements Passkeys {
     final prf = ext.getProperty<JSObject?>('prf'.toJS);
     final results = prf?.getProperty<JSObject?>('results'.toJS);
     return _bytes(results?.getProperty<JSAny?>('first'.toJS));
-  }
-
-  bool _prfAktiv(JSObject cred) {
-    final ext = cred.callMethod<JSObject>('getClientExtensionResults'.toJS);
-    final prf = ext.getProperty<JSObject?>('prf'.toJS);
-    return prf?.getProperty<JSBoolean?>('enabled'.toJS)?.toDart == true || _prfErgebnis(cred) != null;
   }
 
   Future<JSObject?> _rufen(String methode, JSObject optionen) async {
@@ -84,12 +81,26 @@ class _WebPasskeys implements Passkeys {
     });
     final cred = await _rufen('create', opt);
     if (cred == null) throw PasskeyFehler('Kein Passkey erstellt.');
-    if (!_prfAktiv(cred)) {
-      throw PasskeyFehler('Dieser Passkey kann keine Schlüssel liefern (PRF fehlt). '
-          'Bitte einen anderen Passkey-Anbieter wählen oder den Wiederherstellungscode verwenden.');
-    }
+    // Kein PRF-Ergebnis beim Erstellen ist kein Fehler: Bitwarden, Chrome und
+    // iCloud melden «prf» beim Erstellen oft gar nicht (auch nicht «enabled»),
+    // liefern es aber beim Anmelden. Der Aufrufer fragt dann mit prfHolen nach.
     final id = _bytes(cred.getProperty<JSAny?>('rawId'.toJS))!;
     return NeuerPasskey(Uint8List.fromList(id), _prfErgebnis(cred));
+  }
+
+  @override
+  Future<void> verwerfen(Uint8List credentialId) async {
+    // Signal-API (Chrome 132+, Safari 26): der Anbieter darf den unbrauchbaren
+    // Passkey löschen. Fehlt sie, bleibt er liegen (der Nutzer löscht ihn selbst).
+    try {
+      final pkc = globalContext.getProperty<JSObject?>('PublicKeyCredential'.toJS);
+      if (pkc == null || !pkc.has('signalUnknownCredential')) return;
+      final b64 = _b64url(credentialId);
+      await pkc
+          .callMethod<JSPromise<JSAny?>>('signalUnknownCredential'.toJS,
+              _obj({'rpId': _rpId.toJS, 'credentialId': b64.toJS}))
+          .toDart;
+    } catch (_) {}
   }
 
   @override
@@ -107,7 +118,10 @@ class _WebPasskeys implements Passkeys {
     final cred = await _rufen('get', opt);
     if (cred == null) throw PasskeyFehler('Kein Passkey gewählt.');
     final prf = _prfErgebnis(cred);
-    if (prf == null || prf.length != 32) throw PasskeyFehler('Dieser Passkey liefert keinen Schlüssel (PRF).');
+    if (prf == null || prf.length != 32) {
+      throw PasskeyFehler('Dieser Passkey-Anbieter liefert keinen Schlüssel (WebAuthn-Erweiterung PRF fehlt). '
+          'Bitte einen anderen Anbieter wählen, z. B. den des Browsers oder Systems, oder den Wiederherstellungscode verwenden.');
+    }
     final id = _bytes(cred.getProperty<JSAny?>('rawId'.toJS))!;
     return (Uint8List.fromList(id), Uint8List.fromList(prf));
   }
