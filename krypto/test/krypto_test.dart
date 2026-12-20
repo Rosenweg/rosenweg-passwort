@@ -147,6 +147,41 @@ void main() {
     });
   });
 
+  group('Tresor-Dienst', () {
+    test('Bestätigung des Dienstschlüssels durch einen Admin (Testvektor)', () {
+      final kv = v['konto'], d = v['dienst'];
+      final admin = k.kontoschluesselAus(ausHex(kv['geheimnis']));
+      final dienst = k.kontoschluesselAus(ausHex(d['geheimnis']));
+      final o = k.oeffentlich(dienst, d['kontoId']);
+      expect(hex(o.box), d['boxPublic']);
+      expect(hex(o.sign), d['signPublic']);
+      expect(hex(o.signatur), d['signatur']);
+      final sig = k.schluesselBestaetigen(admin, kv['kontoId'], o);
+      expect(hex(sig), d['bestaetigung']);
+      final adminOeff = k.oeffentlich(admin, kv['kontoId']);
+      expect(k.bestaetigungPruefen(adminOeff, o, sig), isTrue);
+    });
+
+    test('Bestätigung gilt nur für diesen Dienst, diesen Admin und diese Schlüssel', () {
+      final admin = k.neueKontoschluessel();
+      final adminId = k.neueId();
+      final adminOeff = k.oeffentlich(admin, adminId);
+      final dienst = k.oeffentlich(k.neueKontoschluessel(), k.neueId());
+      final anderer = k.oeffentlich(k.neueKontoschluessel(), dienst.kontoId);
+      final sig = k.schluesselBestaetigen(admin, adminId, dienst);
+      expect(k.bestaetigungPruefen(adminOeff, anderer, sig), isFalse, reason: 'anderer Schlüssel');
+      final fremderAdmin = k.oeffentlich(k.neueKontoschluessel(), adminId);
+      expect(k.bestaetigungPruefen(fremderAdmin, dienst, sig), isFalse, reason: 'anderer Admin-Schlüssel');
+      final andereId = OeffentlicheSchluessel(kontoId: k.neueId(), box: adminOeff.box, sign: adminOeff.sign, signatur: adminOeff.signatur);
+      expect(k.bestaetigungPruefen(andereId, dienst, sig), isFalse, reason: 'andere Admin-ID');
+      expect(k.bestaetigungPruefen(adminOeff, dienst, Uint8List(64)), isFalse);
+      expect(k.bestaetigungPruefen(adminOeff, dienst, sig, zweck: Krypto.zweckKonto), isFalse, reason: 'anderer Zweck');
+      final kontoSig = k.schluesselBestaetigen(admin, adminId, dienst, zweck: Krypto.zweckKonto);
+      expect(k.bestaetigungPruefen(adminOeff, dienst, kontoSig, zweck: Krypto.zweckKonto), isTrue);
+      expect(() => k.schluesselBestaetigen(admin, adminId, dienst, zweck: 'irgendwas'), throwsA(isA<KryptoFehler>()));
+    });
+  });
+
   group('Manipulation wird erkannt', () {
     late Kontoschluessel konto;
     late OeffentlicheSchluessel o;

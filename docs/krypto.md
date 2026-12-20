@@ -119,6 +119,69 @@ Neu sind nur die Ablage, das Umschlüsseln und die Regeln, wann die App wem vert
   Danach weist er Schreiben mit Version `v` ab.
 
 
+## Verwaltete AD-Tresore (Tresor-Dienst)
+
+Keine neuen Verfahren. Der Tresor-Dienst ist ein Konto wie eine Person (Kontogeheimnis, X25519 +
+Ed25519 über `crypto_kdf`, Selbstsignatur, Wiederherstellungscode), nur `konto.art = 'dienst'`.
+Er erzeugt den Tresorschlüssel verwalteter Tresore, stellt Zugänge aus (Format oben, signiert mit
+seinem Ed25519-Schlüssel) und macht den Schlüsselwechsel. Diese Tresore kann er lesen.
+
+### Bestätigung durch einen Admin
+
+Ein Admin (technik/Präsident) bestätigt öffentliche Schlüssel mit seinem Kontoschlüssel:
+
+```
+signatur = Ed25519(adminSign, 'rwpw1|<zweck>|<bestätigtes Konto>|<Admin-Konto>' ‖ boxPk ‖ signPk)
+zweck    = 'dienstschluessel'            Schlüssel des Tresor-Dienstes
+         | 'kontoschluessel-bestaetigt'  geänderter Schlüssel einer Person, der der Dienst schon Zugang gab
+```
+
+Die zwei Zwecke sind getrennt, damit eine Bestätigung «neuer Schlüssel von Anna» nie als
+Dienstschlüssel gilt. Testvektor: `krypto/test/testvektoren.json`, Abschnitt `dienst`.
+
+**Frische Anmeldung:** Bevor die App signiert, meldet sich der Admin bei authentik nochmals an
+(`prompt=login`, `max_age=0`). Das ID-Token trägt
+
+```
+nonce = base64url(SHA-256('rwpw1|bestaetigen|<Konto>|<boxPk hex>|<signPk hex>'))   (ohne «=»)
+```
+
+und `auth_time`. Der Server nimmt die Bestätigung nur an, wenn Aussteller, Empfänger (`aud`),
+`sub` (= der angemeldete Admin), `nonce` (= genau diese Schlüssel) stimmen und `auth_time`
+höchstens `BESTAETIGUNG_FRISCH_S` (600 s) alt ist, und nie für das eigene Konto (Admin ≠
+Betroffener). Die App prüft vor dem Signieren, dass die Schlüssel noch dieselben sind wie beim
+Vergleich vor der Anmeldung.
+
+### Kette, die die Apps prüfen
+
+Ein Zugang mit Aussteller `art = 'dienst'` wird nur geöffnet, wenn
+
+1. das Dienst-Konto nicht ersetzt ist und seine Selbstsignatur stimmt,
+2. eine Bestätigung mit Zweck `dienstschluessel` vorliegt, die nicht widerrufen ist,
+3. der Schlüssel des bestätigenden Admins der App bekannt ist: das eigene Konto, ein Schlüssel aus
+   der Ablage (geprüft oder gesehen) oder – beim allerersten Mal – der vom Server gelieferte, den
+   die App dann als «gesehen» merkt (Vertrauen beim ersten Mal). Eine bekannte Konto-ID mit
+   anderem Schlüssel wird nie angenommen,
+4. die Signatur des Admins über die Dienstschlüssel stimmt.
+
+Dasselbe gilt, wenn ein neuer Dienstschlüssel in einem verwalteten Tresor auf Freischaltung
+wartet: Mitglieder schalten ihn nur frei, wenn die Kette stimmt (sonst gar nicht – Prüfcodes
+fragt die App in verwalteten Tresoren nicht).
+
+### Was der Dienst prüft
+
+- **Admin-Schlüssel** (für Bestätigungen geänderter Schlüssel): Der Dienst merkt sich je Admin
+  (`sub` in einer Admin-Gruppe laut seinem eigenen authentik-Token) den Kontoschlüssel beim ersten
+  Sehen. Ein später anderer Schlüssel desselben Admins gilt nicht.
+- **Schlüssel der Mitglieder:** Je `sub` merkt er sich den Kontoschlüssel, dem er Zugang gab.
+  Hat eine bekannte Person später einen anderen Schlüssel (Konto zurückgesetzt oder neues Konto
+  mit gleichem `sub`), gibt er erst Zugang, wenn eine Bestätigung mit Zweck
+  `kontoschluessel-bestaetigt` vorliegt: von einem Admin (laut authentik), der nicht die Person
+  selbst ist, dessen Schlüssel er schon vor der Anfrage kannte, mit gültiger Signatur.
+- **Ablage:** Beides liegt in seiner Ablage beim Server (Format wie oben, `v: 1`,
+  `{"freigegeben":{sub:{kontoId,box,sign}},"admins":{sub:{kontoId,box,sign,seit}}}`),
+  verschlüsselt mit seinem Kontogeheimnis.
+
 ## Einträge
 
 - JSON (UTF-8) mit `v, titel, benutzer, passwort, urls, notiz, totp, verlauf` und unbekannten

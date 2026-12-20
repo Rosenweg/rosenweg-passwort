@@ -114,7 +114,8 @@ class _MitgliederSeiteState extends State<MitgliederSeite> {
   Widget build(BuildContext context) {
     final t = this.t;
     if (t == null) return const Scaffold(body: SizedBox.shrink());
-    final verwalten = t.rolle.darfVerwalten;
+    // Verwaltete AD-Tresore: Mitglieder und Rollen bestimmt authentik, nicht die App.
+    final verwalten = t.rolle.darfVerwalten && !t.verwaltet;
     final liste = _mitglieder;
     final warnung = verwalterWarnung(t);
     return ListenableBuilder(
@@ -135,12 +136,13 @@ class _MitgliederSeiteState extends State<MitgliederSeite> {
                     case 'umbenennen':
                       await _umbenennen(t);
                     case 'ad':
-                      if (await adGruppeDialog(context, d, t)) await _laden();
+                      if (await adGruppeLoesenDialog(context, d, t)) await _laden();
                   }
                 },
                 itemBuilder: (_) => [
                   const PopupMenuItem(value: 'umbenennen', child: Text('Umbenennen')),
-                  if (d.admin) PopupMenuItem(value: 'ad', child: Text(t.adGruppe == null ? 'AD-Gruppe verknüpfen' : 'AD-Gruppe ändern')),
+                  // Neue AD-Verknüpfungen nur als verwaltete Tresore; alte lassen sich lösen.
+                  if (d.admin && t.art == 'ad') const PopupMenuItem(value: 'ad', child: Text('AD-Verknüpfung lösen')),
                 ],
               ),
           ],
@@ -191,7 +193,12 @@ class _MitgliederSeiteState extends State<MitgliederSeite> {
                   ),
                   const SizedBox(height: 12),
                 ],
-                if (t.adGruppe != null) ...[
+                if (t.verwaltet) ...[
+                  Hinweis('Verwaltet durch Rosenweg (AD-Gruppe «${t.adGruppe}»). Mitglieder sind die Personen der AD-Gruppe '
+                      'in authentik; der Tresor-Dienst gibt ihnen Zugang und wechselt den Schlüssel, wenn jemand austritt. '
+                      'Diesen Tresor kann der Tresor-Dienst lesen.'),
+                  const SizedBox(height: 12),
+                ] else if (t.adGruppe != null) ...[
                   const Hinweis('Mitglieder dieses Tresors kommen aus der AD-Gruppe. Hinzufügen und Entfernen geschieht in authentik; '
                       'Rollen vergibst du hier.'),
                   const SizedBox(height: 12),
@@ -225,13 +232,23 @@ class _MitgliederSeiteState extends State<MitgliederSeite> {
   Widget _zeile(TresorInfo t, Mitglied m) {
     final ich = m.kontoId == d.kontoId;
     final stand = d.schluesselStand(m);
-    final verwalten = t.rolle.darfVerwalten;
+    final verwalten = t.rolle.darfVerwalten && !t.verwaltet;
+    if (m.istDienst) {
+      return ListTile(
+        leading: const CircleAvatar(child: Icon(Icons.smart_toy_outlined)),
+        title: const Text('Rosenweg Tresor-Dienst'),
+        subtitle: Wrap(spacing: 6, runSpacing: 4, children: [
+          const StatusSchild('hält den Schlüssel', art: StatusArt.info),
+          if (!m.aktiv) const StatusSchild('neuer Dienstschlüssel, wartet', art: StatusArt.warn),
+        ]),
+      );
+    }
     return ListTile(
       leading: CircleAvatar(child: Text(m.name.isEmpty ? '?' : m.name.characters.first.toUpperCase())),
       title: Text(ich ? '${m.name} (du)' : m.name),
       subtitle: Wrap(spacing: 6, runSpacing: 4, children: [
         StatusSchild(m.rolle.text, art: m.rolle == Rolle.verwalten ? StatusArt.info : StatusArt.grau),
-        if (!m.aktiv) const StatusSchild('wartet auf Freischaltung', art: StatusArt.warn),
+        if (!m.aktiv) StatusSchild(t.verwaltet ? 'wartet auf den Tresor-Dienst' : 'wartet auf Freischaltung', art: StatusArt.warn),
         if (m.ausAd) const StatusSchild('AD', art: StatusArt.grau),
         if (!ich && stand == SchluesselStand.geprueft) const StatusSchild('Prüfcode verglichen', art: StatusArt.gut),
         if (stand == SchluesselStand.geaendert) const StatusSchild('Schlüssel geändert!', art: StatusArt.schlecht),
@@ -292,6 +309,9 @@ const _aktionen = {
   'eintrag_geloescht': 'Eintrag in den Papierkorb',
   'eintrag_wiederhergestellt': 'Eintrag wiederhergestellt',
   'konto_eingerichtet': 'Tresor eingerichtet',
+  'tresor_eingerichtet': 'Vom Tresor-Dienst eingerichtet',
+  'automatisch_freigegeben': 'Automatisch freigegeben (Tresor-Dienst)',
+  'schluessel_bestaetigt': 'Schlüssel von einem Admin bestätigt',
 };
 
 const _gruende = {
@@ -300,6 +320,9 @@ const _gruende = {
   'ad_gruppe': 'nicht mehr in der AD-Gruppe',
   'ad_konto': 'Konto deaktiviert',
   'zurueckgesetzt': 'Konto zurückgesetzt',
+  'dienst_neu': 'neuer Schlüssel des Tresor-Dienstes',
+  'schluessel_geaendert': 'Schlüssel geändert, von einem Admin bestätigt',
+  'bestaetigt': 'Schlüssel geändert, von einem Admin bestätigt',
 };
 
 /// Protokoll eines Tresors: wer hat wann was getan (ohne Inhalte).
@@ -336,6 +359,9 @@ class _TresorProtokollSeiteState extends State<TresorProtokollSeite> {
         '$wer · ${_gruende[d['grund']] ?? d['grund']}, bleibt aber als einziger Verwalter – bitte einen weiteren bestimmen',
       'rolle_geaendert' => '$wer · von ${d['von']} zu ${d['zu']}',
       'freigeschaltet' => '$wer',
+      'automatisch_freigegeben' => '$wer · Version ${d['version']}${d['grund'] == 'bestaetigt' ? ' · neuer Schlüssel, von einem Admin bestätigt' : ''}',
+      'schluessel_bestaetigt' => d['zweck'] == 'dienst' ? 'Schlüssel des Tresor-Dienstes' : '$wer',
+      'tresor_eingerichtet' => 'AD-Gruppe ${d['adGruppe'] ?? ''}',
       'schluessel_gewechselt' => 'Version ${d['version']} · ${(d['eintraege'] as List?)?.length ?? 0} Passwörter zu ändern',
       'ad_gruppe_geaendert' => 'von ${d['von'] ?? '–'} zu ${d['zu'] ?? '–'}',
       _ => eintrag ?? '',

@@ -31,6 +31,11 @@ function lesen(env = process.env) {
       apiToken: env.AUTHENTIK_API_TOKEN || '',
     },
     abgleichMinuten: env.ABGLEICH_MINUTEN === undefined ? 15 : Number(env.ABGLEICH_MINUTEN),
+    // Tresor-Dienst (verwaltete AD-Tresore): SHA-256 (hex) seines Anmeldegeheimnisses.
+    // Leer = kein Dienst; verwaltete Tresore lassen sich trotzdem anlegen und warten.
+    dienstTokenSha256: (env.TRESOR_DIENST_TOKEN_SHA256 || '').trim().toLowerCase(),
+    // Bestätigungen durch Admins: so frisch muss die authentik-Anmeldung sein (Sekunden).
+    frischeSekunden: env.BESTAETIGUNG_FRISCH_S === undefined ? 600 : Number(env.BESTAETIGUNG_FRISCH_S),
   };
 }
 

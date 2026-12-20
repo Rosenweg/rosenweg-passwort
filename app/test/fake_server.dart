@@ -16,6 +16,19 @@ class FakeServer {
   var _aenderung = 0;
   final admins = <String>{};
 
+  /// Bestätigungen durch Admins: kontoId → {zweck, vonKonto, signatur, bestaetigt, widerrufen, angefragt}
+  final bestaetigungen = <String, Map<String, dynamic>>{};
+
+  /// Hinweise: kontoId → Liste {id, tresorId, art, details}
+  final hinweise = <String, List<Map<String, dynamic>>>{};
+  var _hinweisId = 0;
+
+  /// Letzte Bestätigung (Admin-Konto, Ziel, ID-Token).
+  final bestaetigt = <(String, String, String)>[];
+
+  void hinweisFuer(String kontoId, String tresorId, Map<String, Object?> details) =>
+      (hinweise[kontoId] ??= []).add({'id': ++_hinweisId, 'tresorId': tresorId, 'art': 'passwoerter_aendern', 'details': details});
+
   FakeApi als(String sub) => FakeApi(this, sub);
 }
 
@@ -66,7 +79,14 @@ class FakeApi implements PasswortApi {
   @override
   Future<Map<String, dynamic>> kontoSchluessel(String id) async {
     final k = s.konten[id] ?? (throw _fehler(404, 'unbekannt'));
-    return {'id': id, 'name': k['name'], 'boxPublic': k['boxPublic'], 'signPublic': k['signPublic'], 'signatur': k['signatur']};
+    final b = s.bestaetigungen[id];
+    return {
+      'id': id, 'name': k['name'], 'art': k['art'] ?? 'person', 'boxPublic': k['boxPublic'], 'signPublic': k['signPublic'],
+      'signatur': k['signatur'], 'ersetzt': k['ersetzt'] == true,
+      'bestaetigung': b == null ? null : {
+        'zweck': b['zweck'], 'vonKonto': b['vonKonto'], 'signatur': b['signatur'], 'bestaetigt': b['bestaetigt'], 'widerrufen': b['widerrufen'],
+      },
+    };
   }
 
   @override
@@ -93,6 +113,8 @@ class FakeApi implements PasswortApi {
           return <String, dynamic>{
             'id': id, 'art': t['art'], 'name': aktiv ? t['name'] : null, 'schluesselVersion': t['version'], 'adGruppe': t['adGruppe'],
             'rolle': m['rolle'], 'status': m['status'],
+            if (t['art'] == 'verwaltet' && !aktiv)
+              'wartetAuf': s.bestaetigungen[_ich]?['zweck'] == 'konto' && s.bestaetigungen[_ich]?['bestaetigt'] == null ? 'admin' : 'dienst',
             if (aktiv) ...{
               'wartend': ms.values.where((x) => x['status'] == 'ausstehend').length,
               'verwalter': ms.values.where((x) => x['status'] == 'aktiv' && x['rolle'] == 'verwalten').length,
@@ -205,8 +227,80 @@ class FakeApi implements PasswortApi {
     tr['version'] = v;
     tr['name'] = d['name'];
     final warEntfernt = (s.entfernt.remove(t) ?? const []).isNotEmpty;
+    if (warEntfernt) {
+      for (final k in aktive.where((k) => k != _ich)) {
+        s.hinweisFuer(k, t, {'version': v, 'eintraege': alle.keys.toList(), 'entfernt': <String>[]});
+      }
+    }
     return {'schluesselVersion': v, 'zuAendern': warEntfernt ? alle.keys.toList() : <String>[]};
   }
+
+  // ───── Verwaltete AD-Tresore, Bestätigungen, Hinweise ─────
+
+  @override
+  Future<void> verwaltetAnlegen(String id, String adGruppe) async {
+    if (!s.admins.contains(sub)) throw _fehler(403, 'nur_admin');
+    if (s.tresore.values.any((t) => t['art'] == 'verwaltet' && t['adGruppe'] == adGruppe)) throw _fehler(409, 'gruppe_vergeben');
+    s.tresore[id] = {'art': 'verwaltet', 'name': null, 'version': 1, 'adGruppe': adGruppe};
+    s.mitglieder[id] = {
+      for (final MapEntry(:key, :value) in s.konten.entries)
+        if (value['art'] == 'dienst' && value['ersetzt'] != true) key: {'rolle': 'verwalten', 'status': 'ausstehend', 'quelle': 'dienst'},
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>?> dienstStatus() async {
+    final e = s.konten.entries.where((e) => e.value['art'] == 'dienst' && e.value['ersetzt'] != true).firstOrNull;
+    if (e == null) return null;
+    final b = s.bestaetigungen[e.key] ?? const {};
+    return {...e.value, 'kontoId': e.key, 'bestaetigt': b['bestaetigt'], 'widerrufen': b['widerrufen'], 'vonKonto': b['vonKonto']};
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> verwaltet() async => [
+    for (final MapEntry(:key, :value) in s.tresore.entries)
+      if (value['art'] == 'verwaltet')
+        {'id': key, 'adGruppe': value['adGruppe'], 'eingerichtet': value['name'] != null, 'schluesselVersion': value['version'], 'aktiv': 0, 'wartend': 0},
+  ];
+
+  @override
+  Future<Map<String, dynamic>> bestaetigungen() async {
+    if (!s.admins.contains(sub)) throw _fehler(403, 'nur_admin');
+    return {
+      'ich': _ich,
+      'bestaetigungen': [
+        for (final MapEntry(key: id, value: b) in s.bestaetigungen.entries)
+          {
+            'kontoId': id, 'name': s.konten[id]!['name'], 'zweck': b['zweck'], 'grund': b['grund'], 'angefragt': b['angefragt'],
+            'bestaetigt': b['bestaetigt'], 'vonKonto': b['vonKonto'], 'widerrufen': b['widerrufen'],
+            'selbst': id == s.kontoVonSub[sub], 'gruppen': <String>[],
+            'schluessel': {'boxPublic': s.konten[id]!['boxPublic'], 'signPublic': s.konten[id]!['signPublic'], 'signatur': s.konten[id]!['signatur']},
+          },
+      ],
+    };
+  }
+
+  @override
+  Future<void> bestaetigen(String kontoId, String signatur, String idToken) async {
+    if (!s.admins.contains(sub)) throw _fehler(403, 'nur_admin');
+    final b = s.bestaetigungen[kontoId] ?? (throw _fehler(404, 'unbekannt'));
+    if (kontoId == _ich) throw _fehler(403, 'selbst');
+    if (b['bestaetigt'] != null) throw _fehler(409, 'schon_bestaetigt');
+    b.addAll({'vonKonto': _ich, 'signatur': signatur, 'bestaetigt': DateTime.now().toUtc().toIso8601String()});
+    s.bestaetigt.add((_ich, kontoId, idToken));
+  }
+
+  @override
+  Future<void> bestaetigungWiderrufen(String kontoId) async {
+    if (!s.admins.contains(sub)) throw _fehler(403, 'nur_admin');
+    (s.bestaetigungen[kontoId] ?? (throw _fehler(404, 'unbekannt')))['widerrufen'] = DateTime.now().toUtc().toIso8601String();
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> hinweise() async => [...?s.hinweise[_ich]];
+
+  @override
+  Future<void> hinweisGesehen(int id) async => s.hinweise[_ich]?.removeWhere((h) => h['id'] == id);
 
   @override
   dynamic noSuchMethod(Invocation i) => throw UnimplementedError('FakeApi: ${i.memberName}');

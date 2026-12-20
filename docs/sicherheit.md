@@ -19,7 +19,7 @@
 | Entferntes Mitglied (oder AD-Austritt) | hat den alten Tresorschlüssel und kennt, was es gesehen hat | sofort kein Server-Zugriff; danach Schlüsselwechsel (alle Einträge neu, Version + 1) und Liste «diese Passwörter ändern». **Grenze:** Passwörter, die die Person gesehen hat, schützt nur das Ändern beim Dienst selbst |
 | Entferntes Mitglied mit Kopie der Datenbank | könnte Einträge lesen, die bis zum Schlüsselwechsel mit dem alten Schlüssel entstanden | der Wechsel läuft automatisch, sobald ein Mitglied mit Rolle Bearbeiten/Verwalten die App öffnet; bis dahin zeigt der Tresor «Schlüsselwechsel ausstehend» |
 | Übernimmt das authentik-Konto eines Mitglieds | kann sich anmelden, aber ohne Passkey/Code nichts öffnen; kann «Konto zurücksetzen» – dann wartet ein **neuer** Schlüssel auf Freischaltung | wer freischaltet, sieht die Warnung «neuer Schlüssel (Konto zurückgesetzt)» und muss den Prüfcode mit der Person vergleichen; der alte persönliche Tresor bleibt in der Datenbank (nicht gelöscht) |
-| Übernimmt ein Admin-Konto (technik/Präsident) | kann Gruppentresore anlegen und AD-Gruppen verknüpfen, aber keinen bestehenden Tresor öffnen | Admin-Rechte sind reine Server-Verwaltung; Verknüpfen braucht zusätzlich die Rolle Verwalten im Tresor |
+| Übernimmt ein Admin-Konto (technik/Präsident) | kann Gruppentresore und verwaltete AD-Tresore anlegen, aber keinen bestehenden Tresor öffnen; Bestätigungen für den Tresor-Dienst nur zusätzlich mit seinem Kontoschlüssel (siehe unten) | Admin-Rechte sind Server-Verwaltung; neue AD-Verknüpfungen gibt es nur noch als verwaltete Tresore |
 | authentik-API liefert falsche oder unvollständige Daten | Abgleich könnte Mitglieder entfernen oder als «ausstehend» eintragen | unvollständige Listen brechen ab; fehlende Gruppe → Tresor übersprungen; fehlen die meisten Konten (falscher `sub`-Modus) → nichts entfernt; neu Eingetragene brauchen Freischalten mit Prüfcode |
 | Alle Verwalter weg | Tresor ohne jemanden, der Mitglieder pflegen kann | Server lässt den letzten aktiven Verwalter weder herabstufen noch austreten; App warnt unter zwei Verwaltern. auch der AD-Abgleich lässt den letzten aktiven Verwalter drin (Warnung im Log, Protokolleintrag). **Grenze:** dieser Verwalter behält so Zugriff, auch wenn er in authentik nicht mehr in der Gruppe oder deaktiviert ist – bis ein weiterer Verwalter bestimmt ist und ihn entfernt |
 | Rollback durch den Server | alte Mitgliederliste, alte Ablage oder alte Schlüsselversion | **nicht verhindert** (wie in Etappe 1). Eine zurückgespielte Ablage führt höchstens zu erneuten Prüfcode-Fragen, nicht zu stillem Vertrauen |
@@ -29,6 +29,65 @@ Rollen setzt der Server durch: Lesen = nur lesen; Bearbeiten = Einträge schreib
 freischalten, Schlüssel wechseln; Verwalten = zusätzlich Mitglieder, Rollen, Name. Die Krypto
 schützt nur «Zugriff ja/nein» – eine Person mit Rolle Lesen hat den Tresorschlüssel und könnte mit
 einem eigenen Programm Einträge verschlüsseln; der Server nimmt sie aber nicht an.
+
+## Verwaltete AD-Tresore (Tresor-Dienst)
+
+> **Verwaltete AD-Tresore kann der Tresor-Dienst lesen.** Er hält ihren Schlüssel, damit neue
+> Mitglieder der AD-Gruppe ohne Prüfcode Zugang bekommen und Austritte sofort einen
+> Schlüsselwechsel auslösen. Für diese Tresore gilt also nicht mehr «nur die Mitglieder können
+> lesen», sondern «die Mitglieder und der Tresor-Dienst». **Persönliche Tresore und
+> Gruppentresore mit eigener Mitgliederliste bleiben Zero-Knowledge** – der Dienst ist dort nie
+> Mitglied und der Server lässt ihn nicht hinein. Passwörter, die nur bestimmte Personen sehen
+> dürfen, gehören darum in einen Gruppentresor mit eigener Mitgliederliste.
+
+Der Dienst läuft in einem eigenen LXC (nicht auf dem Passwort-Server), mit eigenem Kontoschlüssel
+(Datei `0600`), eigenem Anmeldegeheimnis beim Server und eigenem, nur lesendem authentik-Token.
+Wer den Dienst-LXC übernimmt, kann alle verwalteten Tresore lesen und dort Zugänge ausstellen –
+er ist darum so zu schützen wie die Datenbank-Sicherung *zusammen mit* dem Schlüssel.
+
+| Angreifer / Fall | Was er erreicht | Schutz |
+|---|---|---|
+| Liest den Passwort-Server oder die Datenbank | nichts Neues: auch die Tresore des Dienstes sind nur Umschläge | Kontoschlüssel des Dienstes liegt nur auf seinem LXC; die Kopie beim Server ist mit dem Wiederherstellungscode (Papier) verschlüsselt |
+| Server schiebt einen eigenen «Dienst» unter | würde neue Mitglieder mit einem Schlüssel versorgen, den er kennt | Apps nehmen Zugänge vom Dienst nur an, wenn ein Admin dessen Schlüssel mit seinem Kontoschlüssel signiert hat (Kette Admin → Dienst, `docs/krypto.md`); der Admin vergleicht dabei den Fingerabdruck mit der Ausgabe auf dem Dienst-LXC und meldet sich frisch bei authentik an |
+| Server tauscht den Schlüssel einer Person aus, die der Dienst schon kennt | der Dienst würde dem falschen Schlüssel Zugang geben | Der Dienst merkt sich je Person den Schlüssel, dem er Zugang gab; ein anderer braucht die Bestätigung eines Admins (frische Anmeldung, Fingerabdruck, Signatur). Die Person sieht in der App «wartet auf Bestätigung durch einen Admin» |
+| Server tauscht den Schlüssel eines Admins aus | würde eigene Bestätigungen ausstellen | Dienst und Apps merken sich Admin-Schlüssel beim ersten Sehen; ein anderer Schlüssel derselben Konto-ID gilt nie. Der Dienst nimmt Bestätigungen nur von Admin-Schlüsseln, die er schon **vor** der Anfrage kannte |
+| authentik-Admin setzt das Passwort einer Person zurück, meldet sich als sie an und macht «Konto zurücksetzen» | neuer Schlüssel für eine bekannte Person | kein automatischer Zugang: der Dienst bittet um Bestätigung; diese kann nur ein Admin geben, der nicht die Person selbst ist, mit frischer Anmeldung und Fingerabdruck-Vergleich (persönlich/Telefon). Die Person selbst sieht den Hinweis, sobald sie die App öffnet |
+| Admin-Konto übernommen (authentik und Passkey/Code des Admins) | kann einen falschen Dienst oder falsche Schlüssel bestätigen | nur mit Kontoschlüssel des Admins **und** frischer authentik-Anmeldung; alles steht im Protokoll (`schluessel_bestaetigt`) und jeder Admin kann widerrufen |
+| Dienst-LXC übernommen oder Dienstschlüssel gestohlen | liest alle verwalteten Tresore | Widerruf in der App (Admin): die Apps nehmen danach nichts mehr vom Dienst an; neu einrichten (`einrichten --ersetzen`), neuer Schlüssel wird bestätigt, Mitglieder schalten ihn frei, der Dienst wechselt sofort alle Tresorschlüssel. Passwörter, die bis dahin gesehen werden konnten, ändern |
+| Dienst steht still | neue AD-Mitglieder warten, Austritte werden nicht umgeschlüsselt (Server-Zugriff ist trotzdem sofort weg) | Healthcheck im Compose; die App zeigt «wartet auf den Tresor-Dienst» |
+
+### Was ein authentik-Admin weiterhin kann
+
+«authentik ist massgebend» heisst: Wer in authentik Gruppen und Konten verwaltet, bestimmt die
+Mitglieder verwalteter Tresore. Ohne Hilfe eines Passwort-Admins kann er
+
+- **eine Person in die AD-Gruppe aufnehmen** (auch sich selbst oder ein Konto, das er
+  kontrolliert): sie bekommt beim nächsten Lauf automatisch Zugang;
+- **für eine Person, die noch nie Zugang bekam, ein Konto vortäuschen** (Passwort zurücksetzen,
+  als sie anmelden, Rosenweg Passwort einrichten): Erstmitglieder gibt der Dienst ohne Rückfrage
+  frei – es gibt keinen früheren Schlüssel, mit dem er vergleichen könnte;
+- **ein neues authentik-Konto anlegen und in die Gruppe nehmen** (gleiche Wirkung);
+- **jemanden aus der Gruppe nehmen**: Zugang weg, Schlüsselwechsel (das ist gewollt).
+
+Nicht mehr möglich ist es, still den Schlüssel einer Person zu ersetzen, der der Dienst schon
+Zugang gab: das braucht einen zweiten Admin mit eigenem Kontoschlüssel. Jede automatische
+Freigabe steht im Tresorprotokoll (`automatisch_freigegeben`, für alle Mitglieder sichtbar).
+
+### Restrisiken
+
+- **Erster Kontakt:** Kennt eine App noch keinen Admin-Schlüssel, nimmt sie den vom Server
+  gelieferten an (Vertrauen beim ersten Mal). Ein Server, der *von Anfang an* einen falschen Admin
+  und einen falschen Dienst liefert, fiele dieser App nicht auf – wohl aber allen anderen
+  Mitgliedern, deren Zugänge sich dann nicht mehr öffnen lassen. Besser wird es mit geprüften
+  Admin-Schlüsseln (Prüfcode des Admins vergleichen, z. B. in einem gemeinsamen Tresor unter Mitglieder).
+- **Widerruf und Zeitpunkte liefert der Server:** Ein böswilliger Server könnte einen Widerruf
+  verschweigen oder den Zeitpunkt einer Bestätigungsanfrage verändern. Er bräuchte dafür aber
+  weiterhin einen gültig signierten Dienstschlüssel bzw. einen Admin-Schlüssel, den der Dienst
+  schon kennt.
+- **Rollback der Ablage des Dienstes** (gemerkte Schlüssel): Ein Server, der eine alte Ablage
+  einspielt, kann den Dienst Personen «vergessen» lassen; deren neue Schlüssel gelten dann als
+  Erstmitglied. Grenze wie beim Rollback oben.
+- **Der Dienst kann lesen** (siehe oben) – das ist der Preis für «ohne Prüfcode».
 
 ## Web-Oberfläche
 
@@ -45,5 +104,6 @@ einem eigenen Programm Einträge verschlüsseln; der Server nimmt sie aber nicht
 - Externe Prüfung der Krypto-Schicht (Konzept: «externe Prüfung vor dem breiten Einsatz»).
 - Rate-Limit am Proxy für `/api/v1` (der Server selbst hat keins).
 - Schutz vor Rollback (signierter Stand je Tresor, auch Mitgliederliste und Schlüsselversion).
-- Prüfcode auch für den ersten Aussteller eines Zugangs (heute Vertrauen beim ersten Mal).
+- Prüfcode auch für den ersten Aussteller eines Zugangs und für Admin-Schlüssel (heute Vertrauen beim ersten Mal).
+- Benachrichtigung per Mail, wenn ein Schlüssel auf Bestätigung wartet (heute nur in der App).
 - Anhänge (Etappe 4) müssen beim Schlüsselwechsel mit umgeschlüsselt werden.

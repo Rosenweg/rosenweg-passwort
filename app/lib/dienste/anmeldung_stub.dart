@@ -13,4 +13,8 @@ class _Fehlt implements Anmeldung {
   Future<String?> zugangsToken() async => null;
   @override
   void abmelden() {}
+  @override
+  Future<void> frischAnmelden({required String nonce, required String auftrag}) => anmelden();
+  @override
+  ({String auftrag, String idToken})? frischeAnmeldungAbholen() => null;
 }

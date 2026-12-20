@@ -111,7 +111,7 @@ function abgleicher({ pool, klient, protokoll, log = console }) {
     if (!weg.length) return;
     const { rows } = await pool.query(
       `SELECT m.tresor_id, m.konto_id FROM mitglied m JOIN tresor t ON t.id = m.tresor_id
-        WHERE t.art <> 'persoenlich' AND m.konto_id = ANY($1::uuid[])`, [weg]);
+        WHERE t.art NOT IN ('persoenlich', 'verwaltet') AND m.konto_id = ANY($1::uuid[])`, [weg]); // verwaltete: Tresor-Dienst
     for (const r of rows) {
       await transaktion(pool, async (db) => {
         const t = await tresorSperren(db, r.tresor_id);

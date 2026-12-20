@@ -11,6 +11,7 @@ const { transaktion, protokollieren: protokoll } = require('./db');
 const P = require('./pruefen');
 const { middleware } = require('./auth');
 const gruppen = require('./gruppen');
+const dienst = require('./dienst');
 
 const b64 = (b) => (b ? Buffer.from(b).toString('base64') : null);
 
@@ -77,7 +78,12 @@ function erstellen({ pool, config, pruefen, abgleich = null, protokollFehler = c
   });
 
   // ───── ab hier angemeldet ─────
-  api.use(middleware(pruefen));
+  api.use(middleware(pruefen, { dienstTokenSha256: config.dienstTokenSha256 }));
+  // Der Tresor-Dienst darf nur wenige Endpunkte benutzen (kein eigener Tresor, keine Einträge schreiben).
+  api.use((req, res, next) => {
+    if (!req.nutzer.dienst || dienst.erlaubtFuerDienst(req.method, req.path)) return next();
+    res.status(403).json({ fehler: 'nicht_fuer_dienst' });
+  });
 
   const asynchron = (fn) => (req, res, next) => fn(req, res, next).catch(next);
 
@@ -131,8 +137,11 @@ function erstellen({ pool, config, pruefen, abgleich = null, protokollFehler = c
       await pool.query('UPDATE konto SET name = $2 WHERE id = $1', [k.id, req.nutzer.name]);
       k.name = req.nutzer.name;
     }
+    const admin = await istAdmin(req);
+    let offen = 0;
+    if (admin) ({ rows: [{ offen }] } = await pool.query('SELECT count(*)::int AS offen FROM bestaetigung WHERE bestaetigt IS NULL AND widerrufen IS NULL'));
     res.json({
-      nutzer: { name: req.nutzer.name, email: req.nutzer.email, admin: await istAdmin(req) },
+      nutzer: { name: req.nutzer.name, email: req.nutzer.email, admin, ...(admin ? { offeneBestaetigungen: offen } : {}) },
       konto: k ? kontoJson(k) : null,
       geraete: geraete.map(geraetJson),
     });
@@ -299,10 +308,20 @@ function erstellen({ pool, config, pruefen, abgleich = null, protokollFehler = c
 
   api.get('/konten/:id/schluessel', asynchron(async (req, res) => {
     const id = P.uuid(req.params.id, 'id');
-    const { rows } = await pool.query('SELECT id, name, box_public, sign_public, schluessel_signatur FROM konto WHERE id = $1', [id]);
+    const { rows } = await pool.query(
+      `SELECT k.id, k.name, k.art, k.box_public, k.sign_public, k.schluessel_signatur, k.ersetzt_durch,
+              b.zweck, b.bestaetigt_von, b.signatur AS b_signatur, b.bestaetigt, b.widerrufen
+         FROM konto k LEFT JOIN bestaetigung b ON b.konto_id = k.id WHERE k.id = $1`, [id]);
     if (!rows[0]) return res.status(404).json({ fehler: 'unbekannt' });
     const k = rows[0];
-    res.json({ id: k.id, name: k.name, boxPublic: b64(k.box_public), signPublic: b64(k.sign_public), signatur: b64(k.schluessel_signatur) });
+    res.json({
+      id: k.id, name: k.name, art: k.art, boxPublic: b64(k.box_public), signPublic: b64(k.sign_public), signatur: b64(k.schluessel_signatur),
+      ersetzt: k.ersetzt_durch !== null,
+      // Bestätigung durch einen Admin (Tresor-Dienst, geänderte Mitgliedsschlüssel); die App prüft die Signatur selbst.
+      bestaetigung: k.zweck ? {
+        zweck: k.zweck, vonKonto: k.bestaetigt_von, signatur: b64(k.b_signatur), bestaetigt: k.bestaetigt, widerrufen: k.widerrufen,
+      } : null,
+    });
   }));
 
   // ───── Geräte ─────
@@ -352,7 +371,8 @@ function erstellen({ pool, config, pruefen, abgleich = null, protokollFehler = c
               (SELECT count(*)::int FROM mitglied w WHERE w.tresor_id = t.id AND w.status = 'ausstehend') AS wartend,
               (SELECT count(*)::int FROM mitglied v WHERE v.tresor_id = t.id AND v.status = 'aktiv' AND v.rolle = 'verwalten') AS verwalter,
               (SELECT count(*)::int FROM mitglied a WHERE a.tresor_id = t.id) AS mitglieder,
-              EXISTS (SELECT 1 FROM tresor_entfernt e WHERE e.tresor_id = t.id) AS wechsel_noetig
+              EXISTS (SELECT 1 FROM tresor_entfernt e WHERE e.tresor_id = t.id) AS wechsel_noetig,
+              EXISTS (SELECT 1 FROM bestaetigung b WHERE b.konto_id = m.konto_id AND b.zweck = 'konto' AND b.bestaetigt IS NULL) AS wartet_auf_admin
          FROM mitglied m JOIN tresor t ON t.id = m.tresor_id
         WHERE m.konto_id = $1 ORDER BY t.art <> 'persoenlich', t.erstellt`,
       [k.id],
@@ -366,6 +386,8 @@ function erstellen({ pool, config, pruefen, abgleich = null, protokollFehler = c
         adGruppe: r.ad_gruppe,
         rolle: r.rolle,
         status: r.status,
+        // Verwaltete Tresore: wartet die Person auf den Dienst oder auf die Bestätigung eines Admins?
+        ...(r.art === 'verwaltet' && r.status !== 'aktiv' ? { wartetAuf: r.wartet_auf_admin ? 'admin' : 'dienst' } : {}),
         // Nur für aktive Mitglieder: wer wartet, wie viele verwalten, Schlüsselwechsel offen?
         ...(r.status === 'aktiv' ? { wartend: r.wartend, verwalter: r.verwalter, mitglieder: r.mitglieder, wechselNoetig: r.wechsel_noetig } : {}),
         zugang: r.status === 'aktiv'
@@ -517,7 +539,25 @@ function erstellen({ pool, config, pruefen, abgleich = null, protokollFehler = c
     });
   }));
 
+  // ───── Hinweise an mich (z. B. «diese Passwörter ändern») ─────
+  api.get('/hinweise', asynchron(async (req, res) => {
+    const k = await mussKonto(req, res);
+    if (!k) return;
+    const { rows } = await pool.query('SELECT id, tresor_id, art, details, erstellt FROM hinweis WHERE konto_id = $1 ORDER BY id', [k.id]);
+    res.json({ hinweise: rows.map((h) => ({ id: Number(h.id), tresorId: h.tresor_id, art: h.art, details: h.details, erstellt: h.erstellt })) });
+  }));
+
+  api.delete('/hinweise/:id', asynchron(async (req, res) => {
+    const k = await mussKonto(req, res);
+    if (!k) return;
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id < 1) throw new P.EingabeFehler('id');
+    const r = await pool.query('DELETE FROM hinweis WHERE id = $1 AND konto_id = $2', [id, k.id]);
+    res.status(r.rowCount ? 200 : 404).json({ ok: r.rowCount === 1 });
+  }));
+
   gruppen.einbinden(api, { pool, asynchron, mussKonto, protokoll, istAdmin, abgleich, b64 });
+  dienst.einbinden(api, { pool, asynchron, mussKonto, protokoll, istAdmin, b64, config, pruefen });
 
   api.use((req, res) => res.status(404).json({ fehler: 'unbekannt' }));
 

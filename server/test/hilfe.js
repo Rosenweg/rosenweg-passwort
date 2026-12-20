@@ -9,6 +9,8 @@ const crypto = require('node:crypto');
 
 const ISSUER = 'https://authentik.test/application/o/passwort/';
 
+const DIENST_TOKEN = 'dienst-geheimnis-fuer-tests-0123456789abcdef';
+
 async function umgebung({ authentik = null } = {}) {
   const { default: EmbeddedPostgres } = await import('embedded-postgres');
   const { generateKeyPair, exportJWK, createLocalJWKSet, SignJWT } = await import('jose');
@@ -25,6 +27,7 @@ async function umgebung({ authentik = null } = {}) {
     OIDC_ISSUER: ISSUER,
     OIDC_CLIENT_ID: 'passwort',
     WEB_VERZEICHNIS: '',
+    TRESOR_DIENST_TOKEN_SHA256: crypto.createHash('sha256').update(DIENST_TOKEN).digest('hex'),
   });
   const pool = db.pool(config.datenbank);
   await db.migrieren(pool);
@@ -38,6 +41,14 @@ async function umgebung({ authentik = null } = {}) {
     return new SignJWT({ name, email: `${sub}@test`, azp: aud, ...(gruppen ? { groups: gruppen } : {}) })
       .setProtectedHeader({ alg: 'RS256', kid: 'test' })
       .setIssuer(iss).setAudience(aud).setSubject(sub).setIssuedAt().setExpirationTime(ablauf)
+      .sign(privateKey);
+  }
+
+  /** ID-Token einer (frischen) Anmeldung, wie authentik es mit nonce und auth_time ausstellt. */
+  async function idToken(sub, { nonce, authTime = Math.floor(Date.now() / 1000), aud = 'passwort' } = {}) {
+    return new SignJWT({ nonce, auth_time: authTime })
+      .setProtectedHeader({ alg: 'RS256', kid: 'test' })
+      .setIssuer(ISSUER).setAudience(aud).setSubject(sub).setIssuedAt().setExpirationTime('5m')
       .sign(privateKey);
   }
 
@@ -78,7 +89,10 @@ async function umgebung({ authentik = null } = {}) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 
-  return { basis, pool, token, als, ende, config, abgleich };
+  /** Client des Tresor-Dienstes (eigenes Geheimnis statt authentik). */
+  const dienstApi = (geheimnis = DIENST_TOKEN) => require('../lib/tresordienst').apiKlient({ basis, token: geheimnis });
+
+  return { basis, pool, token, idToken, als, dienstApi, ende, config, abgleich };
 }
 
 const uuid = () => crypto.randomUUID();

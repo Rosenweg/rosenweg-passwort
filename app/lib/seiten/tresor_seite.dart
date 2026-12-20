@@ -9,6 +9,7 @@ import '../werkzeuge.dart';
 import 'eintrag_seite.dart';
 import 'einstellungen.dart';
 import 'gruppen_dialoge.dart';
+import 'dienst_seite.dart';
 import 'mitglieder_seite.dart';
 
 class TresorSeite extends StatefulWidget {
@@ -52,7 +53,9 @@ class _TresorSeiteState extends State<TresorSeite> {
           content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (t.problem != null)
               Hinweis(t.problem!, art: HinweisArt.fehler)
-            else ...[
+            else if (t.verwaltet) ...[
+              Text('${t.artText}. ${t.wartetText}'),
+            ] else ...[
               const Text('Dieser Tresor wartet auf Freischaltung. Sobald ein Mitglied mit Zugriff Rosenweg Passwort öffnet, '
                   'wird er für dich freigeschaltet. Das Mitglied vergleicht dabei deinen Prüfcode:'),
               const SizedBox(height: 12),
@@ -93,19 +96,25 @@ class _TresorSeiteState extends State<TresorSeite> {
         for (final t in d.tresore)
           ListTile(
             key: Key('tresor-${t.id}'),
-            leading: Icon(switch (t.art) { 'persoenlich' => Icons.person_outline, 'ad' => Icons.domain, _ => Icons.group_outlined }),
+            leading: Icon(switch (t.art) {
+              'persoenlich' => Icons.person_outline,
+              'ad' || 'verwaltet' => Icons.domain,
+              _ => Icons.group_outlined,
+            }),
             title: Text(t.anzeigeName),
             subtitle: t.problem != null
                 ? const Text('lässt sich nicht öffnen')
                 : t.aktiv
                 ? Text(t.persoenlich ? 'nur du' : '${t.artText} · ${t.rolle.text}')
-                : const Text('wartet auf Freischaltung'),
+                : Text(t.verwaltet
+                    ? (t.wartetAuf == 'admin' ? 'wartet auf Bestätigung durch einen Admin' : 'wartet auf den Tresor-Dienst')
+                    : 'wartet auf Freischaltung'),
             selected: t.id == d.tresorId,
             trailing: t.problem != null
                 ? const Icon(Icons.error_outline)
                 : !t.aktiv
                 ? const Icon(Icons.hourglass_empty)
-                : (t.wartend > 0 && t.rolle.darfFreischalten)
+                : (t.wartend > 0 && t.rolle.darfFreischalten && !t.verwaltet)
                 ? Badge(label: Text('${t.wartend}'))
                 : null,
             onTap: () => _waehlen(t),
@@ -121,6 +130,28 @@ class _TresorSeiteState extends State<TresorSeite> {
               await tresorAnlegenDialog(context, d);
             },
           ),
+          ListTile(
+            key: const Key('verwaltet-neu'),
+            leading: const Icon(Icons.domain_add),
+            title: const Text('Verwalteten AD-Tresor anlegen'),
+            onTap: () async {
+              Navigator.pop(context);
+              if (await verwaltetAnlegenDialog(context, d) && mounted) {
+                zeigeMeldung(context, 'Angelegt. Der Tresor-Dienst richtet ihn ein und gibt den Mitgliedern Zugang.');
+              }
+            },
+          ),
+          ListTile(
+            key: const Key('tresor-dienst'),
+            leading: const Icon(Icons.smart_toy_outlined),
+            title: const Text('Tresor-Dienst'),
+            trailing: d.offeneBestaetigungen > 0 ? Badge(label: Text('${d.offeneBestaetigungen}')) : null,
+            onTap: () async {
+              Navigator.pop(context);
+              await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => DienstSeite(dienst: d)));
+              if (mounted) setState(() {});
+            },
+          ),
         ],
       ]),
     ),
@@ -129,10 +160,40 @@ class _TresorSeiteState extends State<TresorSeite> {
   /// Hinweise oben: Wartende freischalten, Passwörter ändern, eigene Wartezeit, Verwalter.
   List<Widget> _hinweise() {
     final a = d.aktiver;
-    final eigeneWarten = d.tresore.where((t) => !t.aktiv).length;
+    final eigeneWarten = d.tresore.where((t) => !t.aktiv && !t.verwaltet).length;
+    final wartenAufAdmin = d.tresore.where((t) => !t.aktiv && t.wartetAuf == 'admin').toList();
     final warnung = a == null ? null : verwalterWarnung(a);
     Widget abstand(Widget w) => Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 0), child: w);
     return [
+      if (d.dienstMeldung != null)
+        abstand(WarnKarte(
+          art: HinweisArt.info,
+          symbol: Icons.verified_user_outlined,
+          titel: 'Tresor-Dienst',
+          text: d.dienstMeldung!,
+          aktion: TextButton(key: const Key('dienst-meldung-ok'), onPressed: d.dienstMeldungGesehen, child: const Text('OK')),
+        )),
+      if (d.admin && d.offeneBestaetigungen > 0)
+        abstand(WarnKarte(
+          art: HinweisArt.info,
+          symbol: Icons.verified_user_outlined,
+          titel: d.offeneBestaetigungen == 1 ? '1 Schlüssel wartet auf Bestätigung' : '${d.offeneBestaetigungen} Schlüssel warten auf Bestätigung',
+          text: 'Der Tresor-Dienst braucht die Bestätigung eines Admins (eigener Dienstschlüssel oder geänderter Schlüssel einer Person).',
+          aktion: FilledButton(
+            key: const Key('bestaetigungen-oeffnen'),
+            onPressed: () async {
+              await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => DienstSeite(dienst: d)));
+              if (mounted) setState(() {});
+            },
+            child: const Text('Ansehen'),
+          ),
+        )),
+      if (wartenAufAdmin.isNotEmpty)
+        abstand(Hinweis(
+          'Dein Schlüssel hat sich geändert (Konto zurückgesetzt). Ein Admin muss ihn bestätigen, bevor du wieder Zugang zu '
+          '${wartenAufAdmin.map((t) => '«${t.adGruppe}»').join(', ')} bekommst. Warst du das nicht, melde dich sofort bei der Technik.',
+          art: HinweisArt.warnung,
+        )),
       if (d.wartende.isNotEmpty)
         abstand(WarnKarte(
           art: HinweisArt.info,
@@ -185,7 +246,7 @@ class _TresorSeiteState extends State<TresorSeite> {
               key: const Key('mitglieder'),
               tooltip: 'Mitglieder',
               icon: Badge(
-                isLabelVisible: a.wartend > 0 && a.rolle.darfFreischalten,
+                isLabelVisible: a.wartend > 0 && a.rolle.darfFreischalten && !a.verwaltet,
                 label: Text('${a.wartend}'),
                 child: const Icon(Icons.group_outlined),
               ),

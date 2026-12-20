@@ -1,0 +1,33 @@
+# Rosenweg Tresor-Dienst im eigenen LXC: /opt/tresor-dienst/compose.yml
+# Werte in /opt/tresor-dienst/.env (Modus 0600, Vorlage env.beispiel).
+# Schlüssel in /opt/tresor-dienst/daten/dienst-schluessel.json (0600, gehört uid 1000).
+# Einrichten:   docker compose run --rm tresor-dienst node tresor-dienst.js einrichten
+# Prüfcode:     docker compose run --rm tresor-dienst node tresor-dienst.js pruefcode
+# Update:       docker compose pull && docker compose up -d
+services:
+  tresor-dienst:
+    # Dasselbe Image wie der Passwort-Server, anderer Befehl.
+    image: ghcr.io/rosenweg/rosenweg-passwort:${PASSWORT_TAG:-latest}
+    command: ["node", "tresor-dienst.js"]
+    restart: unless-stopped
+    environment:
+      PASSWORT_API_URL: ${PASSWORT_API_URL:-https://passwort.rosenweg4303.ch/api/v1}
+      TRESOR_DIENST_TOKEN: ${TRESOR_DIENST_TOKEN:?TRESOR_DIENST_TOKEN fehlt}
+      # Eigenes authentik-Token, nur lesend (Benutzer, Gruppen) – nicht das des Servers.
+      AUTHENTIK_API_URL: ${AUTHENTIK_API_URL:?AUTHENTIK_API_URL fehlt}
+      AUTHENTIK_API_TOKEN: ${AUTHENTIK_API_TOKEN:?AUTHENTIK_API_TOKEN fehlt}
+      ADMIN_GRUPPEN: ${ADMIN_GRUPPEN:-technik,präsident,praesident}
+      DIENST_SEKUNDEN: ${DIENST_SEKUNDEN:-60}
+      DIENST_DATEN: /daten
+    volumes:
+      - ./daten:/daten
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "node", "tresor-dienst.js", "gesund"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 120s

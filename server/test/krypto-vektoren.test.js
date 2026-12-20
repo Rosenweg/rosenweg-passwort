@@ -105,3 +105,57 @@ test('Etappe 2: Schlüsselwechsel (Eintrag umschlüsseln, Name, Zugang Version 2
   assert.ok(s.crypto_sign_verify_detached(h(w.zugangSignatur), h(w.zugangSignText), k.sign.publicKey));
   assert.equal(hex(s.crypto_box_seal_open(h(w.zugangVersiegelt), k.box.publicKey, k.box.privateKey)), w.zugangInhalt);
 });
+
+// ───── Produktive JS-Krypto des Tresor-Dienstes (lib/krypto.js) gegen dieselben Vektoren ─────
+const KR = require('../lib/krypto');
+
+test('lib/krypto.js: Konto, Prüfcode, Code, Wiederherstellung', async () => {
+  await KR.laden();
+  const k = KR.kontoschluesselAus(h(v.konto.geheimnis));
+  const o = KR.oeffentlich(k, v.konto.kontoId);
+  assert.equal(hex(o.box), v.konto.boxPublic);
+  assert.equal(hex(o.signatur), v.konto.signatur);
+  KR.oeffentlichePruefen(o);
+  assert.equal(KR.pruefcode(o.box, o.sign), v.konto.pruefcode);
+  const w = v.wiederherstellung;
+  assert.equal(KR.codeAus(h(w.codeBytes)), w.code);
+  assert.equal(hex(KR.codeLesen(w.code.toLowerCase().replace(/-/g, ' '))), w.codeBytes);
+  assert.throws(() => KR.codeLesen(w.code.replace(/.$/, (c) => (c === '0' ? '1' : '0'))), KR.KryptoFehler);
+  assert.equal(hex(KR.codeSchluessel(h(w.codeBytes), h(w.salz), w)), w.schluessel);
+  const zurueck = KR.wiederherstellen({ salz: h(w.salz), ops: w.ops, mem: w.mem, umschlag: h(w.umschlag) }, v.konto.kontoId, w.code);
+  assert.equal(hex(zurueck.geheimnis), v.konto.geheimnis);
+  assert.throws(() => KR.wiederherstellen({ salz: h(w.salz), ops: w.ops, mem: w.mem, umschlag: h(w.umschlag) }, v.tresor.tresorId, w.code), /passt nicht/);
+});
+
+test('lib/krypto.js: Zugang, Name, Umschlüsseln, Ablage, Dienst-Bestätigung', async () => {
+  await KR.laden();
+  const k = KR.kontoschluesselAus(h(v.konto.geheimnis));
+  const o = KR.oeffentlich(k, v.konto.kontoId);
+  const t = v.tresor;
+  const schl = KR.zugangOeffnen({ versiegelt: h(v.zugang.versiegelt), signatur: h(v.zugang.signatur), tresorId: t.tresorId, version: 1, ich: k, meinKonto: v.konto.kontoId, signierer: o });
+  assert.equal(hex(schl), t.schluessel);
+  assert.throws(() => KR.zugangOeffnen({ versiegelt: h(v.zugang.versiegelt), signatur: h(v.zugang.signatur), tresorId: t.tresorId, version: 2, ich: k, meinKonto: v.konto.kontoId, signierer: o }), KR.KryptoFehler);
+  assert.equal(KR.tresornameEntschluesseln(h(t.schluessel), t.tresorId, 1, h(t.nameUmschlag)), t.name);
+  const w = v.wechsel;
+  const um = KR.eintragUmschluesseln({ tresorId: t.tresorId, eintragId: t.eintragId, alt: h(t.schluessel), altVersion: 1, neu: h(w.neuerSchluessel), neuVersion: 2, umschlag: h(t.eintragUmschlag) });
+  const roh = KR.entschluesseln(h(w.neuerSchluessel), um, Buffer.from(w.eintragAad));
+  const s = await K.sodium();
+  assert.equal(Buffer.from(s.unpad(roh, 256)).toString(), t.eintragKlartext);
+  // eigener Zugang mit neuer Version und Rundreise
+  const z = KR.zugangErstellen({ tresorId: t.tresorId, version: 2, schluessel: h(w.neuerSchluessel), fuer: o, von: k });
+  assert.equal(hex(KR.zugangOeffnen({ ...z, tresorId: t.tresorId, version: 2, ich: k, meinKonto: v.konto.kontoId, signierer: o })), w.neuerSchluessel);
+  const a = v.ablage;
+  assert.equal(hex(KR.ablageSchluessel(k)), a.schluessel);
+  assert.equal(JSON.stringify(KR.ablageEntschluesseln(k, v.konto.kontoId, 1, h(a.umschlag))), a.klartext);
+  const neu = KR.ablageVerschluesseln(k, v.konto.kontoId, 5, { a: 1 });
+  assert.deepEqual(KR.ablageEntschluesseln(k, v.konto.kontoId, 5, neu), { a: 1 });
+  assert.throws(() => KR.ablageEntschluesseln(k, v.konto.kontoId, 4, neu), KR.KryptoFehler);
+  const d = v.dienst;
+  const dk = KR.kontoschluesselAus(h(d.geheimnis));
+  const dOeff = KR.oeffentlich(dk, d.kontoId);
+  assert.equal(hex(dOeff.signatur), d.signatur);
+  assert.equal(hex(KR.schluesselBestaetigen(k, v.konto.kontoId, dOeff)), d.bestaetigung);
+  assert.ok(KR.bestaetigungPruefen(o, dOeff, h(d.bestaetigung)));
+  assert.ok(!KR.bestaetigungPruefen(o, dOeff, h(d.bestaetigung), KR.ZWECK_KONTO));
+  assert.ok(!KR.bestaetigungPruefen({ ...o, kontoId: d.kontoId }, dOeff, h(d.bestaetigung)));
+});

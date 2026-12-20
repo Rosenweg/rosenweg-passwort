@@ -37,13 +37,22 @@ class WebAnmeldung implements Anmeldung {
     return _discovery = jsonDecode(r.body) as Map<String, dynamic>;
   }
 
+  ({String auftrag, String idToken})? _frisch;
+
   @override
-  Future<void> anmelden() async {
+  Future<void> anmelden() => _weiter();
+
+  @override
+  Future<void> frischAnmelden({required String nonce, required String auftrag}) => _weiter(nonce: nonce, auftrag: auftrag);
+
+  /// prompt=login und max_age=0: authentik fragt sicher nochmals nach dem
+  /// Passwort, auth_time im ID-Token ist jetzt (der Server prüft das).
+  Future<void> _weiter({String? nonce, String? auftrag}) async {
     final d = await _entdecken();
     final verifier = _b64url(_zufall(32));
     final state = _b64url(_zufall(16));
     final challenge = _b64url(sha256.convert(ascii.encode(verifier)).bytes);
-    web.window.sessionStorage.setItem(_speicher, jsonEncode({'v': verifier, 's': state}));
+    web.window.sessionStorage.setItem(_speicher, jsonEncode({'v': verifier, 's': state, 'n': ?nonce, 'a': ?auftrag}));
     final ziel = Uri.parse(d['authorization_endpoint'] as String).replace(queryParameters: {
       'response_type': 'code',
       'client_id': e.clientId,
@@ -52,8 +61,16 @@ class WebAnmeldung implements Anmeldung {
       'state': state,
       'code_challenge': challenge,
       'code_challenge_method': 'S256',
+      if (nonce != null) ...{'nonce': nonce, 'prompt': 'login', 'max_age': '0'},
     });
     web.window.location.assign(ziel.toString());
+  }
+
+  @override
+  ({String auftrag, String idToken})? frischeAnmeldungAbholen() {
+    final f = _frisch;
+    _frisch = null;
+    return f;
   }
 
   @override
@@ -74,11 +91,11 @@ class WebAnmeldung implements Anmeldung {
       'redirect_uri': _ruecksprung,
       'client_id': e.clientId,
       'code_verifier': m['v'] as String,
-    });
+    }, frisch: m['a'] as String?);
     return true;
   }
 
-  Future<void> _token(Map<String, String> form) async {
+  Future<void> _token(Map<String, String> form, {String? frisch}) async {
     final d = await _entdecken();
     final r = await _http.post(Uri.parse(d['token_endpoint'] as String), body: form);
     if (r.statusCode != 200) {
@@ -87,6 +104,8 @@ class WebAnmeldung implements Anmeldung {
     }
     final j = jsonDecode(r.body) as Map<String, dynamic>;
     _access = j['access_token'] as String;
+    final id = j['id_token'] as String?;
+    if (frisch != null && id != null) _frisch = (auftrag: frisch, idToken: id);
     _refresh = (j['refresh_token'] as String?) ?? _refresh;
     final s = (j['expires_in'] as num?)?.toInt() ?? 300;
     _ablauf = DateTime.now().add(Duration(seconds: s));
@@ -109,5 +128,6 @@ class WebAnmeldung implements Anmeldung {
   @override
   void abmelden() {
     _access = _refresh = null;
+    _frisch = null;
   }
 }

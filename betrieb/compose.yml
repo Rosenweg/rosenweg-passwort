@@ -19,6 +19,9 @@ services:
       AUTHENTIK_API_TOKEN: ${AUTHENTIK_API_TOKEN:-}
       ABGLEICH_MINUTEN: ${ABGLEICH_MINUTEN:-15}
       ADMIN_GRUPPEN: ${ADMIN_GRUPPEN:-technik,präsident,praesident}
+      # Tresor-Dienst (verwaltete AD-Tresore): nur SHA-256 seines Geheimnisses. Leer = kein Dienst.
+      TRESOR_DIENST_TOKEN_SHA256: ${TRESOR_DIENST_TOKEN_SHA256:-}
+      BESTAETIGUNG_FRISCH_S: ${BESTAETIGUNG_FRISCH_S:-600}
       # edge-traefik (CT 245). 100.64.0.0/10 ist CGNAT, nicht "uniquelocal".
       TRUST_PROXY: ${TRUST_PROXY:-100.64.2.40}
     ports:

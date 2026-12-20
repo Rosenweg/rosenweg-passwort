@@ -478,6 +478,45 @@ class Krypto {
     }
   }
 
+  // ───────────────────────── Tresor-Dienst ─────────────────────────
+  //
+  // Verwaltete AD-Tresore: Den Tresorschlüssel hält ein eigener Dienst mit
+  // eigenem Kontoschlüssel. Ein Admin bestätigt dessen öffentliche Schlüssel
+  // einmal mit seinem Kontoschlüssel. Die Apps nehmen Zugänge vom Dienst nur
+  // an, wenn diese Bestätigung von einem Admin stammt, dem sie vertrauen.
+  // Text: 'rwpw1|<zweck>|<bestätigtes Konto>|<Admin-Konto>' ‖ box ‖ sign.
+
+  // Dieselbe Bestätigung braucht es, wenn sich der Kontoschlüssel eines
+  // Mitglieds ändert, dem der Dienst schon einmal Zugang gegeben hat (Konto
+  // zurückgesetzt): Zweck 'kontoschluessel-bestaetigt'.
+
+  static const zweckDienst = 'dienstschluessel';
+  static const zweckKonto = 'kontoschluessel-bestaetigt';
+
+  Uint8List _bestaetigungText(String zweck, String konto, String adminKonto, Uint8List box, Uint8List sign) {
+    if (zweck != zweckDienst && zweck != zweckKonto) throw KryptoFehler('Unbekannter Zweck');
+    return signText(zweck, [konto, adminKonto], [box, sign]);
+  }
+
+  /// Ein Admin bestätigt öffentliche Schlüssel (des Dienstes oder eines Mitglieds).
+  Uint8List schluesselBestaetigen(Kontoschluessel admin, String adminKonto, OeffentlicheSchluessel o, {String zweck = zweckDienst}) {
+    oeffentlichePruefen(o);
+    return sodium.crypto.sign.detached(
+      message: _bestaetigungText(zweck, o.kontoId, adminKonto, o.box, o.sign),
+      secretKey: admin.sign.secretKey,
+    );
+  }
+
+  /// Stimmt die Bestätigung dieser Schlüssel durch dieses Admin-Konto?
+  bool bestaetigungPruefen(OeffentlicheSchluessel admin, OeffentlicheSchluessel o, Uint8List signatur, {String zweck = zweckDienst}) {
+    if (signatur.length != 64 || admin.sign.length != 32) return false;
+    return sodium.crypto.sign.verifyDetached(
+      message: _bestaetigungText(zweck, o.kontoId, admin.kontoId, o.box, o.sign),
+      signature: signatur,
+      publicKey: admin.sign,
+    );
+  }
+
   // ───────────────────────── Einträge ─────────────────────────
   //
   // Alle Felder eines Eintrags als ein JSON-Paket, auf 256 Bytes aufgefüllt

@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Verwaltete AD-Tresore aus Sicht der App: Kette Admin → Dienstschlüssel,
+// Bestätigen mit frischer Anmeldung, Widerruf, geänderter Admin-Schlüssel,
+// neuer Dienstschlüssel, «diese Passwörter ändern» nach einem Wechsel durch
+// den Dienst. Der Tresor-Dienst selbst wird hier im Test nachgespielt.
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:passwort_krypto/passwort_krypto.dart';
+import 'package:rosenweg_passwort/dienste/anmeldung.dart';
+import 'package:rosenweg_passwort/dienste/gruppen.dart';
+import 'package:rosenweg_passwort/dienste/passkey.dart';
+import 'package:rosenweg_passwort/dienste/tresor_dienst.dart';
+import 'package:sodium/sodium_sumo.dart';
+
+import 'fake_server.dart';
+
+const schnell = Argon2Parameter(ops: 1, mem: 8 * 1024 * 1024);
+
+/// Anmeldung ohne Browser: merkt sich die frische Anmeldung und liefert sie
+/// nach einem «Seitenwechsel» (starten) wieder.
+class FakeAnmeldung implements Anmeldung {
+  String? nonce;
+  String? _auftrag;
+  bool zurueck = false;
+
+  @override
+  Future<bool> beimStart() async => true;
+  @override
+  Future<void> anmelden() async {}
+  @override
+  Future<String?> zugangsToken() async => 't';
+  @override
+  void abmelden() {}
+  @override
+  Future<void> frischAnmelden({required String nonce, required String auftrag}) async {
+    this.nonce = nonce;
+    _auftrag = auftrag;
+  }
+
+  @override
+  ({String auftrag, String idToken})? frischeAnmeldungAbholen() {
+    if (!zurueck || _auftrag == null) return null;
+    zurueck = false;
+    return (auftrag: _auftrag!, idToken: 'id-token-$nonce');
+  }
+}
+
+void main() {
+  late SodiumSumo sodium;
+  late Krypto k;
+
+  setUpAll(() async {
+    sodium = await SodiumSumoInit.init();
+    k = Krypto(sodium);
+  });
+
+  group('Kette Admin → Dienst (rein)', () {
+    test('nonce wie beim Server', () {
+      final box = Uint8List(32)..fillRange(0, 32, 1);
+      final sign = Uint8List(32)..fillRange(0, 32, 2);
+      // Wert aus server/lib/dienst.js bestaetigungNonce
+      expect(bestaetigungNonce('5d4c3b2a-1908-4f7e-8d5c-4b3a29180f7e', box, sign), 'eXyV1vqwxcJWs3aUdtkJRnUHD_ncC_UbFIeONykrcjY');
+    });
+
+    test('nur mit gültiger, nicht widerrufener Bestätigung eines bekannten Admins', () {
+      final adminK = k.neueKontoschluessel();
+      final admin = k.oeffentlich(adminK, k.neueId());
+      final dienst = k.oeffentlich(k.neueKontoschluessel(), k.neueId());
+      final sig = k.schluesselBestaetigen(adminK, admin.kontoId, dienst);
+      Map<String, dynamic> j({Object? b, bool ersetzt = false, String art = 'dienst'}) => {'art': art, 'ersetzt': ersetzt, 'bestaetigung': b};
+      Map<String, dynamic> b({String zweck = 'dienst', String? s, Object? widerrufen, String? von}) => {
+        'zweck': zweck, 'vonKonto': von ?? admin.kontoId, 'signatur': s ?? b64(sig), 'bestaetigt': '2026-12-20T10:00:00Z', 'widerrufen': widerrufen,
+      };
+      expect(dienstKetteFehler(k, dienst, j(b: b()), admin), isNull);
+      expect(dienstKetteFehler(k, dienst, j(), admin), contains('keinem Admin'));
+      expect(dienstKetteFehler(k, dienst, j(b: b(widerrufen: 'x')), admin), contains('widerrufen'));
+      expect(dienstKetteFehler(k, dienst, j(b: b(), ersetzt: true), admin), contains('ersetzt'));
+      expect(dienstKetteFehler(k, dienst, j(b: b(), art: 'person'), admin), contains('nicht der Tresor-Dienst'));
+      expect(dienstKetteFehler(k, dienst, j(b: b()), null), contains('nicht bekannt'));
+      // Signatur für den anderen Zweck (geänderter Personenschlüssel) gilt nicht für den Dienst
+      final falsch = k.schluesselBestaetigen(adminK, admin.kontoId, dienst, zweck: Krypto.zweckKonto);
+      expect(dienstKetteFehler(k, dienst, j(b: b(s: b64(falsch))), admin), contains('stimmt nicht'));
+      // anderer Admin (vom Server untergeschoben)
+      final fremd = k.oeffentlich(k.neueKontoschluessel(), admin.kontoId);
+      expect(dienstKetteFehler(k, dienst, j(b: b()), fremd), contains('stimmt nicht'));
+    });
+
+    test('Tresorinfo verwaltet', () {
+      final t = TresorInfo.ausJson({
+        'id': 'v', 'art': 'verwaltet', 'adGruppe': 'technik', 'rolle': 'bearbeiten', 'status': 'aktiv', 'schluesselVersion': 1, 'verwalter': 0,
+      });
+      expect(t.verwaltet, isTrue);
+      expect(t.artText, 'Verwaltet durch Rosenweg (AD-Gruppe technik)');
+      expect(t.zuWenigVerwalter, isFalse, reason: 'keine Verwalter nötig');
+      final w = TresorInfo.ausJson({'id': 'w', 'art': 'verwaltet', 'adGruppe': 'x', 'rolle': 'bearbeiten', 'status': 'ausstehend',
+        'schluesselVersion': 1, 'wartetAuf': 'admin'});
+      expect(w.wartetText, contains('Admin'));
+    });
+  });
+
+  group('TresorDienst mit verwalteten Tresoren', () {
+    late FakeServer server;
+    final anmeldungen = <String, FakeAnmeldung>{};
+
+    Future<(TresorDienst, String)> person(String sub, {bool admin = false}) async {
+      if (admin) server.admins.add(sub);
+      final a = anmeldungen[sub] = FakeAnmeldung();
+      final d = TresorDienst(krypto: k, api: server.als(sub), anmeldung: a, passkeys: Passkeys());
+      await d.kontoLaden();
+      final code = d.einrichtungVorbereiten(parameter: schnell);
+      await d.einrichtungAbschliessen();
+      return (d, code);
+    }
+
+    /// Den Tresor-Dienst nachspielen: eigenes Konto mit Schlüssel.
+    (Kontoschluessel, OeffentlicheSchluessel) dienstKonto() {
+      final ks = k.neueKontoschluessel();
+      final o = k.oeffentlich(ks, k.neueId());
+      server.konten[o.kontoId] = {
+        'id': o.kontoId, 'name': 'Rosenweg Tresor-Dienst', 'art': 'dienst',
+        'boxPublic': b64(o.box), 'signPublic': b64(o.sign), 'signatur': b64(o.signatur),
+      };
+      server.bestaetigungen[o.kontoId] = {'zweck': 'dienst', 'angefragt': '2026-12-20T09:00:00Z'};
+      return (ks, o);
+    }
+
+    void zugangGeben(String tId, Tresorschluessel t, (Kontoschluessel, OeffentlicheSchluessel) dienst, OeffentlicheSchluessel fuer,
+        {String quelle = 'ad', String rolle = 'bearbeiten'}) {
+      final z = k.zugangErstellen(tresor: t, fuer: fuer, von: dienst.$1, vonKonto: dienst.$2.kontoId);
+      server.mitglieder[tId]![fuer.kontoId] = {
+        'rolle': rolle, 'status': 'aktiv', 'quelle': quelle, 'versiegelt': b64(z.versiegelt), 'signatur': b64(z.signatur),
+        'von': dienst.$2.kontoId, 'version': t.version,
+      };
+    }
+
+    OeffentlicheSchluessel oeffentlich(TresorDienst p) {
+      final j = server.konten[p.kontoId]!;
+      return OeffentlicheSchluessel(kontoId: p.kontoId!, box: ausB64(j['boxPublic'] as String), sign: ausB64(j['signPublic'] as String),
+          signatur: ausB64(j['signatur'] as String));
+    }
+
+    setUp(() {
+      server = FakeServer();
+      anmeldungen.clear();
+    });
+
+    test('Bestätigen, Zugang vom Dienst, Widerruf, geänderter Admin, Hinweis nach Wechsel', () async {
+      final (anna, annaCode) = await person('anna', admin: true);
+      final (bert, bertCode) = await person('bert');
+      final dienst = dienstKonto();
+
+      // Anna legt den verwalteten Tresor an; sie wird dadurch nicht Mitglied
+      await anna.verwaltetAnlegen('team');
+      final tId = server.tresore.entries.firstWhere((e) => e.value['art'] == 'verwaltet').key;
+      expect(server.mitglieder[tId]!.keys, [dienst.$2.kontoId]);
+      await expectLater(anna.verwaltetAnlegen('team'), throwsA(predicate((f) => '$f'.contains('gruppe_vergeben'))));
+
+      // Der Dienst richtet ein und gibt Bert Zugang (Dienst noch nicht bestätigt)
+      final t1 = k.neuerTresorschluessel(tId, 1);
+      server.tresore[tId]!['name'] = b64(k.tresornameVerschluesseln(t1, 'team'));
+      zugangGeben(tId, t1, dienst, dienst.$2, quelle: 'dienst', rolle: 'verwalten');
+      zugangGeben(tId, t1, dienst, oeffentlich(bert));
+      await bert.tresoreLaden();
+      final tb = bert.tresore.firstWhere((t) => t.id == tId);
+      expect(tb.problem, contains('keinem Admin'), reason: 'ohne Bestätigung nimmt die App nichts vom Dienst an');
+
+      // Anna bestätigt: Fingerabdruck, frische Anmeldung (Seitenwechsel), Entsperren, Signatur
+      final offen = (await anna.bestaetigungenLaden()).single;
+      expect(offen.dienst && offen.offen, isTrue);
+      expect(anna.offeneBestaetigungen, 1);
+      expect(anna.fingerabdruckVon(offen), k.pruefcodeVon(dienst.$2));
+      await anna.bestaetigenStarten(offen);
+      expect(anmeldungen['anna']!.nonce, bestaetigungNonce(dienst.$2.kontoId, dienst.$2.box, dienst.$2.sign));
+      anna.sperren();
+      anmeldungen['anna']!.zurueck = true;
+      await anna.starten();
+      expect(anna.phase, AppPhase.gesperrt);
+      expect(anna.bestaetigungWartet, isTrue);
+      await anna.mitCodeEntsperren(annaCode);
+      expect(anna.dienstMeldung, contains('bestätigt'));
+      expect(anna.offeneBestaetigungen, 0);
+      final b = server.bestaetigungen[dienst.$2.kontoId]!;
+      expect(b['vonKonto'], anna.kontoId);
+      expect(server.bestaetigt.single.$3, startsWith('id-token-'), reason: 'ID-Token der frischen Anmeldung geht mit');
+      expect(k.bestaetigungPruefen(oeffentlich(anna), dienst.$2, ausB64(b['signatur'] as String)), isTrue);
+      expect(anna.bekannte.stand(k, dienst.$2), SchluesselStand.geprueft);
+
+      // Jetzt öffnet Bert den Tresor; Annas Schlüssel merkt er sich (TOFU)
+      await bert.tresoreLaden();
+      final offenB = bert.tresore.firstWhere((t) => t.id == tId);
+      expect(offenB.problem, isNull);
+      expect(offenB.name, 'team');
+      expect(offenB.artText, 'Verwaltet durch Rosenweg (AD-Gruppe team)');
+      expect(bert.bekannte.stand(k, oeffentlich(anna)), SchluesselStand.gesehen);
+
+      // Wechsel durch den Dienst: Bert bekommt die Liste «diese Passwörter ändern»
+      await bert.tresorWaehlen(tId);
+      await bert.speichern(null, Eintrag(titel: 'Alarmanlage', passwort: '1234'));
+      final eId = bert.eintraege().single.id;
+      final t2 = k.neuerTresorschluessel(tId, 2);
+      final e = server.eintraege[tId]![eId]!;
+      e['umschlag'] = b64(k.eintragUmschluesseln(t1, t2, eId, ausB64(e['umschlag'] as String)));
+      e['schluesselVersion'] = 2;
+      server.tresore[tId]!
+        ..['version'] = 2
+        ..['name'] = b64(k.tresornameVerschluesseln(t2, 'team'));
+      zugangGeben(tId, t2, dienst, dienst.$2, quelle: 'dienst', rolle: 'verwalten');
+      zugangGeben(tId, t2, dienst, oeffentlich(bert));
+      server.hinweisFuer(bert.kontoId!, tId, {'version': 2, 'eintraege': [eId], 'entfernt': ['Person cleo']});
+      await bert.tresoreLaden();
+      await bert.hinweiseLaden();
+      final w = bert.wechsel.single;
+      expect(w.zuAendern.single.$2, 'Alarmanlage');
+      expect(w.entfernte, ['Person cleo']);
+      await bert.hinweiseLaden();
+      expect(bert.wechsel, hasLength(1), reason: 'nicht doppelt');
+      bert.wechselGesehen(w);
+      await Future<void>.delayed(Duration.zero);
+      expect(server.hinweise[bert.kontoId], isEmpty);
+
+      // Eine neue Person kennt Anna noch nicht: TOFU, Tresor geht auf
+      final (dora, _) = await person('dora');
+      zugangGeben(tId, t2, dienst, oeffentlich(dora));
+      await dora.tresoreLaden();
+      expect(dora.tresore.firstWhere((t) => t.id == tId).problem, isNull);
+
+      // Der Server schiebt einen anderen Schlüssel für Annas Konto unter: Bert nimmt nichts mehr an
+      final echt = Map<String, dynamic>.of(server.konten[anna.kontoId]!);
+      final fremd = k.oeffentlich(k.neueKontoschluessel(), anna.kontoId!);
+      server.konten[anna.kontoId!]!.addAll({'boxPublic': b64(fremd.box), 'signPublic': b64(fremd.sign), 'signatur': b64(fremd.signatur)});
+      bert.sperren();
+      await bert.mitCodeEntsperren(bertCode);
+      expect(bert.tresore.firstWhere((t) => t.id == tId).problem, contains('hat sich geändert'));
+      server.konten[anna.kontoId!] = echt;
+
+      // Widerruf: Apps nehmen nichts mehr an
+      await anna.bestaetigungWiderrufen((await anna.bestaetigungenLaden()).single);
+      bert.sperren();
+      await bert.mitCodeEntsperren(bertCode);
+      expect(bert.tresore.firstWhere((t) => t.id == tId).problem, contains('widerrufen'));
+    });
+
+    test('Neuer Dienstschlüssel: Mitglieder schalten ihn nur frei, wenn ein Admin ihn bestätigt hat', () async {
+      final (anna, _) = await person('anna', admin: true);
+      final (bert, _) = await person('bert');
+      final alt = dienstKonto();
+      await anna.verwaltetAnlegen('team');
+      final tId = server.tresore.entries.firstWhere((e) => e.value['art'] == 'verwaltet').key;
+      final t1 = k.neuerTresorschluessel(tId, 1);
+      server.tresore[tId]!['name'] = b64(k.tresornameVerschluesseln(t1, 'team'));
+      zugangGeben(tId, t1, alt, alt.$2, quelle: 'dienst', rolle: 'verwalten');
+      zugangGeben(tId, t1, alt, oeffentlich(bert));
+      // Bestätigung des alten Dienstes direkt (wie oben über die App)
+      final adminK = k.neueKontoschluessel();
+      final admin = k.oeffentlich(adminK, k.neueId());
+      server.konten[admin.kontoId] = {
+        'id': admin.kontoId, 'name': 'Admin Zwei', 'boxPublic': b64(admin.box), 'signPublic': b64(admin.sign), 'signatur': b64(admin.signatur),
+      };
+      server.bestaetigungen[alt.$2.kontoId]!.addAll({
+        'vonKonto': admin.kontoId, 'signatur': b64(k.schluesselBestaetigen(adminK, admin.kontoId, alt.$2)), 'bestaetigt': '2026-12-20T10:00:00Z',
+      });
+      await bert.tresoreLaden();
+      expect(bert.tresore.firstWhere((t) => t.id == tId).problem, isNull);
+
+      // Dienst neu eingerichtet: altes Konto ersetzt und entfernt, neues wartet
+      server.konten[alt.$2.kontoId]!['ersetzt'] = true;
+      server.mitglieder[tId]!.remove(alt.$2.kontoId);
+      final neu = dienstKonto();
+      server.mitglieder[tId]![neu.$2.kontoId] = {'rolle': 'verwalten', 'status': 'ausstehend', 'quelle': 'dienst'};
+      await bert.tresoreLaden();
+      await bert.wartendePruefen();
+      expect(server.mitglieder[tId]![neu.$2.kontoId]!['status'], 'ausstehend', reason: 'noch nicht bestätigt');
+      expect(bert.wartende, isEmpty, reason: 'keine Prüfcode-Frage für verwaltete Tresore');
+
+      server.bestaetigungen[neu.$2.kontoId]!.addAll({
+        'vonKonto': admin.kontoId, 'signatur': b64(k.schluesselBestaetigen(adminK, admin.kontoId, neu.$2)), 'bestaetigt': '2026-12-20T11:00:00Z',
+      });
+      await bert.wartendePruefen();
+      final m = server.mitglieder[tId]![neu.$2.kontoId]!;
+      expect(m['status'], 'aktiv');
+      expect(m['von'], bert.kontoId);
+      final z = k.zugangOeffnen(
+        zugang: TresorZugang(versiegelt: ausB64(m['versiegelt'] as String), signatur: ausB64(m['signatur'] as String), vonKonto: bert.kontoId!),
+        tresorId: tId, version: 1, ich: neu.$1, meinKonto: neu.$2.kontoId, signierer: oeffentlich(bert),
+      );
+      expect(z.version, 1, reason: 'der neue Dienst kann den Tresor öffnen');
+    });
+
+    test('Eigenen Schlüssel bestätigen geht nicht; wer wartet, sieht warum', () async {
+      final (anna, _) = await person('anna', admin: true);
+      final (cleo, _) = await person('cleo', admin: true);
+      dienstKonto();
+      await anna.verwaltetAnlegen('team');
+      final tId = server.tresore.entries.firstWhere((e) => e.value['art'] == 'verwaltet').key;
+      // Der Dienst hat Cleos neuen Schlüssel erkannt und bittet um Bestätigung
+      server.bestaetigungen[cleo.kontoId!] = {'zweck': 'konto', 'grund': 'schluessel_geaendert', 'angefragt': '2026-12-20T12:00:00Z'};
+      server.mitglieder[tId]![cleo.kontoId!] = {'rolle': 'bearbeiten', 'status': 'ausstehend', 'quelle': 'ad'};
+      final eigen = (await cleo.bestaetigungenLaden()).firstWhere((b) => b.kontoId == cleo.kontoId);
+      expect(eigen.selbst, isTrue);
+      expect(cleo.offeneBestaetigungen, 1, reason: 'nur die des Dienstes, nicht die eigene');
+      await expectLater(cleo.bestaetigenStarten(eigen), throwsStateError);
+      await cleo.tresoreLaden();
+      final t = cleo.tresore.firstWhere((t) => t.id == tId);
+      expect(t.wartetAuf, 'admin');
+      expect(t.wartetText, contains('Admin'));
+      // Anna darf; nach der Bestätigung gilt Zweck «Kontoschlüssel»
+      final fuerAnna = (await anna.bestaetigungenLaden()).firstWhere((b) => b.kontoId == cleo.kontoId);
+      expect(fuerAnna.selbst, isFalse);
+      expect(fuerAnna.kryptoZweck, Krypto.zweckKonto);
+    });
+  });
+}

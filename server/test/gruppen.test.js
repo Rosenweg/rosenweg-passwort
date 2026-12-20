@@ -53,10 +53,17 @@ async function tresorAnlegen(admin, { art = 'eigen', adGruppe } = {}) {
   const schl = admin.c.s.randombytes_buf(32);
   const z = admin.c.zugang(id, 1, schl, admin.c.ich);
   const r = await admin.api.post('/tresore', {
-    id, art, adGruppe, name: admin.c.name(id, 1, schl, 'Tresorname-Geheim'), zugang: { versiegelt: z.versiegelt, signatur: z.signatur },
+    id, art: 'eigen', name: admin.c.name(id, 1, schl, 'Tresorname-Geheim'), zugang: { versiegelt: z.versiegelt, signatur: z.signatur },
   });
   assert.equal(r.status, 201, JSON.stringify(r.body));
+  // AD-Tresore aus Etappe 2 lassen sich nicht mehr anlegen (nur noch verwaltet); die alten gibt es aber weiter.
+  if (art === 'ad') await adVerknuepfen(id, adGruppe);
   return { id, schl, version: 1 };
+}
+
+async function adVerknuepfen(id, adGruppe) {
+  await u.pool.query("UPDATE tresor SET art = 'ad', ad_gruppe = $2 WHERE id = $1", [id, adGruppe]);
+  await u.abgleich.tresorAbgleichen(id);
 }
 
 async function hinzufuegen(verwalter, t, wer, rolle = 'bearbeiten') {
@@ -97,8 +104,8 @@ test('Tresor anlegen nur als Admin (Gruppe technik/Präsident), Signatur und Ein
   assert.equal(r.status, 400);
   r = await admin.api.post('/tresore', { ...body, art: 'persoenlich' });
   assert.equal(r.body.feld, 'art');
-  r = await admin.api.post('/tresore', { ...body, art: 'ad' });
-  assert.equal(r.body.feld, 'adGruppe');
+  r = await admin.api.post('/tresore', { ...body, art: 'ad', adGruppe: 'technik' });
+  assert.equal(r.body.fehler, 'ad_nur_verwaltet', 'neue AD-Tresore nur noch verwaltet (Tresor-Dienst)');
   r = await admin.api.post('/tresore', body);
   assert.equal(r.status, 201);
   assert.equal((await admin.api.post('/tresore', body)).status, 409);
@@ -357,7 +364,6 @@ test('AD-Tresor: Abgleich fügt hinzu, entfernt, Ausgetretene, Schutz vor Fehlko
   assert.equal((await anna.api.get('/ad-gruppen')).status, 200, 'anna ist in technik (aus dem Abgleich)');
 
   const t = await tresorAnlegen(admin, { art: 'ad', adGruppe: 'Technik' });
-  await new Promise((ok) => setTimeout(ok, 300)); // Abgleich läuft nach dem Anlegen im Hintergrund
   r = await admin.api.post('/abgleich');
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.hinzu, 0, 'schon beim Anlegen abgeglichen');
@@ -427,10 +433,10 @@ test('AD-Tresor: Abgleich fügt hinzu, entfernt, Ausgetretene, Schutz vor Fehlko
   assert.equal((await ohneClaim.get('/ich')).body.nutzer.admin, true);
   assert.equal((await (await u.als(sub(anna))).get('/ich')).body.nutzer.admin, false);
 
-  // Verknüpfung ändern: nur Admin + Verwalter
+  // Verknüpfen geht nicht mehr (nur verwaltet); alte AD-Tresore lassen sich lösen: nur Admin + Verwalter
   r = await admin.api.put(`/tresore/${e.id}/ad-gruppe`, { adGruppe: 'stweg1-ausschuss' });
-  assert.equal(r.status, 200);
-  await new Promise((ok) => setTimeout(ok, 300)); // Abgleich im Hintergrund
+  assert.equal(r.body.fehler, 'ad_nur_verwaltet');
+  await adVerknuepfen(e.id, 'stweg1-ausschuss');
   r = await admin.api.get(`/tresore/${e.id}/mitglieder`);
   assert.ok(r.body.mitglieder.some((m) => m.kontoId === anna.id && m.quelle === 'ad'));
   assert.equal(r.body.tresor.art, 'ad');
