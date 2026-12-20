@@ -238,7 +238,13 @@ class TresorDienst extends ChangeNotifier {
       anzeigename: nutzerName.isEmpty ? 'Rosenweg' : nutzerName,
       prfSalz: krypto.passkeyPrfSalz,
     );
-    final prf = p.prf ?? (await passkeys.prfHolen(credentialIds: [p.credentialId], prfSalz: krypto.passkeyPrfSalz)).$2;
+    Uint8List prf;
+    try {
+      prf = p.prf ?? (await passkeys.prfHolen(credentialIds: [p.credentialId], prfSalz: krypto.passkeyPrfSalz)).$2;
+    } catch (_) {
+      await passkeys.verwerfen(p.credentialId);
+      rethrow;
+    }
     final schl = krypto.passkeySchluessel(prf);
     final gId = krypto.neueId();
     try {

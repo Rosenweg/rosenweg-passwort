@@ -14,4 +14,6 @@ class _Keine implements Passkeys {
   @override
   Future<(Uint8List, Uint8List)> prfHolen({required List<Uint8List> credentialIds, required Uint8List prfSalz}) =>
       throw PasskeyFehler('Passkeys gibt es nur im Browser.');
+  @override
+  Future<void> verwerfen(Uint8List credentialId) async {}
 }
