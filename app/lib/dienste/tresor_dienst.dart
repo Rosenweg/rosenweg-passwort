@@ -103,8 +103,12 @@ class TresorDienst extends ChangeNotifier {
   /// Meldung auf der Entsperren-Seite (z. B. Anmeldung nicht frisch genug).
   String? kontoMeldung;
 
-  /// Nach dem Anlegen der Konto-Hülle: kurzer Hinweis (die Oberfläche zeigt ihn einmal).
-  String? huelleHinweis;
+  /// Nach dem ersten Entsperren in diesem Browser: die Oberfläche fragt
+  /// «Ist das dein persönliches Gerät?» (siehe [persoenlichSetzen]).
+  bool geraetFrage = false;
+
+  /// Antwort dieser Person für diesen Browser (null = noch nicht gefragt).
+  bool? persoenlichesGeraet;
 
   /// Das neue Gerät wartet auf eine Freigabe.
   NeueFreigabe? neueFreigabe;
@@ -433,10 +437,27 @@ class TresorDienst extends ChangeNotifier {
     _huelle = null;
   }
 
-  /// Nach jedem Entsperren: hat dieser Browser noch keine (gültige) Konto-Hülle,
-  /// eine anlegen. Fehler sind nicht schlimm – dann eben ohne.
+  /// Nach jedem Entsperren: Hat dieser Browser noch keine (gültige)
+  /// Konto-Hülle, je nach Antwort auf «Ist das dein persönliches Gerät?»
+  /// eine anlegen (ja), nichts tun (nein) oder fragen (noch keine Antwort).
   Future<void> _huelleSicherstellen() async {
-    if (!geraeteSchluessel.verfuegbar || _konto == null || diesesGeraet != null) return;
+    if (!geraeteSchluessel.verfuegbar || _konto == null) return;
+    persoenlichesGeraet = await geraeteSchluessel.persoenlich(kontoId!);
+    if (diesesGeraet != null || persoenlichesGeraet == false) return;
+    if (persoenlichesGeraet == null) {
+      geraetFrage = true;
+      return notifyListeners();
+    }
+    try {
+      await _huelleAnlegen();
+    } catch (_) {
+      // nicht schlimm – dann eben ohne Hülle (nächstes Mal wieder versuchen)
+    }
+  }
+
+  /// Konto-Hülle für diesen Browser anlegen. Wirft bei Fehlern (der
+  /// Geräteschlüssel wird dann wieder vergessen).
+  Future<void> _huelleAnlegen() async {
     final kId = kontoId!;
     final gId = krypto.neueId();
     final s = krypto.neuerSchluessel();
@@ -455,26 +476,29 @@ class TresorDienst extends ChangeNotifier {
       });
       _huelle = GespeicherteHuelle(kontoId: kId, geraetId: gId);
       geraete = await api.geraete();
-      huelleHinweis = 'Dieses Gerät ist eingerichtet: Ab jetzt entsperrst du hier mit deinem Rosenweg-Konto. '
-          'Auf einem fremden Gerät mach das rückgängig.';
       notifyListeners();
     } catch (_) {
       if (gespeichert && _huelle?.geraetId != gId) await geraeteSchluessel.vergessen();
+      rethrow;
     } finally {
       s.dispose();
     }
   }
 
-  void huelleHinweisGesehen() {
-    huelleHinweis = null;
+  /// Antwort auf «Ist das dein persönliches Gerät?» (oder der Schalter in
+  /// den Einstellungen): ja = Konto-Hülle anlegen, nein = keine Hülle und eine
+  /// vorhandene entfernen. Gilt für diesen Browser und diese Person.
+  Future<void> persoenlichSetzen(bool persoenlich) async {
+    if (!geraeteSchluessel.verfuegbar || kontoId == null) return;
+    await geraeteSchluessel.persoenlichSetzen(kontoId!, persoenlich);
+    persoenlichesGeraet = persoenlich;
+    geraetFrage = false;
     notifyListeners();
-  }
-
-  /// Konto-Hülle dieses Geräts wieder entfernen (z. B. auf einem fremden Gerät).
-  Future<void> huelleEntfernen() async {
-    final g = diesesGeraet;
-    huelleHinweis = null;
-    if (g != null) await geraetEntfernen(g);
+    if (persoenlich) {
+      if (_konto != null && diesesGeraet == null) await _huelleAnlegen();
+    } else if (diesesGeraet case final g?) {
+      await geraetEntfernen(g);
+    }
   }
 
   // ───── Freigabe: neues Gerät ─────
@@ -650,7 +674,14 @@ class TresorDienst extends ChangeNotifier {
 
   Future<void> geraetEntfernen(String id) async {
     await api.geraetEntfernen(id);
-    if (id == _huelle?.geraetId) await _huelleVergessen();
+    if (id == _huelle?.geraetId) {
+      await _huelleVergessen();
+      // Selbst entfernt: nicht beim nächsten Entsperren gleich wieder anlegen.
+      if (kontoId != null && persoenlichesGeraet != false) {
+        await geraeteSchluessel.persoenlichSetzen(kontoId!, false);
+        persoenlichesGeraet = false;
+      }
+    }
     geraete = await api.geraete();
     notifyListeners();
   }
@@ -677,7 +708,7 @@ class TresorDienst extends ChangeNotifier {
     wechsel = [];
     gruppenHinweis = null;
     dienstMeldung = null;
-    huelleHinweis = null;
+    geraetFrage = false;
     freigabeAnfragen = [];
     _antworten.clear();
     bekannte = BekannteSchluessel();

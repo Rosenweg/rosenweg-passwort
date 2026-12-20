@@ -44,5 +44,13 @@ abstract class GeraeteSchluessel {
   /// Schlüssel löschen (Gerät entfernt oder Hülle ungültig).
   Future<void> vergessen();
 
+  /// Hat diese Person (Konto) in diesem Browser gesagt, ob es ihr persönliches
+  /// Gerät ist? null = noch nicht gefragt. Nur auf persönlichen Geräten legt
+  /// die App eine Konto-Hülle an.
+  Future<bool?> persoenlich(String kontoId);
+
+  /// Antwort auf «Ist das dein persönliches Gerät?» für diesen Browser merken.
+  Future<void> persoenlichSetzen(String kontoId, bool wert);
+
   factory GeraeteSchluessel() => plattform.erstellen();
 }

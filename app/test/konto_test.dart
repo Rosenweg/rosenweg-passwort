@@ -62,10 +62,19 @@ class TestAnmeldung implements Anmeldung {
 /// Geräteschlüssel im Speicher statt WebCrypto/IndexedDB (gleiche Rolle:
 /// der Schlüssel verlässt dieses Objekt nie).
 class TestGeraeteSchluessel implements GeraeteSchluessel {
-  TestGeraeteSchluessel(this.k);
+  TestGeraeteSchluessel(this.k, {this.vorgabe});
   final Krypto k;
   SecureKey? _schluessel;
   GespeicherteHuelle? _huelle;
+
+  /// Antwort auf «persönliches Gerät?» für Konten ohne eigene Antwort (null = fragen).
+  final bool? vorgabe;
+  final Map<String, bool> antworten = {};
+
+  @override
+  Future<bool?> persoenlich(String kontoId) async => antworten[kontoId] ?? vorgabe;
+  @override
+  Future<void> persoenlichSetzen(String kontoId, bool wert) async => antworten[kontoId] = wert;
 
   @override
   bool get verfuegbar => true;
@@ -110,9 +119,10 @@ void main() {
   setUp(() => server = FakeServer());
 
   /// Ein Browser einer Person (eigener Geräteschlüssel, eigene Anmeldung).
-  ({TresorDienst d, TestAnmeldung a, TestGeraeteSchluessel g}) browser(String sub) {
+  /// [persoenlich]: schon beantwortet, ob es ein persönliches Gerät ist (null = die App fragt).
+  ({TresorDienst d, TestAnmeldung a, TestGeraeteSchluessel g}) browser(String sub, {bool? persoenlich = true, TestGeraeteSchluessel? g}) {
     final a = TestAnmeldung();
-    final g = TestGeraeteSchluessel(k);
+    g ??= TestGeraeteSchluessel(k, vorgabe: persoenlich);
     final d = TresorDienst(krypto: k, api: server.als(sub), anmeldung: a, passkeys: Passkeys(), geraeteSchluessel: g);
     return (d: d, a: a, g: g);
   }
@@ -142,10 +152,10 @@ void main() {
     final b = browser('stefan');
     final code = await einrichten(b.d);
     expect(b.d.phase, AppPhase.offen);
-    // nach der Einrichtung gleich angelegt, mit kurzem Hinweis
+    // persönliches Gerät: nach der Einrichtung gleich angelegt, ohne Frage
     final gId = b.d.diesesGeraet;
     expect(gId, isNotNull);
-    expect(b.d.huelleHinweis, contains('Rosenweg-Konto'));
+    expect(b.d.geraetFrage, isFalse);
     final g = server.geraete[b.d.kontoId]!.single;
     expect(g['art'], 'konto');
     expect(g['name'], 'Testbrowser');
@@ -227,15 +237,79 @@ void main() {
     expect(b.d.diesesGeraet, isNotNull);
   });
 
-  test('Entfernen in den Einstellungen und «Rückgängig» löschen die Serverhälfte und den Geräteschlüssel', () async {
-    final b = browser('cleo');
-    await einrichten(b.d);
+  test('erstes Entsperren fragt «persönliches Gerät?»: Nein = keine Hülle und nicht nochmals fragen', () async {
+    final b = browser('cleo', persoenlich: null);
+    final code = await einrichten(b.d);
+    expect(b.d.phase, AppPhase.offen);
+    expect(b.d.geraetFrage, isTrue);
+    expect(b.d.persoenlichesGeraet, isNull);
+    expect(b.d.diesesGeraet, isNull, reason: 'erst nach der Antwort');
+    expect(server.geraete[b.d.kontoId] ?? const [], isEmpty);
+
+    await b.d.persoenlichSetzen(false);
+    expect(b.d.geraetFrage, isFalse);
+    expect(b.g.antworten[b.d.kontoId], isFalse);
+    expect(server.geraete[b.d.kontoId] ?? const [], isEmpty);
+    expect(await b.g.laden(), isNull);
+
+    // nächstes Entsperren: keine Frage, keine Hülle
+    b.d.sperren();
+    await b.d.mitCodeEntsperren(code);
+    expect(b.d.geraetFrage, isFalse);
+    expect(b.d.diesesGeraet, isNull);
+    expect(b.d.kontoEntsperrenMoeglich, isFalse);
+
+    // in den Einstellungen umschalten: jetzt persönlich → Hülle
+    await b.d.persoenlichSetzen(true);
+    expect(b.d.diesesGeraet, isNotNull);
     expect(server.geraete[b.d.kontoId], hasLength(1));
-    await b.d.huelleEntfernen();
+  });
+
+  test('nicht beantwortet: beim nächsten Entsperren wieder fragen', () async {
+    final b = browser('olga', persoenlich: null);
+    final code = await einrichten(b.d);
+    expect(b.d.geraetFrage, isTrue);
+    b.d.sperren();
+    expect(b.d.geraetFrage, isFalse);
+    await b.d.mitCodeEntsperren(code);
+    expect(b.d.geraetFrage, isTrue);
+    await b.d.persoenlichSetzen(true);
+    expect(b.d.geraetFrage, isFalse);
+    expect(b.d.kontoEntsperrenMoeglich, isTrue);
+  });
+
+  test('Ausschalten in den Einstellungen und Entfernen des eigenen Geräts löschen Serverhälfte und Geräteschlüssel', () async {
+    final b = browser('hans');
+    final code = await einrichten(b.d);
+    expect(server.geraete[b.d.kontoId], hasLength(1));
+    await b.d.persoenlichSetzen(false);
     expect(server.geraete[b.d.kontoId], isEmpty);
     expect(await b.g.laden(), isNull);
-    expect(b.d.huelleHinweis, isNull);
     expect(b.d.diesesGeraet, isNull);
+
+    // wieder an, dann in der Geräteliste entfernen: gilt danach als nicht persönlich
+    await b.d.persoenlichSetzen(true);
+    final g = b.d.diesesGeraet!;
+    await b.d.geraetEntfernen(g);
+    expect(server.geraete[b.d.kontoId], isEmpty);
+    expect(await b.g.laden(), isNull);
+    expect(b.d.persoenlichesGeraet, isFalse);
+    b.d.sperren();
+    await b.d.mitCodeEntsperren(code);
+    expect(b.d.diesesGeraet, isNull, reason: 'nicht gleich wieder angelegt');
+    expect(b.d.geraetFrage, isFalse);
+  });
+
+  test('die Antwort gilt je Person: im selben Browser fragt die App eine andere Person neu', () async {
+    final g = TestGeraeteSchluessel(k);
+    final anna = browser('paula', g: g);
+    await einrichten(anna.d);
+    await anna.d.persoenlichSetzen(false);
+    final bert = browser('quirin', g: g);
+    await einrichten(bert.d);
+    expect(bert.d.geraetFrage, isTrue);
+    expect(g.antworten[anna.d.kontoId], isFalse);
+    expect(g.antworten.containsKey(bert.d.kontoId), isFalse);
   });
 
   test('ohne WebCrypto keine Hülle (Stub), alles andere wie bisher', () async {

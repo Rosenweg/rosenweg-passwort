@@ -169,4 +169,29 @@ class _WebGeraeteSchluessel implements GeraeteSchluessel {
       await _mitAblage('readwrite', (a) => a.callMethod<JSObject>('delete'.toJS, _eintrag.toJS));
     } catch (_) {}
   }
+
+  // Antwort auf «Ist das dein persönliches Gerät?»: im selben Speicher, je Konto.
+  static String _persoenlichSchluessel(String kontoId) => 'persoenlich|$kontoId';
+
+  @override
+  Future<bool?> persoenlich(String kontoId) async {
+    if (!verfuegbar) return null;
+    try {
+      final r = await _mitAblage('readonly', (a) => a.callMethod<JSObject>('get'.toJS, _persoenlichSchluessel(kontoId).toJS));
+      if (r == null || r.isUndefinedOrNull || !r.isA<JSString>()) return null;
+      return switch ((r as JSString).toDart) {
+        'ja' => true,
+        'nein' => false,
+        _ => null,
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> persoenlichSetzen(String kontoId, bool wert) async {
+    if (!verfuegbar) return;
+    await _mitAblage('readwrite', (a) => a.callMethod<JSObject>('put'.toJS, (wert ? 'ja' : 'nein').toJS, _persoenlichSchluessel(kontoId).toJS));
+  }
 }

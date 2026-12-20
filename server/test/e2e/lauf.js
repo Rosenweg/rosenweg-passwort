@@ -155,10 +155,11 @@ async function main() {
     await tippen('Gruppe 2', gruppen[1].toLowerCase());
     await knopf('Fertig').click();
     await sichtbar(text('Noch keine Einträge'), 30000);
-    // Konto-Hülle für diesen Browser gleich nach der Einrichtung
-    await sichtbar(text('Gerät eingerichtet'), 30000);
+    // Nach dem ersten Entsperren: persönliches Gerät? → Konto-Hülle für diesen Browser
+    await sichtbar(text('Ist das dein persönliches Gerät?'), 30000);
     await bild('tresor-leer');
-    await knopf('OK').first().click();
+    await knopf('Ja, einrichten').click();
+    await sichtbar(text('Dieses Gerät ist eingerichtet'), 30000);
 
     // 3. Passkey einrichten (virtueller Authenticator mit PRF)
     await knopf('Einrichten').click();
@@ -317,7 +318,9 @@ async function main() {
     await knopf('Stimmt überein – freigeben').click();
     await sn.bringToFront();
     await textIn(sn)('WLAN Haus').first().waitFor({ timeout: 30000 });
-    await textIn(sn)('Gerät eingerichtet').first().waitFor({ timeout: 30000 });
+    await textIn(sn)('Ist das dein persönliches Gerät?').first().waitFor({ timeout: 30000 });
+    await sn.getByRole('button', { name: 'Ja, einrichten' }).click();
+    await textIn(sn)('Dieses Gerät ist eingerichtet').first().waitFor({ timeout: 30000 });
     await sn.screenshot({ path: path.join(BILDER, 'freigabe-neues-geraet.png') });
     const { rows: [gn] } = await pool.query("SELECT count(*)::int AS n FROM geraet WHERE art = 'konto'");
     assert.equal(gn.n, 2, 'eigene Konto-Hülle für das neue Gerät');
@@ -355,6 +358,14 @@ async function main() {
     await tippenB('Gruppe 6', codeB.split('-')[5]);
     await knopfB('Fertig').click();
     await sichtbar(textB('Noch keine Einträge'), 30000);
+    // Bruno ist an einem geteilten Gerät: «Nein» → keine Konto-Hülle, keine Frage mehr
+    await sichtbar(textB('Ist das dein persönliches Gerät?'), 30000);
+    await knopfB('Nein').click();
+    await sichtbar(textB('legt die App nichts ab'), 30000);
+    {
+      const { rows } = await pool.query("SELECT g.art FROM geraet g JOIN konto k ON k.id = g.konto_id WHERE k.authentik_sub = 'e2e-bruno'");
+      assert.deepEqual(rows.map((x) => x.art), [], 'Bruno: keine Konto-Hülle');
+    }
     await sb.getByRole('button', { name: 'Gruppentresor anlegen' }).count().then((n) => assert.equal(n, 0, 'Bruno ist kein Admin'));
 
     // Erika legt einen Gruppentresor an und einen Eintrag darin

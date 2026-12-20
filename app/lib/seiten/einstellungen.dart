@@ -74,6 +74,25 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
                   },
                 ),
               ),
+            if (d.geraeteSchluessel.verfuegbar)
+              SwitchListTile(
+                key: const Key('geraet-persoenlich'),
+                secondary: const Icon(Icons.person_outline),
+                title: const Text('Das ist mein persönliches Gerät'),
+                subtitle: const Text('Dann entsperrst du in diesem Browser mit deinem Rosenweg-Konto. Auf geteilten '
+                    'oder fremden Geräten ausschalten: Die App legt dann hier nichts ab.'),
+                value: d.diesesGeraet != null || d.persoenlichesGeraet == true,
+                onChanged: (an) async {
+                  try {
+                    await d.persoenlichSetzen(an);
+                    if (an && d.diesesGeraet == null && context.mounted) {
+                      zeigeMeldung(context, 'Dieses Gerät liess sich nicht einrichten.', fehler: true);
+                    }
+                  } catch (e) {
+                    if (context.mounted) zeigeMeldung(context, TresorDienst.fehlerText(e), fehler: true);
+                  }
+                },
+              ),
             if (d.geraete.isEmpty) const ListTile(title: Text('Noch keine. Ohne Gerät oder Passkey brauchst du zum Entsperren den Wiederherstellungscode.')),
             if (d.passkeys.verfuegbar)
               EinstellungsLink(titel: 'Passkey hinzufügen', symbol: Icons.add, onTap: () => passkeyEinrichten(context, d)),

@@ -21,4 +21,8 @@ class _Keiner implements GeraeteSchluessel {
       throw GeraeteSchluesselFehler('Auf diesem Gerät gibt es keine Konto-Hülle.');
   @override
   Future<void> vergessen() async {}
+  @override
+  Future<bool?> persoenlich(String kontoId) async => null;
+  @override
+  Future<void> persoenlichSetzen(String kontoId, bool wert) async {}
 }

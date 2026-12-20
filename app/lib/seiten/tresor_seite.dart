@@ -77,6 +77,22 @@ class _TresorSeiteState extends State<TresorSeite> {
     }
   }
 
+  Future<void> _persoenlich(TresorDienst d, bool ja) async {
+    try {
+      await d.persoenlichSetzen(ja);
+      if (!mounted) return;
+      zeigeMeldung(
+          context,
+          ja
+              ? (d.diesesGeraet != null
+                  ? 'Dieses Gerät ist eingerichtet: Ab jetzt entsperrst du hier mit deinem Rosenweg-Konto.'
+                  : 'Dieses Gerät liess sich nicht einrichten. Versuch es später in den Einstellungen nochmals.')
+              : 'Gut, auf diesem Gerät legt die App nichts ab. Ändern kannst du das in den Einstellungen.');
+    } catch (e) {
+      if (mounted) zeigeMeldung(context, TresorDienst.fehlerText(e), fehler: true);
+    }
+  }
+
   Future<void> _aktualisieren() async {
     try {
       await d.tresoreLaden();
@@ -181,26 +197,26 @@ class _TresorSeiteState extends State<TresorSeite> {
             child: const Text('Prüfen'),
           ),
         )),
-      if (d.huelleHinweis != null)
+      if (d.geraetFrage)
         abstand(WarnKarte(
           art: HinweisArt.info,
           symbol: Icons.computer,
-          titel: 'Gerät eingerichtet',
-          text: d.huelleHinweis!,
+          titel: 'Ist das dein persönliches Gerät?',
+          text: 'Auf deinem eigenen Gerät entsperrst du künftig einfach mit deinem Rosenweg-Konto (frische Anmeldung '
+              'bei authentik). Auf einem geteilten oder fremden Gerät wähle «Nein»: Dann legt die App hier nichts ab.',
           aktion: Wrap(spacing: 8, children: [
             TextButton(
-              key: const Key('huelle-rueckgaengig'),
-              onPressed: () async {
-                try {
-                  await d.huelleEntfernen();
-                  if (mounted) zeigeMeldung(context, 'Dieses Gerät ist wieder entfernt.');
-                } catch (e) {
-                  if (mounted) zeigeMeldung(context, TresorDienst.fehlerText(e), fehler: true);
-                }
-              },
-              child: const Text('Rückgängig'),
+              key: const Key('geraet-persoenlich-nein'),
+              // gut lesbar auf der Info-Karte (Grund primaryContainer)
+              style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer),
+              onPressed: () => _persoenlich(d, false),
+              child: const Text('Nein'),
             ),
-            TextButton(key: const Key('huelle-ok'), onPressed: d.huelleHinweisGesehen, child: const Text('OK')),
+            FilledButton(
+              key: const Key('geraet-persoenlich-ja'),
+              onPressed: () => _persoenlich(d, true),
+              child: const Text('Ja, einrichten'),
+            ),
           ]),
         )),
       if (d.dienstMeldung != null)
