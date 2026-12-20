@@ -46,3 +46,5 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+# Build-Verzeichnis als Symlink (lokal, z. B. nach /tmp)
+/build
