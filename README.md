@@ -2,7 +2,7 @@
 <h1 align="center">Rosenweg Passwort</h1>
 <p align="center">Passwortmanager des Rosenwegs: Tresore je Person und Gruppe, Zero-Knowledge, Anmeldung nur über authentik.</p>
 
-Adresse: **https://passwort.rosenweg4303.ch** (noch nicht in Betrieb).
+Adresse: **https://passwort.rosenweg4303.ch** (in Betrieb seit 12.12.2026, CT 152).
 Konzept: Claude-Doc «Rosenweg-Passwortmanager – Konzept» (Stand 12.12.2026).
 
 ## Inhalt
@@ -51,7 +51,7 @@ Browser (Flutter Web + libsodium.js)                passwort.rosenweg4303.ch (ei
 | API-Server, Schema (7 Tabellen), authentik-Anmeldung | fertig; Tests gegen echte PostgreSQL |
 | Persönlicher Tresor: Einrichtung mit Code, Einträge anlegen/ändern/löschen/suchen, Versionen/Konflikte, Papierkorb | fertig |
 | Flutter-Web-Oberfläche mit strenger CSP | fertig; End-to-End-Test in Chromium mit virtuellem Passkey |
-| Dockerfile, Compose | fertig, noch nicht ausgerollt |
+| Dockerfile, Compose, Betrieb | ausgerollt (CT 152, `betrieb/AUSROLLEN.md`), tägliche Sicherung |
 
 Nicht in Etappe 1: Gruppentresore, AD-Abgleich, Freischalten, Rollenverwaltung, Schlüsselwechsel (Etappe 2); Android mit Autofill, Desktop, Freigabe neuer Geräte mit Prüfcode, geteilte Telefone, FCM/MQTT (Etappe 3); TOTP, Anhänge, Passkeys speichern, Passwort-Gesundheit (Etappe 4). Das Datenmodell ist dafür schon vorbereitet (`mitglied.status`, `geraet.art = 'geteilt'`, `anhang`, `tresor.schluessel_version`).
 

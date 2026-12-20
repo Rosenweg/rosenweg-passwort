@@ -1,0 +1,11 @@
+#!/bin/sh
+# /usr/local/sbin/passwort-sicherung - taeglicher Dump der Passwort-Datenbank (nur Verschluesseltes).
+# Behaelt 30 Tage. Cron: /etc/cron.d/passwort-sicherung. Quelle: rosenweg-passwort betrieb/passwort-sicherung
+set -eu
+cd /opt/rosenweg-passwort
+umask 077
+mkdir -p sicherung
+ziel="sicherung/passwort-$(date +%F).dump"
+docker compose exec -T db pg_dump -U passwort -Fc passwort > "$ziel.neu"
+[ -s "$ziel.neu" ] && mv "$ziel.neu" "$ziel"
+find sicherung -name 'passwort-*.dump' -mtime +30 -delete

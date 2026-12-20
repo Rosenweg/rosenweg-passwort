@@ -126,6 +126,8 @@ mit Passkey bzw. Code entsperren. In der Entwicklerkonsole keine CSP-Fehler.
 
 ## 7. Sicherung
 
+Eingerichtet 20.12.2026: `betrieb/passwort-sicherung` als `/usr/local/sbin/passwort-sicherung`, Cron `/etc/cron.d/passwort-sicherung` um 00:23 (vor dem PBS-Backup aller Gäste um 01:00), 30 Tage im CT.
+
 Die Datenbank enthält nur Verschlüsseltes. Täglicher Dump in
 `/opt/rosenweg-passwort/sicherung` und ins normale Rosenweg-Backup
 (`rosenweg-sicherungen`) aufnehmen:
