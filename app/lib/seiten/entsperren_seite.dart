@@ -92,7 +92,44 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
       ],
       if (_fehler != null) ...[const SizedBox(height: 16), Hinweis(_fehler!, art: HinweisArt.fehler)],
       const SizedBox(height: 24),
+      TextButton(onPressed: _zuruecksetzen, child: const Text('Code und Passkeys verloren?')),
       TextButton(onPressed: d.abmelden, child: const Text('Abmelden')),
     ]);
+  }
+
+  /// Konto zurücksetzen: neue Schlüssel, neuer Code. Der persönliche Tresor
+  /// ist dann verloren; Gruppentresore schaltet ein anderes Mitglied neu frei.
+  Future<void> _zuruecksetzen() async {
+    final eingabe = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setState) => AlertDialog(
+          title: const Text('Konto zurücksetzen?'),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Text('Nur wenn du den Wiederherstellungscode UND alle Passkeys verloren hast.'),
+            const SizedBox(height: 12),
+            const Hinweis('Dein persönlicher Tresor lässt sich danach nicht mehr öffnen – niemand kann ihn wiederherstellen. '
+                'Gruppentresore bekommst du zurück, sobald ein anderes Mitglied dich neu freischaltet.', art: HinweisArt.warnung),
+            const SizedBox(height: 12),
+            TextField(
+              controller: eingabe,
+              decoration: const InputDecoration(labelText: 'Zum Bestätigen ZURÜCKSETZEN eintippen'),
+              onChanged: (_) => setState(() {}),
+            ),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Theme.of(c).colorScheme.error),
+              onPressed: eingabe.text.trim().toUpperCase() == 'ZURÜCKSETZEN' ? () => Navigator.pop(c, true) : null,
+              child: const Text('Zurücksetzen'),
+            ),
+          ],
+        ),
+      ),
+    );
+    eingabe.dispose();
+    if (ok == true) d.zuruecksetzenStarten();
   }
 }

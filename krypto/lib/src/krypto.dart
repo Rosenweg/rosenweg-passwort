@@ -217,6 +217,51 @@ class Krypto {
     return gruppen.join(' ');
   }
 
+  /// Prüfcode zu öffentlichen Schlüsseln (Kurzform).
+  String pruefcodeVon(OeffentlicheSchluessel o) => pruefcode(o.box, o.sign);
+
+  /// Gleiche öffentliche Schlüssel (zeitkonstant verglichen)?
+  bool gleicheSchluessel(OeffentlicheSchluessel a, Uint8List box, Uint8List sign) {
+    if (a.box.length != box.length || a.sign.length != sign.length) return false;
+    final boxGleich = sodium.memcmp(a.box, box);
+    final signGleich = sodium.memcmp(a.sign, sign);
+    return boxGleich && signGleich;
+  }
+
+  // ───────────────────────── Ablage (bekannte Schlüssel) ─────────────────────────
+  //
+  // Kleine private Ablage je Konto beim Server: die Liste der bekannten (und
+  // per Prüfcode bestätigten) öffentlichen Schlüssel anderer Personen. Schlüssel:
+  // crypto_kdf(Kontogeheimnis, id 3, "rwkonto1"). AAD bindet Konto und Version,
+  // aufgefüllt auf 1024 Byte.
+
+  static const ablageBlock = 1024;
+
+  SecureKey ablageSchluessel(Kontoschluessel k) =>
+      sodium.crypto.kdf.deriveFromKey(masterKey: k.geheimnis, context: _kdfKonto, subkeyId: BigInt.from(3), subkeyLen: 32);
+
+  Uint8List ablageVerschluesseln(Kontoschluessel k, String kontoId, int version, Map<String, Object?> daten) {
+    final s = ablageSchluessel(k);
+    try {
+      return verschluesseln(s, _gepolstert(utf8Bytes(jsonEncode(daten)), ablageBlock),
+          zusatzdaten('ablage', [kontoId, version]));
+    } finally {
+      s.dispose();
+    }
+  }
+
+  Map<String, Object?> ablageEntschluesseln(Kontoschluessel k, String kontoId, int version, Uint8List umschlag) {
+    final s = ablageSchluessel(k);
+    try {
+      final roh = entschluesseln(s, umschlag, zusatzdaten('ablage', [kontoId, version]));
+      final j = jsonDecode(utf8.decode(_ungepolstert(roh, ablageBlock)));
+      if (j is! Map<String, Object?>) throw KryptoFehler('Ablage ist kein Objekt');
+      return j;
+    } finally {
+      s.dispose();
+    }
+  }
+
   // ───────────────────────── Wiederherstellungscode ─────────────────────────
   //
   // 16 Byte Zufall → 26 Crockford-Zeichen, dazu 2 Prüfzeichen (10 Bit aus
@@ -414,6 +459,24 @@ class Krypto {
   String tresornameEntschluesseln(Tresorschluessel t, Uint8List umschlag) => utf8.decode(
     _ungepolstert(entschluesseln(t.schluessel, umschlag, zusatzdaten('tresorname', [t.tresorId, t.version])), 64),
   );
+
+  // ───────────────────────── Schlüsselwechsel ─────────────────────────
+  //
+  // Nach dem Entfernen eines Mitglieds: neuer Tresorschlüssel mit Version + 1,
+  // neue Zugänge für alle verbleibenden Mitglieder, alle Einträge und der Name
+  // neu verschlüsselt. Umgeschlüsselt wird der aufgefüllte Klartext Byte für
+  // Byte, damit Felder neuerer App-Versionen unverändert bleiben.
+
+  /// Eintrag von [alt] auf [neu] umschlüsseln (gleicher Tresor, neue Version).
+  Uint8List eintragUmschluesseln(Tresorschluessel alt, Tresorschluessel neu, String eintragId, Uint8List umschlag) {
+    if (alt.tresorId != neu.tresorId || neu.version <= alt.version) throw KryptoFehler('Schlüsselwechsel nur vorwärts');
+    final roh = entschluesseln(alt.schluessel, umschlag, zusatzdaten('eintrag', [alt.tresorId, eintragId, alt.version]));
+    try {
+      return verschluesseln(neu.schluessel, roh, zusatzdaten('eintrag', [neu.tresorId, eintragId, neu.version]));
+    } finally {
+      roh.fillRange(0, roh.length, 0);
+    }
+  }
 
   // ───────────────────────── Einträge ─────────────────────────
   //

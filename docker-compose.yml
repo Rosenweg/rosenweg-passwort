@@ -15,6 +15,11 @@ services:
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-passwort}
       OIDC_ISSUER_INTERN: ${OIDC_ISSUER_INTERN:-}
       OEFFENTLICHE_ADRESSE: https://passwort.rosenweg4303.ch
+      # AD-Abgleich (Etappe 2): authentik-API, nur lesend. Ohne Token aus.
+      AUTHENTIK_API_URL: ${AUTHENTIK_API_URL:-}
+      AUTHENTIK_API_TOKEN: ${AUTHENTIK_API_TOKEN:-}
+      ABGLEICH_MINUTEN: ${ABGLEICH_MINUTEN:-15}
+      ADMIN_GRUPPEN: ${ADMIN_GRUPPEN:-technik,präsident,praesident}
       TRUST_PROXY: ${TRUST_PROXY:-loopback, uniquelocal}
     ports:
       - "${PORT_AUSSEN:-3000}:3000"

@@ -80,4 +80,30 @@ class PasswortApi {
 
   Future<List<Map<String, dynamic>>> protokoll() async =>
       ((await _anfrage('GET', '/protokoll'))['protokoll'] as List).cast<Map<String, dynamic>>();
+
+  // ───── Etappe 2: Gruppentresore ─────
+  Future<void> kontoZuruecksetzen(Map<String, Object?> daten) => _anfrage('POST', '/konto/zuruecksetzen', daten);
+  Future<Map<String, dynamic>> ablage() => _anfrage('GET', '/konto/ablage');
+  Future<Map<String, dynamic>> ablageSpeichern(int basisVersion, String umschlag) =>
+      _anfrage('PUT', '/konto/ablage', {'basisVersion': basisVersion, 'umschlag': umschlag});
+
+  Future<List<Map<String, dynamic>>> kontenSuchen(String suche) async =>
+      ((await _anfrage('GET', '/konten?suche=${Uri.encodeQueryComponent(suche)}'))['konten'] as List).cast<Map<String, dynamic>>();
+
+  Future<void> tresorAnlegen(Map<String, Object?> daten) => _anfrage('POST', '/tresore', daten);
+  Future<Map<String, dynamic>> mitglieder(String tresor) => _anfrage('GET', '/tresore/$tresor/mitglieder');
+  Future<void> mitgliedHinzufuegen(String tresor, String kontoId, String rolle) =>
+      _anfrage('POST', '/tresore/$tresor/mitglieder', {'kontoId': kontoId, 'rolle': rolle});
+  Future<void> rolleAendern(String tresor, String kontoId, String rolle) =>
+      _anfrage('PUT', '/tresore/$tresor/mitglieder/$kontoId', {'rolle': rolle});
+  Future<Map<String, dynamic>> mitgliedEntfernen(String tresor, String kontoId) => _anfrage('DELETE', '/tresore/$tresor/mitglieder/$kontoId');
+  Future<void> freischalten(String tresor, int version, List<Map<String, Object?>> zugaenge) =>
+      _anfrage('POST', '/tresore/$tresor/freischalten', {'schluesselVersion': version, 'zugaenge': zugaenge});
+  Future<Map<String, dynamic>> schluesselwechsel(String tresor, Map<String, Object?> daten) =>
+      _anfrage('POST', '/tresore/$tresor/schluesselwechsel', daten);
+  Future<void> tresorUmbenennen(String tresor, int version, String name) =>
+      _anfrage('PUT', '/tresore/$tresor/name', {'schluesselVersion': version, 'name': name});
+  Future<void> adGruppeSetzen(String tresor, String? gruppe) => _anfrage('PUT', '/tresore/$tresor/ad-gruppe', {'adGruppe': gruppe});
+  Future<Map<String, dynamic>> tresorProtokoll(String tresor) => _anfrage('GET', '/tresore/$tresor/protokoll');
+  Future<List<String>> adGruppen() async => ((await _anfrage('GET', '/ad-gruppen'))['gruppen'] as List).cast<String>();
 }

@@ -8,7 +8,9 @@
 //
 // Prüft: Anmeldung (PKCE), Einrichtung mit Code, Passkey, Eintrag anlegen,
 // suchen, sperren, mit Passkey und mit Code entsperren, ändern, Papierkorb,
-// keine CSP-Verstösse, kein Klartext in der Datenbank.
+// Gruppentresor mit zwei Konten (anlegen, hinzufügen, Prüfcode, freischalten,
+// entfernen mit Schlüsselwechsel), keine CSP-Verstösse, kein Klartext in der
+// Datenbank.
 'use strict';
 const os = require('node:os');
 const fs = require('node:fs');
@@ -30,7 +32,8 @@ async function main() {
   await pg.initialise();
   await pg.start();
   await pg.createDatabase('passwort');
-  const oidc = await attrappe.starten();
+  // Erika ist in der Gruppe technik (Admin des Passwortmanagers).
+  const oidc = await attrappe.starten({ gruppen: ['technik'] });
 
   const db = require('../../lib/db');
   const config = require('../../lib/config').lesen({
@@ -77,12 +80,18 @@ async function main() {
   let nr = 0;
   const bild = async (name) => seite.screenshot({ path: path.join(BILDER, `${String(++nr).padStart(2, '0')}-${name}.png`) });
   const knopf = (name) => seite.getByRole('button', { name, exact: false });
-  const feld = (name) => seite.getByRole('textbox', { name });
-  async function tippen(name, text) {
-    await feld(name).click();
-    await seite.keyboard.press('Control+A');
-    await seite.keyboard.type(text);
-  }
+  // Flutter Web verliert unter Last gelegentlich Tastenanschläge: Wert prüfen, sonst nochmals.
+  const tippenIn = (p) => async (name, text) => {
+    const f = p.getByRole('textbox', { name }).first();
+    for (let versuch = 0; ; versuch++) {
+      await f.click();
+      await p.keyboard.press('Control+A');
+      await p.keyboard.type(text, { delay: 20 });
+      if ((await f.inputValue().catch(() => text)) === text || versuch === 2) return;
+    }
+  };
+  const tippen = tippenIn(seite);
+  let sbFehler = null;
   // Flutter legt Text als Textknoten oder (bei zusammengefassten Zeilen) als aria-label ab.
   const textIn = (p) => (t) => p.getByText(t).or(p.getByLabel(t));
   const text = textIn(seite);
@@ -105,7 +114,7 @@ async function main() {
     // Code aus den Bedienungshilfen (Text oder aria-label) lesen
     const code = await seite.evaluate(() => {
       const muster = /([0-9A-Z]{4}-){6}[0-9A-Z]{4}/;
-      const texte = [document.body.innerText, ...[...document.querySelectorAll('[aria-label]')].map((e) => e.getAttribute('aria-label'))];
+      const texte = [document.body.innerText, document.body.textContent, ...[...document.querySelectorAll('[aria-label]')].map((e) => e.getAttribute('aria-label'))];
       for (const t of texte) { const m = muster.exec(t || ''); if (m) return m[0]; }
       return null;
     });
@@ -178,7 +187,7 @@ async function main() {
     await seite2.getByRole('button', { name: 'Wiederherstellungscode verwenden' }).first().waitFor({ timeout: 30000 });
     await seite2.getByRole('button', { name: 'Wiederherstellungscode verwenden' }).click();
     await seite2.getByRole('textbox', { name: 'Wiederherstellungscode' }).click();
-    await seite2.keyboard.type(code);
+    await seite2.keyboard.type(code, { delay: 20 });
     await seite2.getByRole('button', { name: 'Entsperren' }).click();
     await text2('WLAN Haus').first().waitFor({ timeout: 30000 });
     await text2('WLAN Haus').first().click();          // Fenster 2 öffnet (Version 1)
@@ -233,6 +242,128 @@ async function main() {
     const { rows: g } = await pool.query("SELECT art FROM geraet");
     assert.deepEqual(g.map((x) => x.art), ['passkey']);
 
+    // 9. Gruppentresor mit zwei Konten: Bruno richtet sich in einem eigenen Browser ein
+    const kontextB = await browser.newContext({ viewport: { width: 1100, height: 800 } });
+    await kontextB.addInitScript(() => {
+      document.addEventListener('securitypolicyviolation', (e) => { (window.__csp ||= []).push(`${e.violatedDirective} ${e.blockedURI}`); });
+    });
+    const sb = await kontextB.newPage();
+    sb.on('console', (m) => { if (/Content.Security.Policy|Refused to/i.test(m.text())) verstoesse.push(m.text()); });
+    sb.on('request', (r) => anfragen.push(r.url()));
+    const knopfB = (name) => sb.getByRole('button', { name, exact: false });
+    const textB = textIn(sb);
+    const tippenB = tippenIn(sb);
+    sbFehler = () => sb.screenshot({ path: path.join(BILDER, 'bruno-fehler.png') });
+    oidc.benutzerSetzen('e2e-bruno', { name: 'Bruno Test' });
+    await sb.goto(adresse);
+    await sichtbar(knopfB('Mit Rosenweg-Konto anmelden'), 60000);
+    await knopfB('Mit Rosenweg-Konto anmelden').click();
+    await sichtbar(knopfB('Tresor einrichten'), 30000);
+    await knopfB('Tresor einrichten').click();
+    await sichtbar(knopfB('Ich habe den Code aufbewahrt'), 30000);
+    const codeB = await sb.evaluate(() => {
+      const muster = /([0-9A-Z]{4}-){6}[0-9A-Z]{4}/;
+      for (const e of document.querySelectorAll('[aria-label]')) { const m = muster.exec(e.getAttribute('aria-label') || ''); if (m) return m[0]; }
+      return muster.exec(document.body.innerText)?.[0];
+    });
+    await knopfB('Ich habe den Code aufbewahrt').click();
+    await tippenB('Gruppe 2', codeB.split('-')[1]);
+    await tippenB('Gruppe 6', codeB.split('-')[5]);
+    await knopfB('Fertig').click();
+    await sichtbar(textB('Noch keine Einträge'), 30000);
+    await sb.getByRole('button', { name: 'Gruppentresor anlegen' }).count().then((n) => assert.equal(n, 0, 'Bruno ist kein Admin'));
+
+    // Erika legt einen Gruppentresor an und einen Eintrag darin
+    await seite.bringToFront();
+    await knopf('Navigationsmenü').click();
+    await sichtbar(text('Gruppentresor anlegen'));
+    await bild('schublade');
+    await text('Gruppentresor anlegen').first().click();
+    await tippen('Name des Tresors', 'Team E2E');
+    await knopf('Anlegen').click();
+    await sichtbar(text('Noch keine Einträge'), 30000);
+    await sichtbar(text('Team E2E'));
+    await sichtbar(text('nur einen aktiven Verwalter'));
+    await knopf('Neuer Eintrag').click();
+    await tippen('Titel', 'Gruppen-WLAN');
+    await tippen('Passwort', 'Gruppen-Passwort-E2E');
+    await knopf('Speichern').click();
+    await sichtbar(text('Gruppen-WLAN'));
+
+    // Bruno hinzufügen; der Freischalt-Dialog zeigt seinen Prüfcode
+    await knopf('Mitglieder').click();
+    await sichtbar(knopf('Person hinzufügen'));
+    await knopf('Person hinzufügen').click();
+    await tippen('Name suchen', 'Bruno');
+    await sichtbar(text('Bruno Test'));
+    await knopf('Hinzufügen').last().click();
+    await sichtbar(knopf('Prüfcode stimmt – freischalten'), 30000);
+    await bild('freischalten');
+    const pruefcode = (p) => p.evaluate(() => {
+      // Flutter legt das Semantics-Label als aria-label oder als Textknoten ab.
+      const texte = [document.body.innerText, document.body.textContent, ...[...document.querySelectorAll('[aria-label]')].map((e) => e.getAttribute('aria-label'))];
+      for (const t of texte) {
+        const m = /Prüfcode:\s*((\d{5} ){5}\d{5})/.exec(t || '');
+        if (m) return m[1];
+      }
+      return null;
+    });
+    const codeBeiErika = await pruefcode(seite);
+    assert.ok(codeBeiErika, 'Prüfcode im Dialog');
+
+    // Bruno: wartet auf Freischaltung; sein Prüfcode in den Einstellungen ist derselbe
+    await sb.bringToFront();
+    await knopfB('Aktualisieren').click();
+    await sichtbar(textB(/wartet auf Freischaltung/), 20000);
+    await sb.screenshot({ path: path.join(BILDER, 'bruno-wartet.png') });
+    await knopfB('Menü anzeigen').click();
+    await textB('Einstellungen').first().click();
+    await sichtbar(textB('Mein Prüfcode'));
+    assert.equal(await pruefcode(sb), codeBeiErika, 'gleicher Prüfcode auf beiden Seiten');
+    await knopfB('Zurück').first().click();
+
+    // Erika bestätigt; Bruno sieht danach den Tresor und den Eintrag
+    await seite.bringToFront();
+    await knopf('Prüfcode stimmt – freischalten').click();
+    await sichtbar(text('ist freigeschaltet'), 20000);
+    await sb.bringToFront();
+    await sichtbar(knopfB('Aktualisieren'));
+    await knopfB('Aktualisieren').click();
+    await sb.getByRole('button', { name: 'Navigationsmenü' }).click();
+    await sichtbar(textB('Team E2E'), 20000);
+    await textB('Team E2E').first().click();
+    await sichtbar(textB('Gruppen-WLAN'), 20000);
+    await sb.screenshot({ path: path.join(BILDER, 'bruno-gruppe.png') });
+
+    // Erika entfernt Bruno: Schlüsselwechsel und Liste «diese Passwörter ändern»
+    await seite.bringToFront();
+    await seite.getByRole('button', { name: 'Mitglied bearbeiten' }).first().click(); // Bruno steht vor Erika
+    await text('Bruno Test entfernen').first().click();
+    await seite.getByRole('button', { name: 'Entfernen', exact: true }).last().click();
+    await sichtbar(text('Diese Passwörter ändern'), 30000);
+    await sichtbar(text('Gruppen-WLAN'));
+    await bild('passwoerter-aendern');
+    await knopf('Verstanden').click();
+
+    const { rows: [gt] } = await pool.query("SELECT id, schluessel_version FROM tresor WHERE art = 'eigen'");
+    assert.equal(gt.schluessel_version, 2, 'Schlüssel gewechselt');
+    const { rows: ge } = await pool.query('SELECT schluessel_version FROM eintrag WHERE tresor_id = $1', [gt.id]);
+    assert.deepEqual(ge.map((x) => x.schluessel_version), [2]);
+    const { rows: gm } = await pool.query('SELECT k.name FROM mitglied m JOIN konto k ON k.id = m.konto_id WHERE m.tresor_id = $1', [gt.id]);
+    assert.deepEqual(gm.map((x) => x.name), ['Erika Test']);
+    for (const t of ['tresor', 'eintrag', 'protokoll', 'konto']) {
+      const { rows } = await pool.query(`SELECT * FROM ${t}`);
+      const alles = JSON.stringify(rows, (k, v) => (v && v.type === 'Buffer' ? Buffer.from(v.data).toString('latin1') : v));
+      for (const w of ['Team E2E', 'Gruppen-WLAN', 'Gruppen-Passwort-E2E', codeB]) assert.ok(!alles.includes(w), `Klartext «${w}» in ${t}`);
+    }
+    // Bruno: Tresor weg
+    await sb.bringToFront();
+    await knopfB('Aktualisieren').click();
+    await sb.waitForTimeout(1500);
+    assert.equal(await textB('Gruppen-WLAN').count(), 0, 'Bruno sieht nichts mehr');
+    verstoesse.push(...(await sb.evaluate(() => window.__csp || [])));
+    await kontextB.close();
+
     // 9. Nur eigene Quellen, keine CSP-Verstösse
     const fremd = anfragen.filter((u) => !u.startsWith(adresse) && !u.startsWith(oidc.basis) && !u.startsWith('data:') && !u.startsWith('blob:'));
     assert.deepEqual(fremd, [], 'keine fremden Anfragen');
@@ -241,6 +372,7 @@ async function main() {
     console.log(`E2E bestanden. Bilder: ${BILDER}`);
   } catch (e) {
     await bild('fehler').catch(() => {});
+    if (sbFehler) await sbFehler().catch(() => {});
     console.error(konsole.slice(-40).join('\n'));
     throw e;
   } finally {

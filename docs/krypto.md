@@ -1,6 +1,7 @@
 # Krypto-Format (Version 1)
 
-Umsetzung: `krypto/lib/src/krypto.dart`. Feste Testvektoren: `krypto/test/testvektoren.json`,
+Umsetzung: `krypto/lib/src/krypto.dart`. Feste Testvektoren: `krypto/test/testvektoren.json`
+(Etappe 2 ergänzt die Abschnitte `ablage` und `wechsel`; am Format 1 ändert sich nichts),
 geprüft in Dart (`krypto/test/krypto_test.dart`) und unabhängig mit libsodium.js
 (`server/test/krypto-vektoren.test.js`). Jede Änderung am Format braucht eine neue
 `formatVersion` und neue Vektoren.
@@ -33,7 +34,8 @@ Konto) verschieben.
 | X25519-Paar | `crypto_box_seed_keypair(crypto_kdf(G, id 1, "rwkonto1"))` | – |
 | Ed25519-Paar | `crypto_sign_seed_keypair(crypto_kdf(G, id 2, "rwkonto1"))` | – |
 | Selbstsignatur | Ed25519 | `kontoschluessel|<kontoId>` ‖ boxPk ‖ signPk |
-| Prüfcode | BLAKE2b-240 über `pruefcode|` ‖ boxPk ‖ signPk → 6 × (5 Byte mod 100000) | – |
+| Prüfcode (Sicherheitsnummer) | BLAKE2b-240 über `pruefcode|` ‖ boxPk ‖ signPk → 6 × (5 Byte mod 100000) | – |
+| Ablageschlüssel | `crypto_kdf(G, id 3, "rwkonto1")` | – |
 
 ## Wiederherstellungscode
 
@@ -66,6 +68,56 @@ Konto) verschieben.
   Der Empfänger prüft Signatur, Tresor-ID, Version und eigene Konto-ID. So kann der Server keinen
   selbst erzeugten Schlüssel unterschieben (er könnte sonst später mitlesen).
 - Tresorname: Umschlag mit `T`, aufgefüllt auf 64 Byte, AAD `tresorname|<tresorId>|<version>`.
+
+## Gruppentresore (Etappe 2)
+
+Keine neuen Verfahren: Freischalten und Schlüsselwechsel benutzen den Tresorzugang oben.
+Neu sind nur die Ablage, das Umschlüsseln und die Regeln, wann die App wem vertraut.
+
+### Prüfcode (Sicherheitsnummer)
+
+- Je Konto ein Code aus den beiden öffentlichen Schlüsseln (Tabelle oben): 30 Ziffern in
+  6 Fünfergruppen, z. B. `10830 28159 08817 70883 25784 93293`. Jede Gruppe ist ein 40-Bit-Wert
+  mod 100 000 – zusammen knapp 100 Bit, genug gegen gezieltes Nachbauen eines passenden Schlüssels.
+- Die Person sieht ihren eigenen Code in den Einstellungen («Mein Prüfcode»); wer freischaltet,
+  sieht den Code aus dem Schlüssel, den der Server liefert. Stimmen beide überein (persönlich oder
+  am Telefon verglichen), gehört der Schlüssel wirklich dieser Person.
+
+### Freischalten (Zugangssignatur)
+
+- Ein Mitglied mit Zugriff (Rolle Bearbeiten oder Verwalten) erstellt für eine wartende Person
+  einen Tresorzugang wie oben: `crypto_box_seal(1 ‖ tresorId ‖ version ‖ kontoId ‖ T, boxPk)` plus
+  Ed25519-Signatur des Freischaltenden über `tresorzugang|<tresorId>|<version>|<kontoId>` ‖ versiegelt.
+- Vorher prüft die App die Selbstsignatur der Wartenden und sucht den Schlüssel in der Ablage:
+  geprüft → ohne Rückfrage; unbekannt oder nur gesehen → Prüfcode bestätigen; das Konto ersetzt
+  ein bekanntes (zurückgesetzt) → Prüfcode mit Warnung; gleiche Konto-ID mit anderem Schlüssel →
+  nie (ein Konto behält seine Schlüssel für immer, das kann nur der Server sein).
+- Der Server prüft die Signatur mit dem Schlüssel des hochladenden Kontos (Plausibilität) und die
+  Rolle. Der Empfänger prüft beim Öffnen Signatur, Tresor-ID, Version und eigene Konto-ID.
+- Aussteller fremder Zugänge: Die App holt deren öffentliche Schlüssel, prüft die Selbstsignatur
+  und merkt sie sich beim ersten Mal als «gesehen» (ohne Prüfcode). Ändert sich der Schlüssel
+  später, bleibt der Tresor zu.
+
+### Ablage der bekannten Schlüssel
+
+- JSON `{"v":1,"schluessel":{"<kontoId>":{"box":hex,"sign":hex,"geprueft":bool,"name":…}}}`,
+  `sodium_pad` auf 1024 Byte, Umschlag mit dem Ablageschlüssel, AAD `ablage|<kontoId>|<version>`.
+- Die Version zählt der Server (`konto.ablage_version`); gespeichert wird mit `basisVersion`, bei
+  einem Konflikt führt die App beide Stände zusammen (geprüft gewinnt, ein bekannter Schlüssel wird
+  nie ersetzt).
+
+### Schlüsselwechsel
+
+- Neuer Zufallsschlüssel `T'` mit Version `v + 1`.
+- Jeder Eintrag (auch im Papierkorb) wird umgeschlüsselt: mit `T`, AAD
+  `eintrag|<tresorId>|<eintragId>|<v>` entschlüsseln, den aufgefüllten Klartext unverändert mit
+  `T'`, AAD `eintrag|<tresorId>|<eintragId>|<v+1>`, neu verschlüsseln (Felder neuerer Versionen
+  bleiben so erhalten).
+- Neuer Tresorname mit `T'`, neue Zugänge für alle aktiven Mitglieder mit Version `v + 1`.
+- Der Server übernimmt alles in einer Transaktion, nur wenn `basisVersion = v`, die Zugänge genau
+  die aktiven Mitglieder abdecken und jeder Eintrag mit seiner aktuellen Version dabei ist.
+  Danach weist er Schreiben mit Version `v` ab.
+
 
 ## Einträge
 

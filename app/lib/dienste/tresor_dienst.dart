@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Zustand und Abläufe der App: Anmeldung, Einrichtung, Entsperren, Sync und
-// Einträge des persönlichen Tresors. Alles Ver- und Entschlüsseln passiert
-// hier im Client; zum Server gehen nur Umschläge.
+// Zustand und Abläufe der App: Anmeldung, Einrichtung, Entsperren, Sync,
+// Einträge, Gruppentresore (Freischalten, Mitglieder, Schlüsselwechsel).
+// Alles Ver- und Entschlüsseln passiert hier im Client; zum Server gehen nur
+// Umschläge.
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:passwort_krypto/passwort_krypto.dart';
@@ -10,6 +11,7 @@ import 'package:sodium/sodium_sumo.dart';
 
 import 'anmeldung.dart';
 import 'api.dart';
+import 'gruppen.dart';
 import 'passkey.dart';
 
 enum AppPhase { laden, abgemeldet, einrichten, gesperrt, offen, fehler }
@@ -56,10 +58,37 @@ class TresorDienst extends ChangeNotifier {
   Kontoschluessel? _konto;
   String? get kontoId => _kontoDaten?['id'] as String?;
 
+  /// Ist die Person Admin des Passwortmanagers (Tresore anlegen, AD-Gruppen)?
+  bool admin = false;
+
+  /// Alle Tresore des Kontos (auch die wartenden) und ihre geöffneten Schlüssel.
+  List<TresorInfo> tresore = [];
+  final Map<String, Tresorschluessel> _schluessel = {};
+
+  /// Der angezeigte Tresor.
   String? tresorId;
-  String tresorName = '';
-  Tresorschluessel? _tresor;
+  TresorInfo? get aktiver => tresore.where((t) => t.id == tresorId).firstOrNull;
+  String get tresorName => aktiver?.anzeigeName ?? '';
+  Rolle get rolle => aktiver?.rolle ?? Rolle.lesen;
+  Tresorschluessel? get _tresor => tresorId == null ? null : _schluessel[tresorId];
   int _stand = 0;
+
+  /// Bekannte öffentliche Schlüssel anderer (verschlüsselte Ablage beim Server).
+  BekannteSchluessel bekannte = BekannteSchluessel();
+  int _ablageVersion = 0;
+
+  /// Personen, die auf Freischaltung warten und eine Bestätigung brauchen.
+  List<Wartend> wartende = [];
+  final Set<String> _spaeter = {};
+
+  /// Abgeschlossene Schlüsselwechsel, deren Liste «Passwörter ändern» noch zu zeigen ist.
+  List<WechselErgebnis> wechsel = [];
+
+  /// Fehler bei der Gruppenpflege nach dem Entsperren (nicht blockierend).
+  String? gruppenHinweis;
+
+  /// Einrichtung als Kontorücksetzung (Code und Passkeys verloren).
+  bool zuruecksetzen = false;
   final Map<String, EintragZustand> _eintraege = {};
 
   /// Wartende Einrichtung (Code angezeigt, noch nicht bestätigt).
@@ -94,7 +123,7 @@ class TresorDienst extends ChangeNotifier {
     try {
       final angemeldet = await anmeldung.beimStart();
       if (!angemeldet) return _setze(AppPhase.abgemeldet);
-      await _kontoLaden();
+      await kontoLaden();
     } on AnmeldeFehler catch (e) {
       _setze(AppPhase.abgemeldet, f: e.meldung);
     } catch (e) {
@@ -110,11 +139,13 @@ class TresorDienst extends ChangeNotifier {
     }
   }
 
-  Future<void> _kontoLaden() async {
+  /// Person und Konto vom Server laden (nach der Anmeldung).
+  Future<void> kontoLaden() async {
     final ich = await api.ich();
     final n = ich['nutzer'] as Map<String, dynamic>;
     nutzerName = n['name'] as String? ?? '';
     nutzerEmail = n['email'] as String?;
+    admin = n['admin'] == true;
     _kontoDaten = ich['konto'] as Map<String, dynamic>?;
     geraete = (ich['geraete'] as List).cast<Map<String, dynamic>>();
     _setze(_kontoDaten == null ? AppPhase.einrichten : AppPhase.gesperrt);
@@ -146,7 +177,8 @@ class TresorDienst extends ChangeNotifier {
     final tId = krypto.neueId();
     final t = krypto.neuerTresorschluessel(tId, 1);
     final zugang = krypto.zugangErstellen(tresor: t, fuer: e.oeffentlich, von: e.schluessel, vonKonto: kId);
-    await api.kontoEinrichten({
+    await (zuruecksetzen ? api.kontoZuruecksetzen : api.kontoEinrichten)({
+      if (zuruecksetzen) 'bestaetigung': 'ZURÜCKSETZEN',
       'id': kId,
       'boxPublic': b64(e.oeffentlich.box),
       'signPublic': b64(e.oeffentlich.sign),
@@ -164,7 +196,24 @@ class TresorDienst extends ChangeNotifier {
     geraete = (ich['geraete'] as List).cast<Map<String, dynamic>>();
     _konto = e.schluessel;
     _einrichtung = null;
-    await _tresorOeffnen();
+    zuruecksetzen = false;
+    bekannte = BekannteSchluessel();
+    _ablageVersion = 0;
+    await _nachEntsperren();
+  }
+
+  /// Code und alle Passkeys verloren: neu einrichten. Der alte persönliche
+  /// Tresor ist danach nicht mehr zu öffnen; Gruppentresore warten auf Freischaltung.
+  void zuruecksetzenStarten() {
+    zuruecksetzen = true;
+    _setze(AppPhase.einrichten);
+  }
+
+  void zuruecksetzenAbbrechen() {
+    zuruecksetzen = false;
+    _einrichtung?.schluessel.vernichten();
+    _einrichtung = null;
+    _setze(AppPhase.gesperrt);
   }
 
   Map<String, Object?> _whJson(Wiederherstellung w) => {
@@ -194,7 +243,7 @@ class TresorDienst extends ChangeNotifier {
     final k = krypto.wiederherstellen(wh, kontoId!, code);
     _pruefeEigeneSchluessel(k);
     _konto = k;
-    await _tresorOeffnen();
+    await _nachEntsperren();
   }
 
   Future<void> mitPasskeyEntsperren() async {
@@ -214,7 +263,7 @@ class TresorDienst extends ChangeNotifier {
       schl.dispose();
     }
     unawaited(api.geraetGesehen(g['id'] as String).catchError((_) {}));
-    await _tresorOeffnen();
+    await _nachEntsperren();
   }
 
   /// Die vom Server gelieferten öffentlichen Schlüssel müssen zu den
@@ -283,8 +332,15 @@ class TresorDienst extends ChangeNotifier {
   void sperren() {
     _konto?.vernichten();
     _konto = null;
-    _tresor?.vernichten();
-    _tresor = null;
+    for (final t in _schluessel.values) {
+      t.vernichten();
+    }
+    _schluessel.clear();
+    tresore = [];
+    wartende = [];
+    wechsel = [];
+    gruppenHinweis = null;
+    bekannte = BekannteSchluessel();
     _eintraege.clear();
     _stand = 0;
     if (phase == AppPhase.offen) _setze(AppPhase.gesperrt);
@@ -299,26 +355,374 @@ class TresorDienst extends ChangeNotifier {
 
   // ───────────────────────── Tresor und Sync ─────────────────────────
 
-  Future<void> _tresorOeffnen() async {
-    final tresore = await api.tresore();
-    final t = tresore.firstWhere((t) => t['art'] == 'persoenlich');
-    final z = t['zugang'] as Map<String, dynamic>;
-    if (z['vonKonto'] != kontoId) throw KryptoFehler('Der persönliche Tresor wurde nicht von dir freigegeben.');
-    _tresor = krypto.zugangOeffnen(
-      zugang: TresorZugang(versiegelt: ausB64(z['versiegelt'] as String), signatur: ausB64(z['signatur'] as String), vonKonto: z['vonKonto'] as String),
-      tresorId: t['id'] as String,
-      version: z['version'] as int,
-      ich: _konto!,
-      meinKonto: kontoId!,
-      signierer: _meineOeffentlichen,
-    );
-    tresorId = t['id'] as String;
-    tresorName = krypto.tresornameEntschluesseln(_tresor!, ausB64(t['name'] as String));
+  /// Nach dem Entsperren: Ablage und alle Tresore öffnen, den angezeigten
+  /// synchronisieren, dann im Hintergrund Gruppen pflegen (Schlüsselwechsel,
+  /// Wartende freischalten).
+  Future<void> _nachEntsperren() async {
+    await _ablageLaden();
+    await tresoreLaden();
     _eintraege.clear();
     _stand = 0;
     await synchronisieren();
     _setze(AppPhase.offen);
+    unawaited(gruppenPflegen());
   }
+
+  /// Tresorliste vom Server holen und alle aktiven Tresore öffnen. Zugänge
+  /// prüft der Client selbst (Signatur, Tresor, Version, Empfänger).
+  Future<void> tresoreLaden() async {
+    if (_konto == null) return;
+    final liste = [for (final j in await api.tresore()) TresorInfo.ausJson(j)];
+    final behalten = <String>{};
+    for (final t in liste.where((t) => t.aktiv)) {
+      final z = t.zugang!;
+      final version = z['version'] as int;
+      try {
+        var schl = _schluessel[t.id];
+        if (schl == null || schl.version != version) {
+          final von = z['vonKonto'] as String;
+          if (t.persoenlich && von != kontoId) throw KryptoFehler('Der persönliche Tresor wurde nicht von dir freigegeben.');
+          final signierer = von == kontoId ? _meineOeffentlichen : await _signiererPruefen(von);
+          schl = krypto.zugangOeffnen(
+            zugang: TresorZugang(versiegelt: ausB64(z['versiegelt'] as String), signatur: ausB64(z['signatur'] as String), vonKonto: von),
+            tresorId: t.id,
+            version: version,
+            ich: _konto!,
+            meinKonto: kontoId!,
+            signierer: signierer,
+          );
+          _schluessel.remove(t.id)?.vernichten();
+          _schluessel[t.id] = schl;
+        }
+        behalten.add(t.id);
+        t.name = krypto.tresornameEntschluesseln(schl, t.nameUmschlag!);
+      } on KryptoFehler catch (f) {
+        if (t.persoenlich) rethrow;
+        t.problem = f.meldung;
+      }
+    }
+    for (final id in _schluessel.keys.where((id) => !behalten.contains(id)).toList()) {
+      _schluessel.remove(id)!.vernichten();
+    }
+    tresore = liste;
+    if (tresorId == null || !_schluessel.containsKey(tresorId)) {
+      tresorId = liste.firstWhere((t) => t.persoenlich).id;
+      _eintraege.clear();
+      _stand = 0;
+    }
+    notifyListeners();
+  }
+
+  /// Öffentliche Schlüssel eines anderen Kontos holen und prüfen: Selbstsignatur,
+  /// und – falls schon bekannt – gleicher Schlüssel. Neue merkt die App sich
+  /// (ohne Prüfcode-Bestätigung).
+  Future<OeffentlicheSchluessel> _signiererPruefen(String id) async {
+    final j = await api.kontoSchluessel(id);
+    final o = OeffentlicheSchluessel(
+      kontoId: id,
+      box: ausB64(j['boxPublic'] as String),
+      sign: ausB64(j['signPublic'] as String),
+      signatur: ausB64(j['signatur'] as String),
+    );
+    krypto.oeffentlichePruefen(o);
+    switch (bekannte.stand(krypto, o)) {
+      case SchluesselStand.geaendert:
+        throw KryptoFehler('Der Schlüssel von ${j['name'] ?? 'einem Mitglied'} hat sich geändert. Der Tresor bleibt zu.');
+      case SchluesselStand.unbekannt:
+        if (bekannte.merken(krypto, o, geprueft: false, name: j['name'] as String? ?? '')) await _ablageSpeichern();
+      default:
+    }
+    return o;
+  }
+
+  /// Anderen Tresor anzeigen.
+  Future<void> tresorWaehlen(String id) async {
+    if (id == tresorId || !_schluessel.containsKey(id)) return;
+    tresorId = id;
+    _eintraege.clear();
+    _stand = 0;
+    notifyListeners();
+    await synchronisieren();
+  }
+
+  // ───────────────────────── Ablage (bekannte Schlüssel) ─────────────────────────
+
+  Future<void> _ablageLaden() async {
+    final a = await api.ablage();
+    _ablageVersion = a['version'] as int;
+    final u = a['umschlag'] as String?;
+    bekannte = BekannteSchluessel();
+    if (u == null) return;
+    try {
+      bekannte = BekannteSchluessel.ausJson(krypto.ablageEntschluesseln(_konto!, kontoId!, _ablageVersion, ausB64(u)));
+    } on Exception {
+      // Unlesbar (verändert?): mit leerer Liste weiter – dann fragt die App
+      // wieder nach Prüfcodes, sie vertraut nichts blind.
+      gruppenHinweis = 'Die Liste der bekannten Schlüssel liess sich nicht lesen.';
+    }
+  }
+
+  Future<void> _ablageSpeichern() async {
+    for (var versuch = 0; versuch < 3; versuch++) {
+      final u = krypto.ablageVerschluesseln(_konto!, kontoId!, _ablageVersion + 1, bekannte.toJson());
+      try {
+        _ablageVersion = (await api.ablageSpeichern(_ablageVersion, b64(u)))['version'] as int;
+        return;
+      } on AntwortFehler catch (f) {
+        if (f.status != 409) rethrow;
+        // Ein anderes Gerät war schneller: zusammenführen und nochmals.
+        final v = f.body['version'] as int;
+        final andere = f.body['umschlag'] as String?;
+        if (andere != null) {
+          try {
+            bekannte.zusammenfuehren(krypto, BekannteSchluessel.ausJson(krypto.ablageEntschluesseln(_konto!, kontoId!, v, ausB64(andere))));
+          } on Exception {
+            // unlesbar: eigene Liste gewinnt
+          }
+        }
+        _ablageVersion = v;
+      }
+    }
+  }
+
+  // ───────────────────────── Gruppen pflegen ─────────────────────────
+
+  /// Nach dem Entsperren und auf Wunsch: offene Schlüsselwechsel erledigen und
+  /// Wartende freischalten (geprüfte automatisch, die anderen mit Prüfcode).
+  /// Läuft schon eine Pflege (z. B. nach dem Entsperren), warten weitere
+  /// Aufrufe auf dieselbe – sonst würden zwei Schlüsselwechsel gleichzeitig starten.
+  Future<void> gruppenPflegen() => _pflege ??= _gruppenPflegen().whenComplete(() => _pflege = null);
+  Future<void>? _pflege;
+
+  Future<void> _gruppenPflegen() async {
+    try {
+      for (final t in tresore.where((t) => t.gruppe && t.aktiv && t.wechselNoetig && t.rolle.darfSchreiben && t.problem == null).toList()) {
+        await schluesselWechseln(t.id);
+      }
+      await wartendePruefen();
+    } catch (e) {
+      if (_konto == null) return; // inzwischen gesperrt
+      gruppenHinweis = 'Gruppentresore: ${_text(e)}';
+      notifyListeners();
+    }
+  }
+
+  /// Wer wartet auf Freischaltung? Bekannte, geprüfte Schlüssel werden gleich
+  /// freigeschaltet; für die anderen braucht es eine Bestätigung des Prüfcodes.
+  Future<void> wartendePruefen() async {
+    if (_konto == null) return;
+    final offen = <Wartend>[];
+    for (final t in tresore.where((t) => t.gruppe && t.aktiv && t.wartend > 0 && t.rolle.darfFreischalten && _schluessel.containsKey(t.id))) {
+      final info = await api.mitglieder(t.id);
+      final auto = <Mitglied>[];
+      for (final m in (info['mitglieder'] as List).cast<Map<String, dynamic>>().map(Mitglied.ausJson).where((m) => !m.aktiv)) {
+        final e = freischaltungFuer(krypto, bekannte, m);
+        if (e == Freischaltung.automatisch) {
+          auto.add(m);
+        } else if (!_spaeter.contains('${t.id}|${m.kontoId}')) {
+          offen.add(Wartend(tresor: t, mitglied: m, entscheid: e, pruefcode: krypto.pruefcodeVon(m.schluessel)));
+        }
+      }
+      if (auto.isNotEmpty) await _freischaltenAn(t, auto);
+    }
+    wartende = offen;
+    if (_konto != null) await tresoreLaden();
+  }
+
+  Future<void> _freischaltenAn(TresorInfo t, List<Mitglied> wer) async {
+    final schl = _schluessel[t.id]!;
+    await api.freischalten(t.id, schl.version, [
+      for (final m in wer)
+        () {
+          final z = krypto.zugangErstellen(tresor: schl, fuer: m.schluessel, von: _konto!, vonKonto: kontoId!);
+          return {'kontoId': m.kontoId, 'versiegelt': b64(z.versiegelt), 'signatur': b64(z.signatur)};
+        }(),
+    ]);
+  }
+
+  /// Nach Vergleich des Prüfcodes freischalten (auch in allen anderen
+  /// Tresoren, in denen dieselbe Person wartet).
+  Future<void> freischalten(Wartend w) async {
+    if (w.entscheid == Freischaltung.sperren) throw KryptoFehler('Dieser Schlüssel darf nicht freigeschaltet werden.');
+    final m = w.mitglied;
+    if (bekannte.merken(krypto, m.schluessel, geprueft: true, name: m.name)) await _ablageSpeichern();
+    for (final x in wartende.where((x) => x.mitglied.kontoId == m.kontoId).toList()) {
+      await _freischaltenAn(x.tresor, [x.mitglied]);
+      wartende.remove(x);
+    }
+    await tresoreLaden();
+  }
+
+  /// Jetzt nicht freischalten (bis zum nächsten Entsperren).
+  void spaeter(Wartend w) {
+    _spaeter.add('${w.tresor.id}|${w.mitglied.kontoId}');
+    wartende.remove(w);
+    notifyListeners();
+  }
+
+  /// Prüfcode eines Mitglieds als verglichen merken.
+  Future<void> schluesselBestaetigen(Mitglied m) async {
+    if (bekannte.merken(krypto, m.schluessel, geprueft: true, name: m.name)) await _ablageSpeichern();
+    notifyListeners();
+  }
+
+  SchluesselStand schluesselStand(Mitglied m) =>
+      m.kontoId == kontoId ? SchluesselStand.geprueft : bekannte.stand(krypto, m.schluessel);
+
+  String get meinPruefcode => krypto.pruefcodeVon(_meineOeffentlichen);
+  String pruefcodeVon(Mitglied m) => krypto.pruefcodeVon(m.schluessel);
+
+  // ───────────────────────── Schlüsselwechsel ─────────────────────────
+
+  /// Neuer Tresorschlüssel (Version + 1), alle Einträge neu verschlüsselt,
+  /// neue Zugänge für alle aktiven Mitglieder – in einem Schritt beim Server.
+  /// Liefert die Liste der Passwörter, die entfernte Personen gesehen haben könnten.
+  Future<WechselErgebnis> schluesselWechseln(String tId) async {
+    for (var versuch = 0; versuch < 3; versuch++) {
+      final t = tresore.firstWhere((t) => t.id == tId);
+      final alt = _schluessel[tId];
+      if (alt == null) throw KryptoFehler('Der Tresor ist nicht geöffnet.');
+      final info = await api.mitglieder(tId);
+      final entfernte = [for (final e in ((info['tresor'] as Map)['entfernt'] as List).cast<Map<String, dynamic>>()) e['name'] as String? ?? ''];
+      final aktive = <OeffentlicheSchluessel>[];
+      for (final m in (info['mitglieder'] as List).cast<Map<String, dynamic>>().map(Mitglied.ausJson).where((m) => m.aktiv)) {
+        if (m.kontoId == kontoId) {
+          aktive.add(_meineOeffentlichen);
+          continue;
+        }
+        krypto.oeffentlichePruefen(m.schluessel);
+        final st = bekannte.stand(krypto, m.schluessel);
+        if (st == SchluesselStand.geaendert) throw KryptoFehler('Der Schlüssel von ${m.name} hat sich geändert – Schlüsselwechsel abgebrochen.');
+        if (st == SchluesselStand.unbekannt && bekannte.merken(krypto, m.schluessel, geprueft: false, name: m.name)) await _ablageSpeichern();
+        aktive.add(m.schluessel);
+      }
+      final roh = [
+        for (final e in ((await api.eintraege(tId))['eintraege'] as List).cast<Map<String, dynamic>>())
+          EintragRoh(id: e['id'] as String, version: e['version'] as int, umschlag: ausB64(e['umschlag'] as String),
+              schluesselVersion: e['schluesselVersion'] as int),
+      ];
+      final titel = <String, String>{};
+      for (final e in roh) {
+        try {
+          titel[e.id] = Eintrag.fromJson(krypto.eintragEntschluesseln(alt, e.id, e.umschlag)).titel;
+        } on Exception {
+          titel[e.id] = '(nicht lesbar)';
+        }
+      }
+      final w = schluesselwechselVorbereiten(
+          k: krypto, alt: alt, name: t.name ?? 'Gruppe', eintraege: roh, aktive: aktive, ich: _konto!, meinKonto: kontoId!);
+      final Map<String, dynamic> r;
+      try {
+        r = await api.schluesselwechsel(tId, w.body);
+      } on AntwortFehler catch (f) {
+        w.neu.vernichten();
+        if (f.status == 409) {
+          // In der Zwischenzeit hat sich etwas geändert (Eintrag, Mitglied, jemand anders hat gewechselt).
+          await tresoreLaden();
+          if (!(tresore.firstWhere((x) => x.id == tId).wechselNoetig) && f.fehler == 'schluessel_veraltet') {
+            return WechselErgebnis(tresorId: tId, tresorName: t.anzeigeName, entfernte: entfernte, zuAendern: const []);
+          }
+          continue;
+        }
+        rethrow;
+      }
+      _schluessel.remove(tId)?.vernichten();
+      _schluessel[tId] = w.neu;
+      if (tId == tresorId) {
+        _eintraege.clear();
+        _stand = 0;
+      }
+      await tresoreLaden();
+      if (tId == tresorId) await synchronisieren();
+      final ergebnis = WechselErgebnis(
+        tresorId: tId,
+        tresorName: t.anzeigeName,
+        entfernte: entfernte,
+        zuAendern: [for (final id in (r['zuAendern'] as List).cast<String>()) (id, titel[id] ?? '')],
+      );
+      if (ergebnis.zuAendern.isNotEmpty || entfernte.isNotEmpty) wechsel.add(ergebnis);
+      notifyListeners();
+      return ergebnis;
+    }
+    throw StateError('Der Schlüsselwechsel klappt gerade nicht (zu viele gleichzeitige Änderungen). Bitte später nochmals.');
+  }
+
+  void wechselGesehen(WechselErgebnis e) {
+    wechsel.remove(e);
+    notifyListeners();
+  }
+
+  // ───────────────────────── Tresore und Mitglieder verwalten ─────────────────────────
+
+  /// Gruppentresor anlegen (nur Admins). [adGruppe] null = eigene Gruppe.
+  Future<void> tresorAnlegen(String name, {String? adGruppe}) async {
+    final id = krypto.neueId();
+    final t = krypto.neuerTresorschluessel(id, 1);
+    try {
+      final z = krypto.zugangErstellen(tresor: t, fuer: _meineOeffentlichen, von: _konto!, vonKonto: kontoId!);
+      await api.tresorAnlegen({
+        'id': id,
+        'art': adGruppe == null ? 'eigen' : 'ad',
+        'adGruppe': ?adGruppe,
+        'name': b64(krypto.tresornameVerschluesseln(t, name)),
+        'zugang': {'versiegelt': b64(z.versiegelt), 'signatur': b64(z.signatur)},
+      });
+    } finally {
+      t.vernichten();
+    }
+    await tresoreLaden();
+    await tresorWaehlen(id);
+  }
+
+  Future<Map<String, dynamic>> mitgliederLaden(String tId) => api.mitglieder(tId);
+
+  Future<List<Map<String, dynamic>>> kontenSuchen(String suche) => api.kontenSuchen(suche);
+
+  /// Person hinzufügen; sie wartet dann auf Freischaltung (gleich danach geprüft).
+  Future<void> mitgliedHinzufuegen(String tId, String kontoId, Rolle rolle) async {
+    await api.mitgliedHinzufuegen(tId, kontoId, rolle.name);
+    await tresoreLaden();
+    await wartendePruefen();
+  }
+
+  Future<void> rolleAendern(String tId, String kontoId, Rolle rolle) async {
+    await api.rolleAendern(tId, kontoId, rolle.name);
+    await tresoreLaden();
+  }
+
+  /// Entfernen; war die Person aktiv, gleich danach Schlüssel wechseln.
+  Future<WechselErgebnis?> mitgliedEntfernen(String tId, String wer) async {
+    final r = await api.mitgliedEntfernen(tId, wer);
+    await tresoreLaden();
+    if (r['wechselNoetig'] == true) return schluesselWechseln(tId);
+    return null;
+  }
+
+  /// Selbst austreten.
+  Future<void> austreten(String tId) async {
+    await api.mitgliedEntfernen(tId, kontoId!);
+    if (tresorId == tId) tresorId = null;
+    await tresoreLaden();
+    await synchronisieren();
+  }
+
+  Future<void> umbenennen(String tId, String name) async {
+    final schl = _schluessel[tId]!;
+    await api.tresorUmbenennen(tId, schl.version, b64(krypto.tresornameVerschluesseln(schl, name)));
+    await tresoreLaden();
+  }
+
+  Future<List<String>> adGruppen() => api.adGruppen();
+
+  Future<void> adGruppeSetzen(String tId, String? gruppe) async {
+    await api.adGruppeSetzen(tId, gruppe);
+    await tresoreLaden();
+  }
+
+  Future<Map<String, dynamic>> tresorProtokoll(String tId) => api.tresorProtokoll(tId);
+
+  /// Titel eines Eintrags im angezeigten Tresor (für Protokoll und Listen).
+  String? titelVon(String eintragId) => _eintraege[eintragId]?.eintrag?.titel;
 
   Future<void> synchronisieren() async {
     if (_tresor == null) return;
@@ -361,6 +765,21 @@ class TresorDienst extends ChangeNotifier {
   /// Neu anlegen ([alt] == null) oder ändern. Bei einem Konflikt (jemand war
   /// schneller) wird die eigene Fassung als Kopie gespeichert.
   Future<Gespeichert> speichern(EintragZustand? alt, Eintrag neu) async {
+    try {
+      return await _speichern(alt, neu);
+    } on AntwortFehler catch (f) {
+      if (f.status != 409 || f.fehler != 'schluessel_veraltet') rethrow;
+      // Jemand hat inzwischen den Tresorschlüssel gewechselt: neu laden und nochmals.
+      await tresoreLaden();
+      _eintraege.clear();
+      _stand = 0;
+      await synchronisieren();
+      final aktuell = alt == null ? null : _eintraege[alt.id];
+      return _speichern(aktuell, neu);
+    }
+  }
+
+  Future<Gespeichert> _speichern(EintragZustand? alt, Eintrag neu) async {
     if (alt != null && alt.eintrag != null && alt.eintrag!.passwort != neu.passwort && alt.eintrag!.passwort.isNotEmpty) {
       neu.verlaufHinzufuegen(alt.eintrag!.passwort, alt.geaendert);
     }

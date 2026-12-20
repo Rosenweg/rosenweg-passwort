@@ -7,9 +7,10 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const express = require('express');
-const { transaktion } = require('./db');
+const { transaktion, protokollieren: protokoll } = require('./db');
 const P = require('./pruefen');
 const { middleware } = require('./auth');
+const gruppen = require('./gruppen');
 
 const b64 = (b) => (b ? Buffer.from(b).toString('base64') : null);
 
@@ -49,14 +50,17 @@ function sicherheitsHeader(csp) {
   };
 }
 
-function erstellen({ pool, config, pruefen, protokollFehler = console.error }) {
+function erstellen({ pool, config, pruefen, abgleich = null, protokollFehler = console.error }) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', config.vertrauteProxies);
   app.use(sicherheitsHeader(cspFuer(config.oidc.issuer)));
 
   const api = express.Router();
-  api.use(express.json({ limit: '256kb' }));
+  // Der Schlüsselwechsel schickt alle Einträge eines Tresors auf einmal.
+  const jsonKlein = express.json({ limit: '256kb' });
+  const jsonGross = express.json({ limit: '32mb' });
+  api.use((req, res, next) => (req.path.endsWith('/schluesselwechsel') ? jsonGross : jsonKlein)(req, res, next));
   api.use((req, res, next) => {
     res.set('Cache-Control', 'no-store');
     next();
@@ -91,11 +95,11 @@ function erstellen({ pool, config, pruefen, protokollFehler = console.error }) {
     return k;
   }
 
-  async function protokoll(db, kontoId, aktion, ids = {}, details = {}) {
-    await db.query(
-      'INSERT INTO protokoll (konto_id, aktion, tresor_id, eintrag_id, geraet_id, details) VALUES ($1,$2,$3,$4,$5,$6)',
-      [kontoId, aktion, ids.tresor || null, ids.eintrag || null, ids.geraet || null, details],
-    );
+  /** Admin des Passwortmanagers: authentik-Gruppe aus dem Token, sonst aus dem letzten AD-Abgleich. */
+  async function istAdmin(req) {
+    let g = req.nutzer.gruppen;
+    if (!g.length && abgleich?.an) g = abgleich.gruppenVon(req.nutzer.sub) || [];
+    return g.some((x) => config.adminGruppen.includes(String(x).toLowerCase()));
   }
 
   const kontoJson = (k) => ({
@@ -122,8 +126,13 @@ function erstellen({ pool, config, pruefen, protokollFehler = console.error }) {
     const k = await kontoVon(req);
     let geraete = [];
     if (k) ({ rows: geraete } = await pool.query('SELECT * FROM geraet WHERE konto_id = $1 ORDER BY erstellt', [k.id]));
+    // Anzeigename nachführen (für Mitgliederlisten), wenn er sich in authentik geändert hat.
+    if (k && req.nutzer.name && k.name !== req.nutzer.name) {
+      await pool.query('UPDATE konto SET name = $2 WHERE id = $1', [k.id, req.nutzer.name]);
+      k.name = req.nutzer.name;
+    }
     res.json({
-      nutzer: { name: req.nutzer.name, email: req.nutzer.email },
+      nutzer: { name: req.nutzer.name, email: req.nutzer.email, admin: await istAdmin(req) },
       konto: k ? kontoJson(k) : null,
       geraete: geraete.map(geraetJson),
     });
@@ -150,9 +159,8 @@ function erstellen({ pool, config, pruefen, protokollFehler = console.error }) {
     await protokoll(db, kontoId, 'geraet_angemeldet', { geraet: g.id }, { art: g.art, name: g.name });
   }
 
-  // Einrichtung: Konto, persönlicher Tresor und (optional) erstes Gerät in einem Schritt.
-  api.post('/konto', asynchron(async (req, res) => {
-    const b = req.body || {};
+  /** Einrichtungsdaten lesen und alle Signaturen prüfen (Einrichtung und Zurücksetzen). */
+  function einrichtungLesen(b) {
     const id = P.uuid(b.id, 'id');
     const box = P.bytes(b.boxPublic, 'boxPublic', { genau: 32 });
     const sign = P.bytes(b.signPublic, 'signPublic', { genau: 32 });
@@ -172,30 +180,101 @@ function erstellen({ pool, config, pruefen, protokollFehler = console.error }) {
       throw new P.EingabeFehler('tresor.zugang.signatur', 'signatur');
     }
     const geraet = b.geraet ? geraetLesen(b.geraet, id, sign) : null;
+    return { id, box, sign, signatur, salz, ops, mem, whUmschlag, tresorId, name, versiegelt, zSignatur, geraet };
+  }
 
+  async function kontoAnlegen(db, req, e) {
+    await db.query(
+      `INSERT INTO konto (id, authentik_sub, name, box_public, sign_public, schluessel_signatur, wh_salz, wh_ops, wh_mem, wh_umschlag)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [e.id, req.nutzer.sub, req.nutzer.name, e.box, e.sign, e.signatur, e.salz, e.ops, e.mem, e.whUmschlag],
+    );
+    await db.query(
+      `INSERT INTO tresor (id, art, name_umschlag, besitzer, erstellt_von) VALUES ($1,'persoenlich',$2,$3,$3)`,
+      [e.tresorId, e.name, e.id],
+    );
+    await db.query(
+      `INSERT INTO mitglied (tresor_id, konto_id, rolle, status, quelle, zugang_versiegelt, zugang_signatur, zugang_von, schluessel_version)
+       VALUES ($1,$2,'verwalten','aktiv','besitzer',$3,$4,$2,1)`,
+      [e.tresorId, e.id, e.versiegelt, e.zSignatur],
+    );
+  }
+
+  // Einrichtung: Konto, persönlicher Tresor und (optional) erstes Gerät in einem Schritt.
+  api.post('/konto', asynchron(async (req, res) => {
+    const e = einrichtungLesen(req.body || {});
     const ergebnis = await transaktion(pool, async (db) => {
       await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [req.nutzer.sub]);
       if (await kontoVon(req, db)) return null;
-      await db.query(
-        `INSERT INTO konto (id, authentik_sub, name, box_public, sign_public, schluessel_signatur, wh_salz, wh_ops, wh_mem, wh_umschlag)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-        [id, req.nutzer.sub, req.nutzer.name, box, sign, signatur, salz, ops, mem, whUmschlag],
-      );
-      await db.query(
-        `INSERT INTO tresor (id, art, name_umschlag, besitzer, erstellt_von) VALUES ($1,'persoenlich',$2,$3,$3)`,
-        [tresorId, name, id],
-      );
-      await db.query(
-        `INSERT INTO mitglied (tresor_id, konto_id, rolle, status, quelle, zugang_versiegelt, zugang_signatur, zugang_von, schluessel_version)
-         VALUES ($1,$2,'verwalten','aktiv','besitzer',$3,$4,$2,1)`,
-        [tresorId, id, versiegelt, zSignatur],
-      );
-      await protokoll(db, id, 'konto_eingerichtet', { tresor: tresorId });
-      if (geraet) await geraetSpeichern(db, id, geraet);
+      await kontoAnlegen(db, req, e);
+      await protokoll(db, e.id, 'konto_eingerichtet', { tresor: e.tresorId });
+      if (e.geraet) await geraetSpeichern(db, e.id, e.geraet);
       return true;
     });
     if (!ergebnis) return res.status(409).json({ fehler: 'konto_vorhanden' });
-    res.status(201).json({ id });
+    res.status(201).json({ id: e.id });
+  }));
+
+  /**
+   * Konto zurücksetzen (Geräte und Code verloren): neues Konto mit neuen
+   * Schlüsseln und neuem persönlichem Tresor. Der alte persönliche Tresor ist
+   * damit nicht mehr zu öffnen (bleibt aber in der Datenbank). Gruppentresore
+   * stehen danach auf «ausstehend», bis ein anderes Mitglied freischaltet; weil
+   * der alte Schlüssel in fremde Hände geraten sein kann, ist dort ein
+   * Schlüsselwechsel nötig.
+   */
+  api.post('/konto/zuruecksetzen', asynchron(async (req, res) => {
+    const e = einrichtungLesen(req.body || {});
+    if (req.body?.bestaetigung !== 'ZURÜCKSETZEN') throw new P.EingabeFehler('bestaetigung');
+    const ergebnis = await transaktion(pool, async (db) => {
+      await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [req.nutzer.sub]);
+      const alt = await kontoVon(req, db);
+      if (!alt) return { status: 409, body: { fehler: 'kein_konto' } };
+      if (alt.id === e.id) return { status: 409, body: { fehler: 'id_vergeben' } };
+      // Erst das alte Konto aus dem eindeutigen Index nehmen, dann das neue anlegen.
+      await db.query('UPDATE konto SET ersetzt_durch = id, ersetzt_am = now() WHERE id = $1', [alt.id]);
+      await kontoAnlegen(db, req, e);
+      await db.query('UPDATE konto SET ersetzt_durch = $2 WHERE id = $1', [alt.id, e.id]);
+      await db.query('UPDATE geraet SET freigegeben_von = NULL WHERE freigegeben_von IN (SELECT id FROM geraet WHERE konto_id = $1)', [alt.id]);
+      await db.query('DELETE FROM geraet WHERE konto_id = $1', [alt.id]);
+      const { rows } = await db.query(
+        `SELECT m.tresor_id, m.rolle, m.quelle FROM mitglied m JOIN tresor t ON t.id = m.tresor_id
+          WHERE m.konto_id = $1 AND t.art <> 'persoenlich' ORDER BY m.tresor_id`, [alt.id]);
+      for (const m of rows) {
+        const t = await gruppen.tresorSperren(db, m.tresor_id);
+        await gruppen.mitgliedEntfernen(db, protokoll, { tresor: t, kontoId: alt.id, grund: 'zurueckgesetzt' });
+        await db.query(
+          `INSERT INTO mitglied (tresor_id, konto_id, rolle, status, quelle) VALUES ($1,$2,$3,'ausstehend',$4)`,
+          [m.tresor_id, e.id, m.rolle, m.quelle]);
+        await protokoll(db, e.id, 'mitglied_hinzugefuegt', { tresor: m.tresor_id }, { konto: e.id, rolle: m.rolle, grund: 'zurueckgesetzt' });
+      }
+      await protokoll(db, e.id, 'konto_zurueckgesetzt', { tresor: e.tresorId }, { altesKonto: alt.id, gruppentresore: rows.length });
+      if (e.geraet) await geraetSpeichern(db, e.id, e.geraet);
+      return { status: 201, body: { id: e.id, gruppentresore: rows.length } };
+    });
+    res.status(ergebnis.status).json(ergebnis.body);
+  }));
+
+  // Private Ablage (bekannte Schlüssel), verschlüsselt; mit Versionsprüfung.
+  api.get('/konto/ablage', asynchron(async (req, res) => {
+    const k = await mussKonto(req, res);
+    if (!k) return;
+    res.json({ version: k.ablage_version, umschlag: b64(k.ablage_umschlag) });
+  }));
+
+  api.put('/konto/ablage', asynchron(async (req, res) => {
+    const k = await mussKonto(req, res);
+    if (!k) return;
+    const basis = P.ganzzahl(req.body?.basisVersion, 'basisVersion');
+    const umschlag = P.umschlag(req.body?.umschlag, 'umschlag', 256 * 1024 - 1024);
+    const r = await pool.query(
+      'UPDATE konto SET ablage_umschlag = $3, ablage_version = ablage_version + 1 WHERE id = $1 AND ablage_version = $2 RETURNING ablage_version',
+      [k.id, basis, umschlag]);
+    if (!r.rowCount) {
+      const { rows: [a] } = await pool.query('SELECT ablage_version, ablage_umschlag FROM konto WHERE id = $1', [k.id]);
+      return res.status(409).json({ fehler: 'konflikt', version: a.ablage_version, umschlag: b64(a.ablage_umschlag) });
+    }
+    res.json({ version: r.rows[0].ablage_version });
   }));
 
   // Neuer Wiederherstellungscode (nach einer Wiederherstellung oder auf Wunsch).
@@ -269,7 +348,11 @@ function erstellen({ pool, config, pruefen, protokollFehler = console.error }) {
     if (!k) return;
     const { rows } = await pool.query(
       `SELECT t.id, t.art, t.name_umschlag, t.schluessel_version, t.ad_gruppe,
-              m.rolle, m.status, m.zugang_versiegelt, m.zugang_signatur, m.zugang_von, m.schluessel_version AS zugang_version
+              m.rolle, m.status, m.zugang_versiegelt, m.zugang_signatur, m.zugang_von, m.schluessel_version AS zugang_version,
+              (SELECT count(*)::int FROM mitglied w WHERE w.tresor_id = t.id AND w.status = 'ausstehend') AS wartend,
+              (SELECT count(*)::int FROM mitglied v WHERE v.tresor_id = t.id AND v.status = 'aktiv' AND v.rolle = 'verwalten') AS verwalter,
+              (SELECT count(*)::int FROM mitglied a WHERE a.tresor_id = t.id) AS mitglieder,
+              EXISTS (SELECT 1 FROM tresor_entfernt e WHERE e.tresor_id = t.id) AS wechsel_noetig
          FROM mitglied m JOIN tresor t ON t.id = m.tresor_id
         WHERE m.konto_id = $1 ORDER BY t.art <> 'persoenlich', t.erstellt`,
       [k.id],
@@ -278,11 +361,13 @@ function erstellen({ pool, config, pruefen, protokollFehler = console.error }) {
       tresore: rows.map((r) => ({
         id: r.id,
         art: r.art,
-        name: b64(r.name_umschlag),
+        name: r.status === 'aktiv' ? b64(r.name_umschlag) : null,
         schluesselVersion: r.schluessel_version,
         adGruppe: r.ad_gruppe,
         rolle: r.rolle,
         status: r.status,
+        // Nur für aktive Mitglieder: wer wartet, wie viele verwalten, Schlüsselwechsel offen?
+        ...(r.status === 'aktiv' ? { wartend: r.wartend, verwalter: r.verwalter, mitglieder: r.mitglieder, wechselNoetig: r.wechsel_noetig } : {}),
         zugang: r.status === 'aktiv'
           ? { versiegelt: b64(r.zugang_versiegelt), signatur: b64(r.zugang_signatur), vonKonto: r.zugang_von, version: r.zugang_version }
           : null,
@@ -296,8 +381,10 @@ function erstellen({ pool, config, pruefen, protokollFehler = console.error }) {
     if (!k) return null;
     const tresorId = P.uuid(req.params.tresor, 'tresor');
     const { rows } = await db.query(
+      // Beim Schreiben die Tresorzeile teilend sperren: ein gleichzeitiger
+      // Schlüsselwechsel (FOR UPDATE) wartet, bis der Eintrag gespeichert ist.
       `SELECT t.id, t.schluessel_version, m.rolle, m.status FROM tresor t
-         JOIN mitglied m ON m.tresor_id = t.id AND m.konto_id = $2 WHERE t.id = $1`,
+         JOIN mitglied m ON m.tresor_id = t.id AND m.konto_id = $2 WHERE t.id = $1${schreiben ? ' FOR SHARE OF t' : ''}`,
       [tresorId, k.id],
     );
     const m = rows[0];
@@ -429,6 +516,8 @@ function erstellen({ pool, config, pruefen, protokollFehler = console.error }) {
       protokoll: rows.map((r) => ({ zeit: r.zeit, aktion: r.aktion, tresorId: r.tresor_id, eintragId: r.eintrag_id, geraetId: r.geraet_id, details: r.details })),
     });
   }));
+
+  gruppen.einbinden(api, { pool, asynchron, mussKonto, protokoll, istAdmin, abgleich, b64 });
 
   api.use((req, res) => res.status(404).json({ fehler: 'unbekannt' }));
 

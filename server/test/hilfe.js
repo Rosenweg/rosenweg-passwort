@@ -9,7 +9,7 @@ const crypto = require('node:crypto');
 
 const ISSUER = 'https://authentik.test/application/o/passwort/';
 
-async function umgebung() {
+async function umgebung({ authentik = null } = {}) {
   const { default: EmbeddedPostgres } = await import('embedded-postgres');
   const { generateKeyPair, exportJWK, createLocalJWKSet, SignJWT } = await import('jose');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pw-pg-'));
@@ -34,21 +34,26 @@ async function umgebung() {
   const { pruefer } = require('../lib/auth');
   const pruefen = pruefer(config.oidc, { jwks: createLocalJWKSet({ keys: [jwk] }) });
 
-  async function token(sub, { aud = 'passwort', iss = ISSUER, ablauf = '5m', name = `Person ${sub}` } = {}) {
-    return new SignJWT({ name, email: `${sub}@test`, azp: aud })
+  async function token(sub, { aud = 'passwort', iss = ISSUER, ablauf = '5m', name = `Person ${sub}`, gruppen } = {}) {
+    return new SignJWT({ name, email: `${sub}@test`, azp: aud, ...(gruppen ? { groups: gruppen } : {}) })
       .setProtectedHeader({ alg: 'RS256', kid: 'test' })
       .setIssuer(iss).setAudience(aud).setSubject(sub).setIssuedAt().setExpirationTime(ablauf)
       .sign(privateKey);
   }
 
+  // AD-Abgleich: authentik-API als Attrappe (holen-Funktion), sonst aus.
+  const { abgleicher } = require('../lib/abgleich');
+  const klient = authentik ? require('../lib/authentik').klient({ apiUrl: 'https://authentik.test', apiToken: 't', holen: authentik }) : null;
+  const abgleich = abgleicher({ pool, klient, protokoll: db.protokollieren, log: { warn() {}, error: (m) => process.env.ABGLEICH_LOG && console.error(m), log() {} } });
+
   const { erstellen } = require('../lib/app');
-  const app = erstellen({ pool, config, pruefen, protokollFehler: () => {} });
+  const app = erstellen({ pool, config, pruefen, abgleich, protokollFehler: (e) => console.error(e) });
   const server = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
   const basis = `http://127.0.0.1:${server.address().port}/api/v1`;
 
   /** Kleiner Client für eine angemeldete Person. */
-  async function als(sub) {
-    const t = await token(sub);
+  async function als(sub, opt = {}) {
+    const t = await token(sub, opt);
     const anfrage = async (methode, pfad, body) => {
       const r = await fetch(basis + pfad, {
         method: methode,
@@ -73,7 +78,7 @@ async function umgebung() {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 
-  return { basis, pool, token, als, ende, config };
+  return { basis, pool, token, als, ende, config, abgleich };
 }
 
 const uuid = () => crypto.randomUUID();

@@ -7,6 +7,7 @@ import '../dienste/passkey.dart';
 import '../dienste/tresor_dienst.dart';
 import '../werkzeuge.dart';
 import 'code_pdf.dart';
+import 'gruppen_dialoge.dart';
 
 /// Sperrzeit in Minuten (nur für diese Sitzung; Standard 5).
 final ValueNotifier<int> sperrMinuten = ValueNotifier(5);
@@ -57,6 +58,15 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
             if (d.geraete.isEmpty) const ListTile(title: Text('Noch keine. Ohne Passkey brauchst du zum Entsperren den Wiederherstellungscode.')),
             if (d.passkeys.verfuegbar)
               EinstellungsLink(titel: 'Passkey hinzufügen', symbol: Icons.add, onTap: () => passkeyEinrichten(context, d)),
+          ],
+        ),
+        EinstellungsAbschnitt(
+          titel: 'Mein Prüfcode',
+          symbol: Icons.verified_user_outlined,
+          erklaerung: 'Wer dich für einen Gruppentresor freischaltet, vergleicht diesen Code mit dir – '
+              'persönlich oder am Telefon. So kann niemand einen falschen Schlüssel unterschieben.',
+          zeilen: [
+            Padding(padding: const EdgeInsets.all(16), child: PruefcodeAnzeige(d.meinPruefcode)),
           ],
         ),
         EinstellungsAbschnitt(
@@ -137,6 +147,15 @@ const _aktionen = {
   'eintrag_geaendert': 'Eintrag geändert',
   'eintrag_geloescht': 'Eintrag in den Papierkorb',
   'eintrag_wiederhergestellt': 'Eintrag wiederhergestellt',
+  'konto_zurueckgesetzt': 'Konto zurückgesetzt',
+  'tresor_angelegt': 'Gruppentresor angelegt',
+  'tresor_umbenannt': 'Tresor umbenannt',
+  'mitglied_hinzugefuegt': 'Mitglied hinzugefügt',
+  'mitglied_entfernt': 'Mitglied entfernt',
+  'rolle_geaendert': 'Rolle geändert',
+  'freigeschaltet': 'Jemanden freigeschaltet',
+  'schluessel_gewechselt': 'Tresorschlüssel gewechselt',
+  'ad_gruppe_geaendert': 'AD-Gruppe geändert',
 };
 
 Future<void> _protokoll(BuildContext context, TresorDienst d) async {

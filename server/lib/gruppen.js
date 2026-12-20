@@ -1,0 +1,414 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Gruppentresore (Etappe 2): anlegen, Mitglieder, Rollen, Freischalten,
+// Schlüsselwechsel, Protokoll, AD-Gruppe verknüpfen.
+//
+// Der Server kennt keinen Tresorschlüssel. Er kann darum niemandem Zugriff
+// geben: Ein Mitglied mit Zugriff versiegelt den Schlüssel für die neue Person
+// und signiert diesen Zugang. Der Server prüft nur Rollen, Versionen und dass
+// die Signatur vom hochladenden Konto stammt.
+'use strict';
+const P = require('./pruefen');
+const { transaktion } = require('./db');
+const { AuthentikFehler } = require('./authentik');
+
+const RANG = { lesen: 1, bearbeiten: 2, verwalten: 3 };
+const ROLLEN = Object.keys(RANG);
+
+/** Antwort mit Status und Body, die eine Transaktion zurückgibt. */
+const antwort = (status, body) => ({ status, body });
+
+function rolleLesen(wert, feld = 'rolle') {
+  if (!ROLLEN.includes(wert)) throw new P.EingabeFehler(feld, 'keine_rolle');
+  return wert;
+}
+
+/** Tresorzeile sperren (FOR UPDATE): serialisiert Mitglieder, Freischalten und Schlüsselwechsel. */
+async function tresorSperren(db, tresorId) {
+  const { rows: [t] } = await db.query('SELECT * FROM tresor WHERE id = $1 FOR UPDATE', [tresorId]);
+  return t || null;
+}
+
+async function aktiveVerwalter(db, tresorId) {
+  const { rows: [z] } = await db.query(
+    "SELECT count(*)::int AS n FROM mitglied WHERE tresor_id = $1 AND rolle = 'verwalten' AND status = 'aktiv'", [tresorId]);
+  return z.n;
+}
+
+/**
+ * Mitglied entfernen (Tresorzeile muss gesperrt sein). War es aktiv, kennt es
+ * den Tresorschlüssel: dann ist ein Schlüsselwechsel nötig (tresor_entfernt).
+ */
+async function mitgliedEntfernen(db, protokoll, { tresor, kontoId, von = null, grund }) {
+  const { rows: [m] } = await db.query(
+    'DELETE FROM mitglied WHERE tresor_id = $1 AND konto_id = $2 RETURNING status, rolle, quelle', [tresor.id, kontoId]);
+  if (!m) return null;
+  if (m.status === 'aktiv') {
+    await db.query(
+      'INSERT INTO tresor_entfernt (tresor_id, konto_id, entfernt_von, grund, schluessel_version) VALUES ($1,$2,$3,$4,$5)',
+      [tresor.id, kontoId, von, grund, tresor.schluessel_version]);
+  }
+  await protokoll(db, von, 'mitglied_entfernt', { tresor: tresor.id },
+    { konto: kontoId, grund, rolle: m.rolle, warAktiv: m.status === 'aktiv' });
+  return m;
+}
+
+/** Zugang aus dem Body lesen und die Signatur des hochladenden Kontos prüfen. */
+function zugangLesen(z, feld, { tresorId, version, signPublic }) {
+  if (!z || typeof z !== 'object') throw new P.EingabeFehler(feld);
+  const kontoId = P.uuid(z.kontoId, `${feld}.kontoId`);
+  const versiegelt = P.bytes(z.versiegelt, `${feld}.versiegelt`, { min: 48 + 32, max: 1024 });
+  const signatur = P.bytes(z.signatur, `${feld}.signatur`, { genau: 64 });
+  if (!P.signaturOk(signPublic, P.signText('tresorzugang', [tresorId, version, kontoId], versiegelt), signatur)) {
+    throw new P.EingabeFehler(`${feld}.signatur`, 'signatur');
+  }
+  return { kontoId, versiegelt, signatur };
+}
+
+/**
+ * Bindet die Endpunkte ein.
+ * @param {import('express').Router} api
+ * @param {object} h  Hilfen aus app.js
+ */
+function einbinden(api, h) {
+  const { pool, asynchron, mussKonto, protokoll, istAdmin, abgleich, b64 } = h;
+
+  /** Eigene Mitgliedschaft (aktiv) mit Mindestrolle; sperrt die Tresorzeile. */
+  async function zugriff(req, res, db, { min = 'lesen', sperren = 'FOR UPDATE' } = {}) {
+    const k = await mussKonto(req, res, db);
+    if (!k) return null;
+    const tresorId = P.uuid(req.params.tresor, 'tresor');
+    const { rows: [t] } = await db.query(`SELECT * FROM tresor WHERE id = $1 ${sperren}`, [tresorId]);
+    const { rows: [m] } = t
+      ? await db.query('SELECT * FROM mitglied WHERE tresor_id = $1 AND konto_id = $2', [tresorId, k.id])
+      : { rows: [] };
+    if (!t || !m || m.status !== 'aktiv') {
+      res.status(404).json({ fehler: 'unbekannt' });
+      return null;
+    }
+    if (RANG[m.rolle] < RANG[min]) {
+      res.status(403).json({ fehler: 'keine_berechtigung', noetig: min });
+      return null;
+    }
+    return { konto: k, tresor: t, rolle: m.rolle };
+  }
+
+  /**
+   * Transaktion mit Antwort; antwortet nicht, wenn fn schon geantwortet hat
+   * (null). Ein Fehler mit «antwort» rollt zurück und antwortet damit.
+   * [danach] läuft nach erfolgreichem Abschluss (z. B. AD-Abgleich anstossen).
+   */
+  const mitTransaktion = (fn, danach) => asynchron(async (req, res) => {
+    let a;
+    try {
+      a = await transaktion(pool, (db) => fn(req, res, db));
+    } catch (e) {
+      if (!e.antwort) throw e;
+      a = e.antwort;
+    }
+    if (a) res.status(a.status).json(a.body);
+    if (a && a.status < 300 && danach) danach(req, a);
+  });
+
+  /** AD-Abgleich eines Tresors im Hintergrund anstossen (Fehler nur loggen). */
+  const abgleichAnstossen = (req, a) => {
+    const id = a.body?.id || req.params.tresor;
+    if (abgleich?.an && a.body?.abgleichen) abgleich.tresorAbgleichen(id).catch(() => {});
+  };
+
+  // ───── Tresor anlegen (Admin) ─────
+  api.post('/tresore', mitTransaktion(async (req, res, db) => {
+    const k = await mussKonto(req, res, db);
+    if (!k) return null;
+    if (!(await istAdmin(req))) return antwort(403, { fehler: 'nur_admin' });
+    const b = req.body || {};
+    const id = P.uuid(b.id, 'id');
+    if (b.art !== 'ad' && b.art !== 'eigen') throw new P.EingabeFehler('art');
+    const adGruppe = b.art === 'ad' ? P.text(b.adGruppe, 'adGruppe', { max: 150, leer: false }) : null;
+    const name = P.umschlag(b.name, 'name', 4096);
+    const z = zugangLesen({ ...b.zugang, kontoId: k.id }, 'zugang', { tresorId: id, version: 1, signPublic: k.sign_public });
+    const { rowCount } = await db.query(
+      `INSERT INTO tresor (id, art, name_umschlag, ad_gruppe, erstellt_von) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING`,
+      [id, b.art, name, adGruppe, k.id]);
+    if (!rowCount) return antwort(409, { fehler: 'id_vergeben' });
+    await db.query(
+      `INSERT INTO mitglied (tresor_id, konto_id, rolle, status, quelle, zugang_versiegelt, zugang_signatur, zugang_von, schluessel_version)
+       VALUES ($1,$2,'verwalten','aktiv','manuell',$3,$4,$2,1)`,
+      [id, k.id, z.versiegelt, z.signatur]);
+    await protokoll(db, k.id, 'tresor_angelegt', { tresor: id }, { art: b.art, adGruppe });
+    return antwort(201, { id, abgleichen: b.art === 'ad' });
+  }, abgleichAnstossen));
+
+  // ───── Personen suchen (zum Hinzufügen) ─────
+  api.get('/konten', asynchron(async (req, res) => {
+    const k = await mussKonto(req, res);
+    if (!k) return;
+    const suche = P.text(String(req.query.suche ?? ''), 'suche', { max: 100 });
+    if (suche.length < 2) return res.json({ konten: [] });
+    const { rows } = await pool.query(
+      `SELECT id, name FROM konto WHERE ersetzt_durch IS NULL AND id <> $1 AND name ILIKE $2 ESCAPE '\\' ORDER BY name LIMIT 20`,
+      [k.id, `%${suche.replace(/[\\%_]/g, (c) => `\\${c}`)}%`]);
+    res.json({ konten: rows });
+  }));
+
+  // ───── Mitglieder ─────
+  api.get('/tresore/:tresor/mitglieder', mitTransaktion(async (req, res, db) => {
+    const z = await zugriff(req, res, db, { sperren: '' });
+    if (!z) return null;
+    const { rows } = await db.query(
+      // «ersetzt»: Konto, das diese Person vorher hatte (Konto zurückgesetzt) – die App warnt dann.
+      `SELECT m.*, k.name, k.box_public, k.sign_public, k.schluessel_signatur,
+              (SELECT a.id FROM konto a WHERE a.ersetzt_durch = k.id AND a.id <> k.id ORDER BY a.ersetzt_am DESC LIMIT 1) AS ersetzt
+         FROM mitglied m JOIN konto k ON k.id = m.konto_id
+        WHERE m.tresor_id = $1 ORDER BY m.status, k.name`, [z.tresor.id]);
+    const { rows: entfernt } = await db.query(
+      `SELECT e.konto_id, k.name, e.entfernt, e.grund FROM tresor_entfernt e JOIN konto k ON k.id = e.konto_id
+        WHERE e.tresor_id = $1 ORDER BY e.entfernt`, [z.tresor.id]);
+    return antwort(200, {
+      tresor: {
+        id: z.tresor.id,
+        art: z.tresor.art,
+        adGruppe: z.tresor.ad_gruppe,
+        schluesselVersion: z.tresor.schluessel_version,
+        wechselNoetig: entfernt.length > 0,
+        entfernt: entfernt.map((e) => ({ kontoId: e.konto_id, name: e.name, entfernt: e.entfernt, grund: e.grund })),
+      },
+      ich: { kontoId: z.konto.id, rolle: z.rolle, admin: await istAdmin(req) },
+      mitglieder: rows.map((m) => ({
+        kontoId: m.konto_id,
+        name: m.name,
+        rolle: m.rolle,
+        status: m.status,
+        quelle: m.quelle,
+        seit: m.seit,
+        zugangVon: m.zugang_von,
+        schluesselVersion: m.schluessel_version,
+        ersetzt: m.ersetzt,
+        schluessel: { boxPublic: b64(m.box_public), signPublic: b64(m.sign_public), signatur: b64(m.schluessel_signatur) },
+      })),
+    });
+  }));
+
+  api.post('/tresore/:tresor/mitglieder', mitTransaktion(async (req, res, db) => {
+    const z = await zugriff(req, res, db, { min: 'verwalten' });
+    if (!z) return null;
+    if (z.tresor.art === 'persoenlich') return antwort(409, { fehler: 'persoenlich' });
+    const b = req.body || {};
+    const kontoId = P.uuid(b.kontoId, 'kontoId');
+    const rolle = rolleLesen(b.rolle ?? 'bearbeiten');
+    const { rows: [ziel] } = await db.query('SELECT id FROM konto WHERE id = $1 AND ersetzt_durch IS NULL', [kontoId]);
+    if (!ziel) return antwort(404, { fehler: 'konto_unbekannt' });
+    const { rowCount } = await db.query(
+      `INSERT INTO mitglied (tresor_id, konto_id, rolle, status, quelle) VALUES ($1,$2,$3,'ausstehend','manuell')
+       ON CONFLICT DO NOTHING`, [z.tresor.id, kontoId, rolle]);
+    if (!rowCount) return antwort(409, { fehler: 'schon_mitglied' });
+    await protokoll(db, z.konto.id, 'mitglied_hinzugefuegt', { tresor: z.tresor.id }, { konto: kontoId, rolle });
+    return antwort(201, { ok: true });
+  }));
+
+  api.put('/tresore/:tresor/mitglieder/:konto', mitTransaktion(async (req, res, db) => {
+    const z = await zugriff(req, res, db, { min: 'verwalten' });
+    if (!z) return null;
+    if (z.tresor.art === 'persoenlich') return antwort(409, { fehler: 'persoenlich' });
+    const kontoId = P.uuid(req.params.konto, 'konto');
+    const rolle = rolleLesen(req.body?.rolle);
+    const { rows: [m] } = await db.query('SELECT * FROM mitglied WHERE tresor_id = $1 AND konto_id = $2', [z.tresor.id, kontoId]);
+    if (!m) return antwort(404, { fehler: 'unbekannt' });
+    if (m.rolle === rolle) return antwort(200, { ok: true });
+    if (m.rolle === 'verwalten' && m.status === 'aktiv' && (await aktiveVerwalter(db, z.tresor.id)) <= 1) {
+      return antwort(409, { fehler: 'letzter_verwalter' });
+    }
+    await db.query('UPDATE mitglied SET rolle = $3 WHERE tresor_id = $1 AND konto_id = $2', [z.tresor.id, kontoId, rolle]);
+    await protokoll(db, z.konto.id, 'rolle_geaendert', { tresor: z.tresor.id }, { konto: kontoId, von: m.rolle, zu: rolle });
+    return antwort(200, { ok: true });
+  }));
+
+  api.delete('/tresore/:tresor/mitglieder/:konto', mitTransaktion(async (req, res, db) => {
+    const kontoId = P.uuid(req.params.konto, 'konto');
+    const k = await mussKonto(req, res, db);
+    if (!k) return null;
+    const selbst = kontoId === k.id;
+    const z = await zugriff(req, res, db, { min: selbst ? 'lesen' : 'verwalten' });
+    if (!z) return null;
+    if (z.tresor.art === 'persoenlich') return antwort(409, { fehler: 'persoenlich' });
+    const { rows: [m] } = await db.query('SELECT * FROM mitglied WHERE tresor_id = $1 AND konto_id = $2', [z.tresor.id, kontoId]);
+    if (!m) return antwort(404, { fehler: 'unbekannt' });
+    // AD-Mitglieder kämen beim nächsten Abgleich wieder: in authentik aus der Gruppe nehmen.
+    if (m.quelle === 'ad') return antwort(409, { fehler: 'ad_mitglied' });
+    if (m.rolle === 'verwalten' && m.status === 'aktiv' && (await aktiveVerwalter(db, z.tresor.id)) <= 1) {
+      return antwort(409, { fehler: 'letzter_verwalter' });
+    }
+    const weg = await mitgliedEntfernen(db, protokoll, { tresor: z.tresor, kontoId, von: k.id, grund: selbst ? 'ausgetreten' : 'entfernt' });
+    return antwort(200, { ok: true, wechselNoetig: weg.status === 'aktiv' });
+  }));
+
+  // ───── Freischalten: Zugänge für ausstehende Mitglieder hochladen ─────
+  api.post('/tresore/:tresor/freischalten', mitTransaktion(async (req, res, db) => {
+    const z = await zugriff(req, res, db, { min: 'bearbeiten' });
+    if (!z) return null;
+    const b = req.body || {};
+    const version = P.ganzzahl(b.schluesselVersion, 'schluesselVersion', { min: 1 });
+    if (version !== z.tresor.schluessel_version) {
+      return antwort(409, { fehler: 'schluessel_veraltet', schluesselVersion: z.tresor.schluessel_version });
+    }
+    if (!Array.isArray(b.zugaenge) || !b.zugaenge.length || b.zugaenge.length > 500) throw new P.EingabeFehler('zugaenge');
+    const zugaenge = b.zugaenge.map((x, i) => zugangLesen(x, `zugaenge.${i}`,
+      { tresorId: z.tresor.id, version, signPublic: z.konto.sign_public }));
+    if (new Set(zugaenge.map((x) => x.kontoId)).size !== zugaenge.length) throw new P.EingabeFehler('zugaenge', 'doppelt');
+    for (const x of zugaenge) {
+      const r = await db.query(
+        `UPDATE mitglied SET status = 'aktiv', zugang_versiegelt = $3, zugang_signatur = $4, zugang_von = $5,
+                schluessel_version = $6, seit = now()
+          WHERE tresor_id = $1 AND konto_id = $2 AND status = 'ausstehend'`,
+        [z.tresor.id, x.kontoId, x.versiegelt, x.signatur, z.konto.id, version]);
+      if (!r.rowCount) {
+        const e = new Error('nicht_ausstehend');
+        e.antwort = antwort(409, { fehler: 'nicht_ausstehend', kontoId: x.kontoId });
+        throw e;
+      }
+      await protokoll(db, z.konto.id, 'freigeschaltet', { tresor: z.tresor.id }, { konto: x.kontoId, version });
+    }
+    return antwort(200, { freigeschaltet: zugaenge.length });
+  }));
+
+  // ───── Schlüsselwechsel: atomar, mit Versionsprüfung ─────
+  api.post('/tresore/:tresor/schluesselwechsel', mitTransaktion(async (req, res, db) => {
+    const z = await zugriff(req, res, db, { min: 'bearbeiten' });
+    if (!z) return null;
+    const t = z.tresor;
+    const b = req.body || {};
+    const basis = P.ganzzahl(b.basisVersion, 'basisVersion', { min: 1 });
+    if (basis !== t.schluessel_version) return antwort(409, { fehler: 'schluessel_veraltet', schluesselVersion: t.schluessel_version });
+    const neu = basis + 1;
+    const name = P.umschlag(b.name, 'name', 4096);
+    if (!Array.isArray(b.zugaenge) || b.zugaenge.length > 2000) throw new P.EingabeFehler('zugaenge');
+    if (!Array.isArray(b.eintraege) || b.eintraege.length > 20000) throw new P.EingabeFehler('eintraege');
+    const zugaenge = b.zugaenge.map((x, i) => zugangLesen(x, `zugaenge.${i}`, { tresorId: t.id, version: neu, signPublic: z.konto.sign_public }));
+    const eintraege = b.eintraege.map((e, i) => ({
+      id: P.uuid(e?.id, `eintraege.${i}.id`),
+      basisVersion: P.ganzzahl(e?.basisVersion, `eintraege.${i}.basisVersion`, { min: 1 }),
+      umschlag: P.umschlag(e?.umschlag, `eintraege.${i}.umschlag`, 64 * 1024),
+    }));
+
+    // Alle aktiven Mitglieder brauchen einen neuen Zugang – nicht mehr, nicht weniger.
+    const { rows: aktive } = await db.query("SELECT konto_id FROM mitglied WHERE tresor_id = $1 AND status = 'aktiv'", [t.id]);
+    const soll = new Set(aktive.map((m) => m.konto_id));
+    const ist = new Set(zugaenge.map((x) => x.kontoId));
+    if (soll.size !== ist.size || [...soll].some((id) => !ist.has(id))) {
+      return antwort(409, { fehler: 'mitglieder_geaendert', aktiv: [...soll] });
+    }
+    // Alle Einträge (auch im Papierkorb) mit ihrer aktuellen Version.
+    const { rows: alle } = await db.query('SELECT id, version, erstellt FROM eintrag WHERE tresor_id = $1 FOR UPDATE', [t.id]);
+    const versionen = new Map(alle.map((e) => [e.id, e.version]));
+    if (alle.length !== eintraege.length || eintraege.some((e) => versionen.get(e.id) !== e.basisVersion)
+        || new Set(eintraege.map((e) => e.id)).size !== eintraege.length) {
+      return antwort(409, { fehler: 'eintraege_geaendert' });
+    }
+
+    for (const e of eintraege) {
+      await db.query(
+        `UPDATE eintrag SET umschlag = $2, schluessel_version = $3, version = version + 1, aenderung = nextval('aenderung_seq'),
+                geaendert = now(), geaendert_von = $4 WHERE id = $1`,
+        [e.id, e.umschlag, neu, z.konto.id]);
+    }
+    for (const x of zugaenge) {
+      await db.query(
+        `UPDATE mitglied SET zugang_versiegelt = $3, zugang_signatur = $4, zugang_von = $5, schluessel_version = $6
+          WHERE tresor_id = $1 AND konto_id = $2`,
+        [t.id, x.kontoId, x.versiegelt, x.signatur, z.konto.id, neu]);
+    }
+    await db.query('UPDATE tresor SET schluessel_version = $2, name_umschlag = $3 WHERE id = $1', [t.id, neu, name]);
+
+    // Wer entfernt wurde, könnte alle Einträge gesehen haben, die es vor dem Entfernen gab.
+    const { rows: entfernt } = await db.query(
+      `DELETE FROM tresor_entfernt WHERE tresor_id = $1 RETURNING konto_id, entfernt, grund`, [t.id]);
+    const bis = entfernt.reduce((m, e) => (e.entfernt > m ? e.entfernt : m), new Date(0));
+    const zuAendern = entfernt.length ? alle.filter((e) => e.erstellt <= bis).map((e) => e.id) : [];
+    await protokoll(db, z.konto.id, 'schluessel_gewechselt', { tresor: t.id }, {
+      version: neu,
+      entfernt: entfernt.map((e) => ({ konto: e.konto_id, grund: e.grund, entfernt: e.entfernt })),
+      eintraege: zuAendern,
+    });
+    return antwort(200, { schluesselVersion: neu, zuAendern });
+  }));
+
+  // ───── Name ändern (Verwalten) ─────
+  api.put('/tresore/:tresor/name', mitTransaktion(async (req, res, db) => {
+    const z = await zugriff(req, res, db, { min: 'verwalten' });
+    if (!z) return null;
+    const version = P.ganzzahl(req.body?.schluesselVersion, 'schluesselVersion', { min: 1 });
+    const name = P.umschlag(req.body?.name, 'name', 4096);
+    if (version !== z.tresor.schluessel_version) return antwort(409, { fehler: 'schluessel_veraltet' });
+    await db.query('UPDATE tresor SET name_umschlag = $2 WHERE id = $1', [z.tresor.id, name]);
+    await protokoll(db, z.konto.id, 'tresor_umbenannt', { tresor: z.tresor.id });
+    return antwort(200, { ok: true });
+  }));
+
+  // ───── AD-Gruppe verknüpfen / lösen (Admin und Verwalter des Tresors) ─────
+  api.put('/tresore/:tresor/ad-gruppe', mitTransaktion(async (req, res, db) => {
+    const z = await zugriff(req, res, db, { min: 'verwalten' });
+    if (!z) return null;
+    if (!(await istAdmin(req))) return antwort(403, { fehler: 'nur_admin' });
+    if (z.tresor.art === 'persoenlich') return antwort(409, { fehler: 'persoenlich' });
+    const roh = req.body?.adGruppe;
+    const gruppe = roh === null ? null : P.text(roh, 'adGruppe', { max: 150, leer: false });
+    if (gruppe === null) {
+      await db.query("UPDATE tresor SET art = 'eigen', ad_gruppe = NULL WHERE id = $1", [z.tresor.id]);
+      // bisherige AD-Mitglieder bleiben, werden aber von Hand gepflegt
+      await db.query("UPDATE mitglied SET quelle = 'manuell' WHERE tresor_id = $1 AND quelle = 'ad'", [z.tresor.id]);
+    } else {
+      await db.query("UPDATE tresor SET art = 'ad', ad_gruppe = $2 WHERE id = $1", [z.tresor.id, gruppe]);
+    }
+    await protokoll(db, z.konto.id, 'ad_gruppe_geaendert', { tresor: z.tresor.id }, { von: z.tresor.ad_gruppe, zu: gruppe });
+    return antwort(200, { ok: true, abgleich: Boolean(abgleich?.an), abgleichen: gruppe !== null });
+  }, abgleichAnstossen));
+
+  // ───── Protokoll eines Tresors (alle aktiven Mitglieder) ─────
+  api.get('/tresore/:tresor/protokoll', mitTransaktion(async (req, res, db) => {
+    const z = await zugriff(req, res, db, { sperren: '' });
+    if (!z) return null;
+    const { rows } = await db.query(
+      `SELECT p.zeit, p.aktion, p.konto_id, k.name, p.eintrag_id, p.details
+         FROM protokoll p LEFT JOIN konto k ON k.id = p.konto_id
+        WHERE p.tresor_id = $1 ORDER BY p.id DESC LIMIT 300`, [z.tresor.id]);
+    // Namen der in den Details genannten Konten (z. B. wer freigeschaltet wurde)
+    const ids = [...new Set(rows.flatMap((r) => [r.details?.konto, ...(r.details?.entfernt || []).map((e) => e.konto)]).filter(Boolean))];
+    const { rows: namen } = ids.length ? await db.query('SELECT id, name FROM konto WHERE id = ANY($1::uuid[])', [ids]) : { rows: [] };
+    return antwort(200, {
+      namen: Object.fromEntries(namen.map((n) => [n.id, n.name])),
+      protokoll: rows.map((r) => ({
+        zeit: r.zeit, aktion: r.aktion, kontoId: r.konto_id, name: r.name, eintragId: r.eintrag_id, details: r.details,
+      })),
+    });
+  }));
+
+  // ───── AD-Gruppen (Admin) und Abgleich von Hand ─────
+  api.get('/ad-gruppen', asynchron(async (req, res) => {
+    const k = await mussKonto(req, res);
+    if (!k) return;
+    if (!(await istAdmin(req))) return res.status(403).json({ fehler: 'nur_admin' });
+    if (!abgleich?.an) return res.status(503).json({ fehler: 'abgleich_aus' });
+    try {
+      const s = await abgleich.aktuellerStand({ hoechstensMs: 5 * 60_000 });
+      res.json({ gruppen: [...s.gruppen.values()].sort((a, b) => a.localeCompare(b, 'de')) });
+    } catch (e) {
+      if (!(e instanceof AuthentikFehler)) throw e;
+      res.status(502).json({ fehler: 'authentik', grund: e.message });
+    }
+  }));
+
+  api.post('/abgleich', asynchron(async (req, res) => {
+    const k = await mussKonto(req, res);
+    if (!k) return;
+    if (!(await istAdmin(req))) return res.status(403).json({ fehler: 'nur_admin' });
+    if (!abgleich?.an) return res.status(503).json({ fehler: 'abgleich_aus' });
+    try {
+      res.json(await abgleich.laufen());
+    } catch (e) {
+      if (!(e instanceof AuthentikFehler)) throw e;
+      res.status(502).json({ fehler: 'authentik', grund: e.message });
+    }
+  }));
+}
+
+module.exports = { einbinden, mitgliedEntfernen, tresorSperren, aktiveVerwalter, RANG, ROLLEN };

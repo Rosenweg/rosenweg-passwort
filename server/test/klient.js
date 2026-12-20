@@ -76,7 +76,34 @@ async function neuerClient() {
   const eintragLesen = (eintragId, umschlag, version = 1) => JSON.parse(Buffer.from(s.unpad(
     entschluesseln(s, tresorSchl, Buffer.from(umschlag, 'base64'), zusatzdaten('eintrag', [tresorId, eintragId, version])), 256)).toString());
 
-  return { s, kontoId, konto, tresorId, tresorSchl, einrichtung, eintrag, eintragLesen, signieren: (m) => signieren(s, konto, m), b64 };
+  /** Zugang zu einem Tresorschlüssel für ein anderes (oder das eigene) Konto, von mir signiert. */
+  const zugang = (tId, version, schl, fuer) => {
+    const box = Buffer.from(fuer.boxPublic, 'base64');
+    const v = s.crypto_box_seal(verbinden([1], uuidBytes(tId), u32(version), uuidBytes(fuer.kontoId), schl), box);
+    return { kontoId: fuer.kontoId, versiegelt: b64(v), signatur: b64(signieren(s, konto, verbinden(zusatzdaten('tresorzugang', [tId, version, fuer.kontoId]), v))) };
+  };
+  /** Eigenen Zugang öffnen und alles prüfen (wie zugangOeffnen in Dart). */
+  const zugangOeffnen = (tId, z, signPublicVon) => {
+    const v = Buffer.from(z.versiegelt, 'base64');
+    const ok = s.crypto_sign_verify_detached(Buffer.from(z.signatur, 'base64'),
+      verbinden(zusatzdaten('tresorzugang', [tId, z.version, kontoId]), v), Buffer.from(signPublicVon, 'base64'));
+    if (!ok) throw new Error('Signatur');
+    const inhalt = Buffer.from(s.crypto_box_seal_open(v, konto.box.publicKey, konto.box.privateKey));
+    const kopf = verbinden([1], uuidBytes(tId), u32(z.version), uuidBytes(kontoId));
+    if (!inhalt.subarray(0, kopf.length).equals(kopf)) throw new Error('Kopf');
+    return inhalt.subarray(kopf.length);
+  };
+  const nameUmschlag = (tId, version, schl, text) => b64(verschluesseln(s, schl, s.pad(Buffer.from(text), 64), zusatzdaten('tresorname', [tId, version])));
+  const eintragMit = (tId, schl, version, eintragId, daten) => b64(verschluesseln(
+    s, schl, s.pad(Buffer.from(JSON.stringify(daten)), 256), zusatzdaten('eintrag', [tId, eintragId, version])));
+  const eintragLesenMit = (tId, schl, version, eintragId, umschlag) => JSON.parse(Buffer.from(s.unpad(
+    entschluesseln(s, schl, Buffer.from(umschlag, 'base64'), zusatzdaten('eintrag', [tId, eintragId, version])), 256)).toString());
+  const ich = { kontoId, boxPublic: b64(konto.box.publicKey), signPublic: b64(konto.sign.publicKey) };
+
+  return {
+    s, kontoId, konto, tresorId, tresorSchl, einrichtung, eintrag, eintragLesen, signieren: (m) => signieren(s, konto, m), b64,
+    zugang, zugangOeffnen, name: nameUmschlag, eintragMit, eintragLesenMit, ich,
+  };
 }
 
 module.exports = { sodium, zusatzdaten, verbinden, u32, uuidBytes, kontoschluesselAus, verschluesseln, entschluesseln, neuerClient };

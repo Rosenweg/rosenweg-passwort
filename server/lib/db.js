@@ -53,4 +53,12 @@ async function transaktion(p, fn) {
   }
 }
 
-module.exports = { pool, migrieren, transaktion };
+/** Protokolleintrag: wer (NULL = AD-Abgleich), was, welcher Tresor/Eintrag/Gerät – nie Inhalte. */
+async function protokollieren(db, kontoId, aktion, ids = {}, details = {}) {
+  await db.query(
+    'INSERT INTO protokoll (konto_id, aktion, tresor_id, eintrag_id, geraet_id, details) VALUES ($1,$2,$3,$4,$5,$6)',
+    [kontoId, aktion, ids.tresor || null, ids.eintrag || null, ids.geraet || null, details],
+  );
+}
+
+module.exports = { pool, migrieren, transaktion, protokollieren };
