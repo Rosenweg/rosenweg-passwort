@@ -327,7 +327,7 @@ Neu: Migration `004_konto_entsperren.sql` (Geräteart `konto` mit Serverhälfte,
 Tabellen `freigabe` und `konto_nonce` für den Wiederholungsschutz) und zwei
 Umgebungsvariablen. `konto_nonce` räumt der Server selbst auf (bei jedem
 Entsperren); ein Cronjob braucht es nicht. Kein neuer LXC, keine neue
-authentik-Anwendung. **Noch nicht ausgerollt** – erst nach Freigabe durch Stefan.
+authentik-Anwendung. **Ausgerollt am 20.12.2026** (Dump `sicherung/vor-004-2026-12-20.dump`, altes Image als Tag `vor-004`).
 
 1. **authentik prüfen** (CT 114): Der Provider «Passwort» muss `max_age`
    beachten und `auth_time` ins ID-Token schreiben (macht er für die
