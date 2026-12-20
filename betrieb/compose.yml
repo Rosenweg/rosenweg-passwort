@@ -14,6 +14,11 @@ services:
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-passwort}
       OIDC_ISSUER_INTERN: ${OIDC_ISSUER_INTERN:-}
       OEFFENTLICHE_ADRESSE: https://passwort.rosenweg4303.ch
+      # AD-Abgleich (Etappe 2): authentik-API, nur lesend. Ohne Token aus.
+      AUTHENTIK_API_URL: ${AUTHENTIK_API_URL:-}
+      AUTHENTIK_API_TOKEN: ${AUTHENTIK_API_TOKEN:-}
+      ABGLEICH_MINUTEN: ${ABGLEICH_MINUTEN:-15}
+      ADMIN_GRUPPEN: ${ADMIN_GRUPPEN:-technik,präsident,praesident}
       # edge-traefik (CT 245). 100.64.0.0/10 ist CGNAT, nicht "uniquelocal".
       TRUST_PROXY: ${TRUST_PROXY:-100.64.2.40}
     ports:

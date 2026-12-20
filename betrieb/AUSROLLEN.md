@@ -134,6 +134,75 @@ Die Datenbank enthält nur Verschlüsseltes. Täglicher Dump in
 docker compose exec -T db pg_dump -U passwort -Fc passwort > sicherung/passwort-$(date +%F).dump
 ```
 
+## 8. Gruppentresore (Etappe 2)
+
+Neu mit Etappe 2: Migration `002_gruppen.sql` (läuft beim Start, nur vorwärts –
+**vorher einen Dump ziehen**, siehe Abschnitt 7) und vier Variablen.
+
+### authentik: Token für den AD-Abgleich (nur lesend)
+
+Der Abgleich liest Benutzer (`uid`, aktiv, Gruppen) und Gruppen über die
+authentik-API. Kein Admin-Token und nicht das Token der Website verwenden
+(das darf schreiben):
+
+1. authentik → Verzeichnis → Benutzer → *Dienstkonto erstellen*:
+   `passwort-abgleich`, Token **nicht ablaufend**.
+2. Rolle `passwort-abgleich-lesen` mit den Berechtigungen *Can view User*
+   (`authentik_core.view_user`) und *Can view Group*
+   (`authentik_core.view_group`); die Rolle einer Gruppe geben, in der nur das
+   Dienstkonto ist.
+3. Token-Schlüssel kopieren und im LXC in `/opt/rosenweg-passwort/.env` eintragen:
+
+```bash
+AUTHENTIK_API_URL=http://100.64.2.37:9000      # intern, wie OIDC_ISSUER_INTERN
+AUTHENTIK_API_TOKEN=<token>
+# ABGLEICH_MINUTEN=15                          # Standard
+# ADMIN_GRUPPEN=technik,präsident,praesident    # Standard
+```
+
+Danach `docker compose up -d`. Im Log steht nach ~10 s
+`AD-Abgleich: N Tresore, …`; ohne Token steht dort `AD-Abgleich aus`.
+Prüfen, ohne etwas zu ändern:
+
+```bash
+curl -fsS -H "Authorization: Bearer $AUTHENTIK_API_TOKEN" \
+  "$AUTHENTIK_API_URL/api/v3/core/groups/?page_size=1" | head -c 200
+```
+
+### Admin-Gruppen im Token
+
+Admins (Tresore anlegen, AD-Gruppen verknüpfen) erkennt der Server am Claim
+`groups` (Standard-Mapping des Scopes `profile`). Nach dem Ausrollen als
+Mitglied von `technik` anmelden und in der Entwicklerkonsole
+`/api/v1/ich` ansehen: `nutzer.admin` muss `true` sein. Falls nicht, reicht
+das API-Token oben (Gruppen aus dem Abgleich) – oder am Provider «Passwort» ein
+Scope-Mapping ergänzen, das `groups` liefert (Ausdruck im README, Abschnitt
+Betrieb). authentik nur nach Freigabe ändern.
+
+### Erste AD-Tresore anlegen
+
+Als Admin (Gruppe `technik` oder `Präsident`) in der App:
+
+1. Menü links (☰) → *Gruppentresor anlegen* → Name z. B. «Technik», *AD-Gruppe*,
+   Gruppe `technik` wählen → *Anlegen*.
+2. Gleich für die Verwaltung: Gruppe `verwaltung` (bzw. je STWEG
+   `stwegN-verwaltung`) und die Ausschüsse (`stweg1-ausschuss` …
+   `stweg7-ausschuss`, `meg-ausschuss`) – je Gruppe ein Tresor.
+3. Der Abgleich trägt alle Gruppenmitglieder mit eingerichtetem Konto als
+   «wartet auf Freischaltung» ein (Rolle Bearbeiten). Wer Rosenweg Passwort
+   erst später einrichtet, kommt beim nächsten Abgleich dazu.
+4. *Mitglieder* (Symbol oben rechts): Jede wartende Person mit Prüfcode
+   freischalten (Code mit ihr vergleichen – sie findet ihn unter Einstellungen
+   → Mein Prüfcode). Danach **mindestens eine zweite Person auf Verwalten**
+   setzen, sonst warnt die App.
+5. Wer den Tresor nur angelegt hat und keinen Zugriff braucht, tritt danach
+   aus (Mitglieder → *Aus diesem Tresor austreten*).
+
+Wer die AD-Gruppe verlässt oder deaktiviert wird, verliert den Zugriff beim
+nächsten Abgleich; der Tresorschlüssel wird gewechselt, sobald ein Mitglied
+mit Rolle Bearbeiten/Verwalten die App öffnet, und die App zeigt die Liste der
+Passwörter, die geändert werden sollten.
+
 ## Update / Zurückrollen
 
 ```bash

@@ -2,14 +2,15 @@
 <h1 align="center">Rosenweg Passwort</h1>
 <p align="center">Passwortmanager des Rosenwegs: Tresore je Person und Gruppe, Zero-Knowledge, Anmeldung nur über authentik.</p>
 
-Adresse: **https://passwort.rosenweg4303.ch** (noch nicht in Betrieb).
-Konzept: Claude-Doc «Rosenweg-Passwortmanager – Konzept» (Stand 12.12.2026).
+Adresse: **https://passwort.rosenweg4303.ch** (Etappe 1 in Betrieb).
+Konzept: Claude-Doc [«Rosenweg-Passwortmanager – Konzept»](https://claude.ai/artifact/NN3SaSTcb5WutqfhG9jj9Y) (Stand 12.12.2026, Entscheide zu Etappe 2 vom 20.12.2026).
 
 ## Inhalt
 
 - [Grundsätze](#grundsätze)
 - [Aufbau](#aufbau)
-- [Stand: Etappe 1 «Kern»](#stand-etappe-1-kern)
+- [Stand: Etappe 2 «Gruppen»](#stand-etappe-2-gruppen)
+- [Gruppentresore](#gruppentresore)
 - [Krypto in Kürze](#krypto-in-kürze)
 - [API](#api)
 - [Datenbank](#datenbank)
@@ -30,7 +31,7 @@ Konzept: Claude-Doc «Rosenweg-Passwortmanager – Konzept» (Stand 12.12.2026).
 ```
 krypto/   Dart-Paket passwort_krypto: alle Krypto-Bausteine, feste Testvektoren
 server/   API-Server (Node.js, Express, PostgreSQL), liefert auch die Web-Oberfläche aus
-app/      Flutter-App (Etappe 1: Web; Android/Desktop folgen in Etappe 3)
+app/      Flutter-App (Web; Android/Desktop folgen in Etappe 3)
 docs/     krypto.md (Format), sicherheit.md (Bedrohungen, Grenzen)
 ```
 
@@ -43,17 +44,28 @@ Browser (Flutter Web + libsodium.js)                passwort.rosenweg4303.ch (ei
 
 **Warum Node.js für den Server?** Das bestehende Rosenweg-Backend (`website/api`) ist Node.js mit Express und `pg`; Betrieb, Backup und Know-how sind dafür schon da. Der Server rechnet keine Krypto (nur Plausibilitätsprüfung von Ed25519-Signaturen mit `node:crypto`), darum braucht es hier keine Dart- oder Go-Laufzeit.
 
-## Stand: Etappe 1 «Kern»
+## Stand: Etappe 2 «Gruppen»
 
 | Teil | Stand |
 |---|---|
-| Krypto-Schicht mit Testvektoren | fertig; Vektoren unabhängig mit libsodium.js geprüft |
-| API-Server, Schema (7 Tabellen), authentik-Anmeldung | fertig; Tests gegen echte PostgreSQL |
-| Persönlicher Tresor: Einrichtung mit Code, Einträge anlegen/ändern/löschen/suchen, Versionen/Konflikte, Papierkorb | fertig |
-| Flutter-Web-Oberfläche mit strenger CSP | fertig; End-to-End-Test in Chromium mit virtuellem Passkey |
-| Dockerfile, Compose | fertig, noch nicht ausgerollt |
+| Krypto-Schicht mit Testvektoren | fertig; Vektoren unabhängig mit libsodium.js geprüft; Etappe 2: Ablage, Umschlüsseln |
+| API-Server, Schema (9 Tabellen, Migration 002), authentik-Anmeldung | fertig; Tests gegen echte PostgreSQL |
+| Persönlicher Tresor: Einrichtung mit Code, Einträge anlegen/ändern/löschen/suchen, Versionen/Konflikte, Papierkorb | fertig, in Betrieb (Etappe 1) |
+| Gruppentresore: AD-Gruppe oder eigene Gruppe, Rollen, Freischalten mit Prüfcode, Entfernen mit Schlüsselwechsel, Protokoll | fertig (Etappe 2), noch nicht ausgerollt |
+| AD-Abgleich über die authentik-API | fertig; braucht ein API-Token (siehe [Betrieb](#betrieb)) |
+| Konto zurücksetzen (Code und Passkeys verloren) | fertig |
+| Flutter-Web-Oberfläche mit strenger CSP | fertig; End-to-End-Test in Chromium mit virtuellem Passkey und Gruppenablauf mit zwei Konten |
 
-Nicht in Etappe 1: Gruppentresore, AD-Abgleich, Freischalten, Rollenverwaltung, Schlüsselwechsel (Etappe 2); Android mit Autofill, Desktop, Freigabe neuer Geräte mit Prüfcode, geteilte Telefone, FCM/MQTT (Etappe 3); TOTP, Anhänge, Passkeys speichern, Passwort-Gesundheit (Etappe 4). Das Datenmodell ist dafür schon vorbereitet (`mitglied.status`, `geraet.art = 'geteilt'`, `anhang`, `tresor.schluessel_version`).
+Nicht in Etappe 2: Android mit Autofill, Desktop, Freigabe neuer Geräte mit Prüfcode, geteilte Telefone, FCM/MQTT (Etappe 3); TOTP, Anhänge, Passkeys speichern, Passwort-Gesundheit (Etappe 4). Das Datenmodell ist dafür vorbereitet (`geraet.art = 'geteilt'`, `anhang`).
+
+## Gruppentresore
+
+- **Anlegen** dürfen nur Admins des Passwortmanagers: wer in der authentik-Gruppe `technik` oder `Präsident` ist (`ADMIN_GRUPPEN`). Ein Gruppentresor ist entweder mit einer **AD-Gruppe** verknüpft (Mitglieder kommen aus authentik) oder eine **eigene Gruppe** (Verwalter pflegen die Mitglieder in der App). Erste AD-Tresore nach dem Ausrollen: `technik` und die Verwaltung/Ausschüsse (`verwaltung`, `stweg1-ausschuss` … `meg-ausschuss`), Anleitung in [`betrieb/AUSROLLEN.md`](betrieb/AUSROLLEN.md#8-gruppentresore-etappe-2).
+- **Rollen** je Tresor: *Lesen* (nur ansehen), *Bearbeiten* (Einträge schreiben, Wartende freischalten), *Verwalten* (zusätzlich Mitglieder, Rollen, Name). Neue AD-Mitglieder bekommen *Bearbeiten*. Jeder Tresor braucht mindestens einen aktiven Verwalter (Server), die App warnt unter zwei.
+- **Freischalten:** Der Server kennt den Tresorschlüssel nicht und kann niemandem Zugriff geben. Neue Mitglieder stehen auf «wartet auf Freischaltung», bis ein Mitglied mit Zugriff die App öffnet: Ist der Schlüssel der Person schon bekannt und geprüft, schaltet die App ohne Rückfrage frei; sonst zeigt sie den **Prüfcode**, der mit der Person verglichen wird (sie findet ihn unter Einstellungen → Mein Prüfcode). Bekannte Schlüssel merkt sich die App verschlüsselt beim Server (gilt auf allen Geräten) und warnt, wenn sich ein Schlüssel ändert.
+- **Entfernen** (von Hand, AD-Gruppe verlassen, authentik-Konto deaktiviert): sofort kein Server-Zugriff mehr. Danach wechselt die App den Tresorschlüssel (neue Version, alle Einträge neu verschlüsselt) und zeigt die Liste «diese Passwörter ändern». Nach einem AD-Abgleich passiert das automatisch, sobald ein Mitglied mit Rolle Bearbeiten/Verwalten die App öffnet.
+- **Konto zurücksetzen** (Code und alle Passkeys verloren, auf der Entsperren-Seite): neue Schlüssel, neuer leerer persönlicher Tresor; Gruppentresore warten auf erneute Freischaltung (mit Warnung «neuer Schlüssel»).
+- **Protokoll** je Tresor: wer wann was angelegt, geändert, freigeschaltet oder entfernt hat – ohne Inhalte.
 
 ## Krypto in Kürze
 
@@ -84,22 +96,36 @@ Alle Pfade unter `/api/v1`, JSON, Bytes als Base64. Ausser `gesundheit` und `kon
 | POST/PUT | `/tresore/:t/eintraege[/:id]` | anlegen / ändern mit `basisVersion` → 409 `konflikt` mit aktuellem Stand |
 | DELETE, POST …/wiederherstellen | `/tresore/:t/eintraege/:id` | Papierkorb hinein/heraus (mit `basisVersion`) |
 | GET | `/protokoll` | eigenes Protokoll (ohne Inhalte) |
+| POST | `/konto/zuruecksetzen` | Konto zurücksetzen (wie Einrichtung, plus `bestaetigung: "ZURÜCKSETZEN"`) |
+| GET/PUT | `/konto/ablage` | verschlüsselte Ablage (bekannte Schlüssel) mit `basisVersion` → 409 `konflikt` |
+| GET | `/konten?suche=` | Personen mit eingerichtetem Konto suchen (Name, ab 2 Zeichen) |
+| POST | `/tresore` | Gruppentresor anlegen (Admin): `art` `ad`/`eigen`, `adGruppe`, Name, eigener Zugang |
+| GET | `/tresore/:t/mitglieder` | Mitglieder mit Rolle, Status, Quelle, öffentlichen Schlüsseln; offene Entfernungen |
+| POST/PUT/DELETE | `/tresore/:t/mitglieder[/:konto]` | hinzufügen (wartet) / Rolle ändern / entfernen oder austreten (Verwalten; AD-Mitglieder nur über authentik) |
+| POST | `/tresore/:t/freischalten` | Zugänge für Wartende hochladen, signiert vom Freischaltenden (Bearbeiten/Verwalten) |
+| POST | `/tresore/:t/schluesselwechsel` | atomar: neue Zugänge für alle Aktiven + alle Einträge neu, mit `basisVersion` (Bearbeiten/Verwalten) |
+| PUT | `/tresore/:t/name`, `/tresore/:t/ad-gruppe` | umbenennen (Verwalten); AD-Gruppe verknüpfen/lösen (Admin + Verwalten) |
+| GET | `/tresore/:t/protokoll` | Protokoll des Tresors (alle aktiven Mitglieder) |
+| GET / POST | `/ad-gruppen`, `/abgleich` | Gruppen aus authentik / Abgleich sofort (Admin; 503 ohne Token) |
+
+**Rechte:** Wer nicht aktives Mitglied ist, bekommt 404 (auch Wartende); fehlt die Rolle, 403. *Lesen* darf keine Einträge schreiben, nicht freischalten, nicht wechseln; *Bearbeiten* keine Mitglieder ändern.
 
 **Konflikte:** Jede Änderung nennt die Version, auf der sie beruht. Passt sie nicht mehr, gewinnt die erste Änderung; die App speichert die zweite als «Konflikt-Kopie» im gleichen Tresor. Frühere Passwörter eines Eintrags stehen verschlüsselt im Eintrag selbst (höchstens 10).
 
 ## Datenbank
 
-`server/migrationen/001_kern.sql`, angewendet beim Start (`schema_version`).
+`server/migrationen/001_kern.sql` und `002_gruppen.sql`, angewendet beim Start (`schema_version`, nur vorwärts).
 
 | Tabelle | Inhalt | Klartext für den Server |
 |---|---|---|
-| `konto` | authentik-`sub`, öffentliche Schlüssel + Selbstsignatur, Wiederherstellungs-Umschlag mit Salz und Argon2-Parametern | ID, Name, öffentliche Schlüssel |
+| `konto` | authentik-`sub`, öffentliche Schlüssel + Selbstsignatur, Wiederherstellungs-Umschlag mit Salz und Argon2-Parametern, Ablage (bekannte Schlüssel, verschlüsselt) mit Version | ID, Name, öffentliche Schlüssel |
 | `geraet` | Art (app/passkey/geteilt), Umschlag des Kontogeheimnisses, Credential-ID, Freigabe durch, FCM-Token, zuletzt gesehen | ja (ohne Umschlag) |
 | `tresor` | Name (verschlüsselt), Art (persönlich/AD/eigen), AD-Gruppe, Schlüsselversion | Art, AD-Gruppe |
-| `mitglied` | Rolle, Status (aktiv/ausstehend), versiegelter Tresorschlüssel + Signatur + Aussteller | Rolle, Status |
+| `mitglied` | Rolle, Status (aktiv/ausstehend), Quelle (besitzer/ad/manuell), versiegelter Tresorschlüssel + Signatur + Aussteller | Rolle, Status, Quelle |
+| `tresor_entfernt` | entfernte Mitglieder bis zum Schlüsselwechsel (Grund, Zeit, Schlüsselversion) | ja |
 | `eintrag` | Umschlag, Version, Änderungszähler, geändert, Papierkorb | Zeiten, Grösse |
 | `anhang` | verschlüsselte Datei (ab Etappe 4) | Grösse |
-| `protokoll` | wer, wann, was – ohne Inhalte | ja |
+| `protokoll` | wer (leer = AD-Abgleich), wann, was – ohne Inhalte | ja |
 
 ## Entwickeln und prüfen
 
@@ -110,11 +136,14 @@ Voraussetzungen: Flutter 3.50 (Dart 3.14), Node.js 24 (läuft ab 22). Ein C-Comp
 cd krypto && dart test
 
 # Server (startet eine eigene PostgreSQL über embedded-postgres)
-cd server && npm ci && npm test        # API-Tests + Testvektoren mit libsodium.js
+cd server && npm ci && npm test        # API-, Gruppen- und Abgleich-Tests + Testvektoren mit libsodium.js
+
+# Dienst-Logik der App (bekannte Schlüssel, Freischalten, Schlüsselwechsel gegen einen Server im Speicher)
+cd app && flutter test -j 2
 
 # Web-Oberfläche bauen und End-to-End prüfen (Chromium, virtueller Passkey)
 cd app && flutter build web --release --no-web-resources-cdn
-cd server && node test/e2e/lauf.js     # Bilder unter /tmp/pw-e2e
+cd server && node test/e2e/lauf.js     # Bilder unter /tmp/pw-e2e; braucht playwright(-core) mit Chromium
 ```
 
 Testvektoren neu erzeugen nur bei einer bewussten Formatänderung (dann `formatVersion` erhöhen): `cd krypto && dart run tool/testvektoren_erzeugen.dart`.
@@ -139,8 +168,14 @@ Im Rosenweg-Betrieb läuft der Dienst in einem eigenen LXC mit dem fertigen Imag
 | `OIDC_SCOPES` | `openid email profile offline_access` | |
 | `OIDC_ISSUER_INTERN` | leer | interne Adresse für JWKS, falls die öffentliche nicht erreichbar ist |
 | `TRUST_PROXY` | `loopback, uniquelocal` | Adressen der vorgeschalteten Proxys (Express `trust proxy`). Im Rosenweg-Betrieb `100.64.2.40` (edge-traefik; 100.64.0.0/10 ist CGNAT und zählt nicht als `uniquelocal`) |
+| `ADMIN_GRUPPEN` | `technik,präsident,praesident` | authentik-Gruppen der Admins (Tresore anlegen, AD-Gruppen verknüpfen), ohne Gross/Klein |
+| `AUTHENTIK_API_URL` | leer | authentik für den AD-Abgleich, z. B. `http://100.64.2.37:9000` (ohne `/api/v3`) |
+| `AUTHENTIK_API_TOKEN` | leer | API-Token, nur lesend (Benutzer, Gruppen). **Ohne URL und Token läuft kein AD-Abgleich** (beim Start geloggt); alles andere geht |
+| `ABGLEICH_MINUTEN` | `15` | Abstand des AD-Abgleichs; `0` = aus. Nach Anlegen/Verknüpfen eines AD-Tresors läuft er sofort |
 
 **authentik:** Anwendung + OAuth2-Provider «Passwort» (Slug `passwort`, Blueprint `betrieb/authentik-passwort.yaml`), Client-Typ *public*, Redirect-URI `https://passwort.rosenweg4303.ch/`, Scopes `openid email profile offline_access`, Signatur RS256. authentik muss CORS für diese Herkunft am Token-Endpunkt erlauben (macht es für registrierte Redirect-URIs).
+
+**Gruppen (Etappe 2):** Der Server liest die Admin-Gruppen aus dem Claim `groups` im Access-Token. Das Standard-Mapping des Scopes `profile` in authentik liefert ihn; kommt er nicht an (prüfen: `GET /api/v1/ich` → `nutzer.admin`), nimmt der Server die Gruppen aus dem letzten AD-Abgleich (dafür braucht es das API-Token) – oder man ergänzt am Provider ein Scope-Mapping mit `return {"groups": [g.name for g in request.user.ak_groups.all()]}`. Der AD-Abgleich ordnet authentik-Benutzer über `uid` den Konten zu; das passt, solange der Provider `sub_mode: hashed_user_id` hat (nie ändern). Token und Rechte: [`betrieb/AUSROLLEN.md`](betrieb/AUSROLLEN.md#8-gruppentresore-etappe-2).
 
 **Proxy:** `passwort.rosenweg4303.ch` → Container Port 3000. Die Sicherheits-Header (CSP usw.) setzt der Server selbst; der Proxy darf sie nicht überschreiben.
 
@@ -153,6 +188,18 @@ Im Rosenweg-Betrieb läuft der Dienst in einem eigenen LXC mit dem fertigen Imag
 - **`material_ui`:** Material kommt aus `package:material_ui` (Flutter ≥ 3.47), passend zu rosenweg-basis v0.18.0. Die indirekten Pakete, die `flutter pub outdated` noch als älter zeigt, hält rosenweg-basis bewusst zurück (siehe dessen CHANGELOG).
 - **Neueste Versionen:** Node 24, PostgreSQL 18 (Volume auf `/var/lib/postgresql`, neues Layout ab 18), Express 5, alle Pakete auf aktuellem Stable. `embedded-postgres` (nur für Tests) gibt es ausschliesslich mit «beta»-Kennung; verwendet wird die neueste.
 - **Android:** `applicationId` `ch.rosenweg4303.passwort`, `minSdk 26` wie die übrigen Rosenweg-Apps.
+- **Etappe 2 – Admins:** Admin des Passwortmanagers ist, wer in `technik` oder `Präsident` ist (Entscheid 20.12.2026). Quelle ist der Claim `groups` im Token; fehlt er, die Gruppen aus dem letzten AD-Abgleich (höchstens 30 Minuten alt). Admins dürfen nur Server-Verwaltung (anlegen, verknüpfen) – öffnen können sie fremde Tresore nicht.
+- **Etappe 2 – Anlegen nur durch Admins**, auch eigene Gruppen (einfacher und sicherer; das Konzept lässt es offen). Wer anlegt, wird Verwalter (Quelle «manuell»), auch wenn er nicht in der AD-Gruppe ist; er kann austreten, sobald ein zweiter Verwalter da ist.
+- **Etappe 2 – Freischalten und Schlüsselwechsel** dürfen Mitglieder mit Rolle *Bearbeiten* und *Verwalten*, nicht *Lesen* («Mitglied mit Zugriff» im Konzept, aber Lesen soll nichts verändern). Den offenen Schlüsselwechsel nach einem AD-Abgleich erledigt die App automatisch beim Öffnen.
+- **Etappe 2 – AD-Mitglieder** lassen sich in der App nicht entfernen (sie kämen beim nächsten Abgleich wieder): authentik ist massgebend. Rollen vergibt man in der App. Zusätzliche manuelle Mitglieder in AD-Tresoren sind erlaubt; der Abgleich fasst sie nicht an, ausser das authentik-Konto ist deaktiviert oder gelöscht (dann fallen alle Gruppen-Mitgliedschaften weg). Es zählen nur direkte Gruppenmitglieder (keine Eltern-/Untergruppen).
+- **Etappe 2 – Abgleich-Schutz:** Unvollständige Listen aus authentik brechen den Abgleich ab; eine verknüpfte Gruppe, die es in authentik nicht gibt, wird übersprungen; fehlt mehr als die Hälfte der Konten in authentik (z. B. falscher `sub`-Modus), entfernt der Abgleich nichts und meldet es.
+- **Etappe 2 – letzter Verwalter:** Der Server erzwingt mindestens einen aktiven Verwalter (nicht herabstufen, nicht austreten); die Warnung unter zwei zeigt die App. Ein AD-Abgleich kann den letzten Verwalter trotzdem entfernen.
+- **Etappe 2 – «Diese Passwörter ändern»:** alle Einträge (auch im Papierkorb), die es vor dem letzten Entfernen gab. Die Liste steht auch im Protokoll (`schluessel_gewechselt`, nur IDs), damit sie nicht verloren geht.
+- **Etappe 2 – bekannte Schlüssel** liegen verschlüsselt beim Server (Ablage, Schlüssel aus dem Kontogeheimnis), nicht im Browser: sie gelten auf allen Geräten und überleben das Neuladen (Web hält sonst nichts). Aussteller fremder Zugänge merkt sich die App beim ersten Mal ohne Prüfcode (siehe `docs/sicherheit.md`).
+- **Etappe 2 – Konto zurücksetzen:** Der alte persönliche Tresor bleibt in der Datenbank (nicht gelöscht, aber nicht mehr zu öffnen). Aktive Gruppen-Mitgliedschaften des alten Kontos lösen einen Schlüsselwechsel aus, weil verlorene Geräte in fremde Hände geraten sein können.
+- **Etappe 2 – Personensuche** über die Namen aller eingerichteten Konten (ab 2 Zeichen, höchstens 20 Treffer); E-Mail-Adressen speichert der Server nicht.
+- **Etappe 2 – Protokoll je Tresor** können alle aktiven Mitglieder lesen (Transparenz; es enthält keine Inhalte).
+- **Etappe 2 – Testvektoren:** Die Datei ist neu erzeugt; dabei ändert sich der alte Zugangs-Vektor, weil `crypto_box_seal` zufällig ist. Das Format bleibt Version 1.
 - **App-Symbole für Android/Desktop** fehlen noch (Etappe 3, `werkzeug/logo/app-symbole.sh` braucht ImageMagick). Web-Symbole und Logo sind da.
 
 ## Lizenz
