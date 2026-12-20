@@ -423,8 +423,11 @@ class Krypto {
   Uint8List freigabeKommitment(String freigabeId, Uint8List boxPublic) =>
       sodium.crypto.genericHash(message: verbinden([zusatzdaten('freigabe-kommitment', [freigabeId]), boxPublic]), outLen: 32);
 
-  bool freigabeKommitmentPasst(String freigabeId, Uint8List boxPublic, Uint8List kommitment) =>
-      boxPublic.length == 32 && kommitment.length == 32 && sodium.memcmp(freigabeKommitment(freigabeId, boxPublic), kommitment);
+  bool freigabeKommitmentPasst(String freigabeId, Uint8List boxPublic, Uint8List kommitment) {
+    if (boxPublic.length != 32 || kommitment.length != 32) return false;
+    final gleich = sodium.memcmp(freigabeKommitment(freigabeId, boxPublic), kommitment);
+    return gleich;
+  }
 
   /// Prüfcode der Freigabe: 6 Ziffern («123 456»), beide Geräte zeigen ihn.
   String freigabeCode(String freigabeId, Uint8List boxPublic, Uint8List zufall) {
@@ -457,9 +460,9 @@ class Krypto {
       throw KryptoFehler('Freigabe lässt sich nicht öffnen');
     }
     final kopf = _freigabeInhalt(freigabeId, kontoId, Uint8List(0));
-    if (inhalt.length != kopf.length + 32 || !sodium.memcmp(inhalt.sublist(0, kopf.length), kopf)) {
-      throw KryptoFehler('Freigabe gehört nicht zu diesem Konto');
-    }
+    if (inhalt.length != kopf.length + 32) throw KryptoFehler('Freigabe gehört nicht zu diesem Konto');
+    final kopfGleich = sodium.memcmp(inhalt.sublist(0, kopf.length), kopf);
+    if (!kopfGleich) throw KryptoFehler('Freigabe gehört nicht zu diesem Konto');
     return kontoschluesselAus(inhalt.sublist(kopf.length));
   }
 
