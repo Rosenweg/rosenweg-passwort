@@ -490,10 +490,21 @@ void main() {
       expect(RegExp(r'^http://127\.0\.0\.1:[0-9]+/anmeldung$').hasMatch(AppAnmeldung.stillerRuecksprung), isTrue);
     });
 
-    test('frische Anmeldung (nach dem Sperren) nie still; nurStill ohne Ticket öffnet keinen Browser', () async {
+    test('frische Anmeldung (Entsperren, Bestätigen) an der Station still: ohne prompt=login, kurzes max_age', () async {
       final b = bauen();
+      await b.a.frischAnmelden(nonce: 'n', auftrag: '{"konto":"x"}');
+      expect(b.geoeffnet, isEmpty, reason: 'kein Browser-Tab');
+      final z = b.still.single;
+      expect(z.queryParameters.containsKey('prompt'), isFalse, reason: 'prompt=login führt authentik ins Formular');
+      expect(z.queryParameters['max_age'], '${AppAnmeldung.stillFrischSekunden}');
+      expect(z.queryParameters['nonce'], 'n');
+      expect(b.a.frischeAnmeldungAbholen()?.auftrag, '{"konto":"x"}');
+    });
+
+    test('geht es nicht still: frisch im Browser mit prompt=login; nurStill öffnet keinen Browser', () async {
+      final b = bauen(geht: false);
       await expectLater(b.a.frischAnmelden(nonce: 'n', auftrag: '{}'), throwsA(isA<AnmeldeFehler>()));
-      expect(b.still, isEmpty);
+      expect(b.still, hasLength(1));
       expect(b.geoeffnet.single.queryParameters['prompt'], 'login');
 
       final c = bauen(geht: false);
@@ -501,6 +512,41 @@ void main() {
       await expectLater(c.a.anmelden(), throwsA(isA<AnmeldeFehler>()));
       expect(c.still, hasLength(1));
       expect(c.geoeffnet, isEmpty);
+    });
+
+    test('zweite Anmeldung, während die erste wartet: die erste bricht ab, ohne den Port der zweiten zu schliessen', () async {
+      final r = LoopbackRueckweg();
+      final ablage = GeheimTokenAblage(SpeicherAblage());
+      final geoeffnet = <Uri>[];
+      final client = MockClient((req) async {
+        if (req.url.path.endsWith('openid-configuration')) {
+          return http.Response(jsonEncode({'authorization_endpoint': 'https://authentik.test/application/o/authorize/', 'token_endpoint': 'https://authentik.test/token/'}), 200);
+        }
+        return http.Response(jsonEncode({'access_token': 'zugang', 'refresh_token': 'refresh', 'id_token': 'id', 'expires_in': 600}), 200);
+      });
+      final a = AppAnmeldung(oidc, rueckweg: r, ablage: ablage, client: client, abbruchErkennen: false, oeffnen: (u) async {
+        geoeffnet.add(u);
+        return true;
+      });
+      final erste = a.frischAnmelden(nonce: 'n', auftrag: 'eins');
+      final ersteFehler = expectLater(erste, throwsA(isA<AnmeldeFehler>()));
+      while (geoeffnet.isEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      final zweite = a.frischAnmelden(nonce: 'n', auftrag: 'zwei');
+      while (geoeffnet.length < 2) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      await ersteFehler;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final ziel = Uri.parse(geoeffnet[1].queryParameters['redirect_uri']!);
+      expect(r.port, ziel.port, reason: 'der Port der zweiten Anmeldung ist noch offen');
+      expect(await ablage.lesen('oidc.unterwegs'), isNotNull, reason: 'Auftrag der zweiten bleibt');
+      final h = await HttpClient().getUrl(ziel.replace(queryParameters: {'code': 'k', 'state': geoeffnet[1].queryParameters['state']}));
+      await (await h.close()).drain<void>();
+      await zweite;
+      expect(a.frischeAnmeldungAbholen()?.auftrag, 'zwei');
+      expect(r.port, isNull);
     });
   });
 

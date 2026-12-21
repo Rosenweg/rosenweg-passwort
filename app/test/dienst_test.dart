@@ -49,6 +49,18 @@ class FakeAnmeldung implements Anmeldung {
   }
 }
 
+/// Wie die App auf dem Computer: [frischAnmelden] kehrt nach der Anmeldung
+/// zurück, die App läuft weiter (kein Seitenwechsel).
+class AppFakeAnmeldung extends FakeAnmeldung {
+  @override
+  bool get bleibtInApp => true;
+  @override
+  Future<void> frischAnmelden({required String nonce, required String auftrag}) async {
+    await super.frischAnmelden(nonce: nonce, auftrag: auftrag);
+    zurueck = true;
+  }
+}
+
 void main() {
   late SodiumSumo sodium;
   late Krypto k;
@@ -106,9 +118,9 @@ void main() {
     late FakeServer server;
     final anmeldungen = <String, FakeAnmeldung>{};
 
-    Future<(TresorDienst, String)> person(String sub, {bool admin = false}) async {
+    Future<(TresorDienst, String)> person(String sub, {bool admin = false, bool app = false}) async {
       if (admin) server.admins.add(sub);
-      final a = anmeldungen[sub] = FakeAnmeldung();
+      final a = anmeldungen[sub] = app ? AppFakeAnmeldung() : FakeAnmeldung();
       final d = TresorDienst(krypto: k, api: server.als(sub), anmeldung: a, passkeys: Passkeys());
       await d.kontoLaden();
       final code = d.einrichtungVorbereiten(parameter: schnell);
@@ -242,6 +254,31 @@ void main() {
       bert.sperren();
       await bert.mitCodeEntsperren(bertCode);
       expect(bert.tresore.firstWhere((t) => t.id == tId).problem, contains('widerrufen'));
+    });
+
+    test('App (Computer): Bestätigen bei offenem Tresor signiert gleich nach der Rückkehr', () async {
+      final (anna, _) = await person('anna', admin: true, app: true);
+      final dienst = dienstKonto();
+      final offen = (await anna.bestaetigungenLaden()).single;
+      await anna.bestaetigenStarten(offen);
+      expect(anna.dienstMeldung, contains('bestätigt'));
+      expect(server.bestaetigungen[dienst.$2.kontoId]!['vonKonto'], anna.kontoId);
+      expect(anna.bestaetigungWartet, isFalse);
+    });
+
+    test('App: zweimal Bestätigen mit der alten Liste meldet «schon bestätigt», keinen Fehler', () async {
+      // station-test 21.12.: Bestätigt um 09:57:56, die Seite zeigte weiter «wartet», zweiter Versuch
+      // brach mit «Bad state: Diese Bestätigung ist nicht mehr offen.» ab.
+      final (anna, _) = await person('anna', admin: true, app: true);
+      final dienst = dienstKonto();
+      final alteListe = (await anna.bestaetigungenLaden()).single;
+      await anna.bestaetigenStarten(alteListe);
+      expect(anna.dienstMeldung, contains('bestätigt'));
+      await anna.bestaetigenStarten(alteListe);
+      expect(anna.dienstMeldung, isNot(contains('ging nicht')));
+      expect(anna.dienstMeldung, contains('schon bestätigt'));
+      expect(server.bestaetigt, hasLength(1));
+      expect(server.bestaetigungen[dienst.$2.kontoId]!['vonKonto'], anna.kontoId);
     });
 
     test('Neuer Dienstschlüssel: Mitglieder schalten ihn nur frei, wenn ein Admin ihn bestätigt hat', () async {

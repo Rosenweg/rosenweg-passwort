@@ -63,7 +63,9 @@ abstract class Anmeldung {
 
   /// Frische Anmeldung bei authentik (Passwort nochmals eingeben, prompt=login),
   /// z. B. bevor ein Admin einen Schlüssel bestätigt oder um nach dem
-  /// automatischen Sperren mit dem Rosenweg-Konto zu entsperren. [nonce] bindet das
+  /// automatischen Sperren mit dem Rosenweg-Konto zu entsperren. Auf der
+  /// Rosenweg-Station genügt die stille Kerberos-Anmeldung: Sie ist selbst eine
+  /// frische Anmeldung (neue authentik-Sitzung, auth_time jetzt). [nonce] bindet das
   /// ID-Token an genau diese Bestätigung; [auftrag] überlebt den Seitenwechsel.
   Future<void> frischAnmelden({required String nonce, required String auftrag});
 
