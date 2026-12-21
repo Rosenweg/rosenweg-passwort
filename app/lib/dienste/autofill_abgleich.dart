@@ -14,6 +14,7 @@
 //  - Webseite des Eintrags erklärt die App per Digital Asset Links als ihre.
 import 'package:passwort_krypto/passwort_krypto.dart';
 
+import 'psl.dart';
 import 'tresor_dienst.dart';
 
 enum HerkunftArt { web, app }
@@ -73,19 +74,6 @@ class Treffer {
 
 const _androidApp = 'androidapp://';
 
-/// Mehrteilige öffentliche Endungen, unter denen fremde Leute eigene Seiten haben.
-/// Ein Eintrag mit genau so einer Adresse passt nur genau, nie auf Unterseiten.
-/// (Keine vollständige Public Suffix List – lieber ein Vorschlag zu wenig.)
-const oeffentlicheEndungen = {
-  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'ltd.uk', 'plc.uk',
-  'com.au', 'net.au', 'org.au', 'co.nz', 'co.jp', 'ne.jp', 'or.jp', 'com.br', 'com.cn', 'com.hk', 'com.tw',
-  'co.za', 'com.mx', 'co.in', 'co.kr', 'com.tr', 'com.sg', 'co.il', 'com.ar', 'co.at', 'or.at',
-  'github.io', 'gitlab.io', 'netlify.app', 'vercel.app', 'pages.dev', 'workers.dev', 'web.app', 'firebaseapp.com',
-  'herokuapp.com', 'appspot.com', 'blogspot.com', 'azurewebsites.net', 'cloudfront.net', 'wordpress.com',
-  'myshopify.com', 'ngrok.io', 'ngrok-free.app', 'onrender.com', 'fly.dev', 'glitch.me', 'repl.co', 'duckdns.org',
-  'dyndns.org', 'no-ip.org', 'synology.me', 'myfritz.net', 's3.amazonaws.com',
-};
-
 final _ipv4 = RegExp(r'^\d{1,3}(\.\d{1,3}){3}$');
 bool _istIp(String h) => _ipv4.hasMatch(h);
 
@@ -116,13 +104,13 @@ String? paketVon(String url) {
 
 /// Passt die Seite [seite] (Rechnername der Webseite) zur Adresse [eintragHost]?
 /// Genau gleich (mit oder ohne «www.») oder eine Unterseite davon – nie umgekehrt,
-/// und nie für öffentliche Endungen, IP-Adressen nur genau.
+/// und nie für öffentliche Endungen (Public Suffix List), IP-Adressen nur genau.
 Zuordnung? domainZuordnung(String seite, String eintragHost) {
   final s = seite.toLowerCase();
   final e = ohneWww(eintragHost.toLowerCase());
   if (s == e || s == 'www.$e') return Zuordnung.domain;
   if (_istIp(s) || _istIp(e)) return null;
-  if (!e.contains('.') || oeffentlicheEndungen.contains(e)) return null;
+  if (istOeffentlicheEndung(e)) return null;
   if (s.endsWith('.$e')) return Zuordnung.subdomain;
   return null;
 }
@@ -159,12 +147,9 @@ List<String> verknuepfbareDomains(String paket, Iterable<Eintrag> eintraege, {in
     for (final u in e.urls) {
       final h = hostVon(u);
       if (h == null || _istIp(h) || aus.contains(h)) continue;
-      final labels = ohneWww(h).split('.');
-      if (labels.length < 2) continue;
-      final kern = oeffentlicheEndungen.contains(labels.sublist(labels.length - 2).join('.')) && labels.length >= 3
-          ? labels.sublist(labels.length - 3)
-          : labels.sublist(labels.length - 2);
-      final rueckwaerts = kern.reversed.toList();
+      final kern = registrierbareDomain(h);
+      if (kern == null) continue;
+      final rueckwaerts = kern.split('.').reversed.toList();
       if (rueckwaerts.length > teile.length) continue;
       var gleich = true;
       for (var i = 0; i < rueckwaerts.length; i++) {
