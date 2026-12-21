@@ -37,7 +37,7 @@ class AnmeldenSeite extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Karte(titel: 'Rosenweg Passwort', kinder: [
-    const Text('Passwörter und Zugänge sicher aufbewahren. Verschlüsselt wird in deinem Browser – '
+    Text('Passwörter und Zugänge sicher aufbewahren. Verschlüsselt wird ${dienst.appSchluessel != null ? 'auf deinem Handy' : 'in deinem Browser'} – '
         'der Server sieht nie ein Passwort.', textAlign: TextAlign.center),
     const SizedBox(height: 24),
     if (dienst.fehler != null) ...[Hinweis(dienst.fehler!, art: HinweisArt.fehler), const SizedBox(height: 16)],

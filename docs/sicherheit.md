@@ -6,7 +6,7 @@
 | Übernimmt authentik-Konto | kann sich anmelden, aber ohne eines der Geräte nichts öffnen und keine Geräte anmelden (Signatur nötig); kann Geräte entfernen und Freigaben anfragen (wird protokolliert) | Passkey/Gerät/Code nötig; zusammen mit einem Gerät mit Konto-Hülle reicht es (siehe unten) |
 | Server tauscht Umschläge oder Schlüssel | wird erkannt: AAD bindet IDs/Version, Tresorzugänge sind signiert, eigene Schlüssel werden gegen die Selbstsignatur und das entschlüsselte Geheimnis geprüft | Client prüft |
 | Server spielt alten Stand ein (Rollback) | Client sieht ältere Fassung eines Eintrags | **nicht verhindert** (bewusst; spätere Etappe: signierter Tresorstand) |
-| Server liefert manipulierten Web-Code | könnte Schlüssel abgreifen | strenge CSP, keine fremden Skripte; Apps (Etappe 3) sind davon nicht betroffen. Web bleibt zweite Wahl |
+| Server liefert manipulierten Web-Code | könnte Schlüssel abgreifen | strenge CSP, keine fremden Skripte; die Android-App ist davon nicht betroffen (Code aus der signierten APK). Web bleibt zweite Wahl |
 | Schadsoftware im Browser/auf dem Gerät | sieht entsperrte Daten | ausserhalb des Modells; automatisches Sperren, Zwischenablage nach 30 s leer |
 | Verliert Wiederherstellungscode und alle Passkeys | persönlicher Tresor verloren; Gruppentresore nach «Konto zurücksetzen» wieder über Freischalten | Erinnerung beim Einrichten, neuer Code in den Einstellungen |
 
@@ -36,6 +36,33 @@ Die Konto-Hülle gibt es nur im Browser (WebCrypto + IndexedDB, sicherer Kontext
 Fenster, die IndexedDB beim Schliessen löschen, verlieren sie; dann wieder Code, Passkey oder
 Freigabe, und die App fragt wieder nach dem persönlichen Gerät. Ein Browser hält eine Hülle (die
 der zuletzt eingerichteten Person).
+
+## Android-App (Geräteschlüssel, Bildschirmsperre)
+
+Auf dem Handy entsperrt die Bildschirmsperre (Fingerabdruck, Gesicht, Handy-PIN/Muster) den
+Geräteschlüssel im Android-Keystore; der passende Umschlag des Kontogeheimnisses liegt beim Server
+(Format in [krypto.md](krypto.md#android-app-geräteschlüssel-im-keystore-art-app)). Eine eigene
+App-PIN gibt es nicht. Der Schutz hängt damit an **Handy und Bildschirmsperre zusammen** –
+zusätzlich an der authentik-Anmeldung, ohne die der Server den Umschlag nicht herausgibt.
+
+| Angreifer / Fall | Was er erreicht | Schutz |
+|---|---|---|
+| Handy gestohlen, gesperrt | nichts: der Keystore gibt den Geräteschlüssel nur nach der Bildschirmsperre frei; ohne ihn ist der Umschlag beim Server wertlos | Bildschirmsperre (Fehlversuche begrenzt der Keystore bzw. das Handy). Gerät in den Einstellungen eines anderen Geräts **entfernen**: der Server löscht den Umschlag, der Geräteschlüssel öffnet danach nichts mehr. Die App sieht das beim nächsten Start und vergisst ihn |
+| Handy gestohlen, entsperrt, App offen | sieht, was offen ist | App sperrt nach Untätigkeit (`Automatisch sperren`) und nach 5 min im Hintergrund (einstellbar, auch «sofort»); dann braucht es wieder die Bildschirmsperre. Gerät entfernen, betroffene Passwörter ändern |
+| Jemand kennt die Handy-PIN (zugeschaut) und hat das Handy | öffnet den Tresor | nicht verhindert – das ist die Grenze («die Handy-PIN ist der Schlüssel»). Wer das ausschliessen will, sagt bei «Ist das dein persönliches Handy?» Nein und entsperrt mit dem Code oder per Freigabe |
+| Schwache Gesichtserkennung (nur Kamera) | Android 11+: wird nicht angeboten, nur «starke» Biometrie (Klasse 3) oder die Handy-PIN. Android 9/10: androidx erlaubt dort mit der Handy-PIN nur die Kombination mit «schwacher» Biometrie | auf Android 9/10 je nach Handy die Gesichtserkennung ausschalten oder Nein bei «persönliches Handy» |
+| Handy gerootet oder Schadsoftware mit Root | kann die entsperrte App beobachten und den Keystore-Schlüssel benutzen, solange die Person entsperrt; den Schlüssel als Bytes nur, wenn der Keystore nicht in Hardware (TEE) liegt | ausserhalb des Modells (wie Schadsoftware im Browser). Kein Root-Test in der App (umgehbar, sperrt nur ehrliche Nutzer aus) |
+| Backup oder Gerätewechsel (Google-Backup, Kabel) | nichts: `allowBackup=false`, alle Bereiche von Cloud-Backup und Gerätewechsel ausgeschlossen; Keystore-Schlüssel lassen sich ohnehin nicht mitnehmen | Auf dem neuen Handy: Code oder Freigabe, dann neuer Geräteschlüssel |
+| Bildschirmfoto, Bildschirmaufnahme, «Zuletzt verwendet» | nichts, solange entsperrt oder beim Einrichten (Code sichtbar): `FLAG_SECURE` | – |
+| Zwischenablage (andere Apps, Tastatur-Verlauf) | kopierte Passwörter | als sensibel markiert (Android 13+ zeigt keine Vorschau), nach 30 s geleert (WorkManager, auch wenn die App inzwischen beendet ist) |
+| Refresh-Token auf dem Handy (flutter_secure_storage, ohne Bildschirmsperre) | nur die authentik-Anmeldung der App bis zum Ablauf (30 Tage) – damit sieht man die Liste der Umschläge, öffnet aber nichts | Geräteschlüssel bzw. Code nötig; Abmelden löscht es |
+| Bildschirmsperre entfernt oder zurückgesetzt | Android löscht den Keystore-Schlüssel | Die App merkt es beim Entsperren, meldet das Gerät beim Server ab und richtet nach Code oder Freigabe ein neues ein |
+| Geteiltes Handy (Familie) | wer die Bildschirmsperre kennt, öffnet den Tresor | Frage «Ist das dein persönliches Handy?» vor dem Anlegen; Nein = kein Geräteschlüssel. Geteilte Telefone mit eigener PIN folgen in Etappe 3e |
+
+Die authentik-Anmeldung läuft in einem Browser-Tab der App (Custom Tab) mit PKCE; der Rücksprung
+`ch.rosenweg4303.passwort.oidc:/anmeldung` kann von einer anderen App abgefangen werden, die
+dasselbe Schema anmeldet – sie erhielte nur einen Code, den sie ohne den PKCE-Verifier der App
+nicht einlösen kann.
 
 ## Gruppentresore (Etappe 2)
 
@@ -134,7 +161,7 @@ Freigabe steht im Tresorprotokoll (`automatisch_freigegeben`, für alle Mitglied
 - Externe Prüfung der Krypto-Schicht (Konzept: «externe Prüfung vor dem breiten Einsatz»).
 - Rate-Limit am Proxy für `/api/v1` (der Server selbst hat keins); wichtig auch für
   `/geraete/:id/entsperren` und `/freigaben`.
-- Konto-Hülle für die Apps (Etappe 3: Keystore/Schlüsselbund statt IndexedDB).
+- Geräteschlüssel für die Desktop-Apps (Etappe 3c: Schlüsselbund).
 - Schutz vor Rollback (signierter Stand je Tresor, auch Mitgliederliste und Schlüsselversion).
 - Prüfcode auch für den ersten Aussteller eines Zugangs und für Admin-Schlüssel (heute Vertrauen beim ersten Mal).
 - Benachrichtigung per Mail, wenn ein Schlüssel auf Bestätigung wartet (heute nur in der App).

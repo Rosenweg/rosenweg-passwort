@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:passwort_krypto/passwort_krypto.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
 
+import '../dienste/app_schluessel.dart';
 import '../dienste/passkey.dart';
 import '../dienste/tresor_dienst.dart';
 import 'anmelden_seite.dart';
@@ -24,6 +25,7 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
   final _code = TextEditingController();
   Timer? _freigabeTimer;
   bool _prueft = false;
+  AppLifecycleListener? _leben;
 
   TresorDienst get d => widget.dienst;
 
@@ -31,13 +33,34 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
   void initState() {
     super.initState();
     if (d.neueFreigabe != null) _freigabeBeobachten();
+    // App: gleich nach der Bildschirmsperre fragen – beim Öffnen und wenn die
+    // App wieder in den Vordergrund kommt.
+    if (d.appSchluessel != null) {
+      _leben = AppLifecycleListener(
+        onShow: _vonSelbst,
+        // Erst nach echtem Verlassen der App wieder von selbst fragen (nicht, weil
+        // die Abfrage selbst die App kurz verdeckt hat, und nicht nach «Abbrechen»).
+        onHide: () => _vonSelbstErlaubt = _vonSelbstErlaubt || !d.abfrageLaeuft,
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) => _vonSelbst());
+    }
   }
 
   @override
   void dispose() {
     _freigabeTimer?.cancel();
+    _leben?.dispose();
     _code.dispose();
     super.dispose();
+  }
+
+  bool _vonSelbstErlaubt = true;
+
+  void _vonSelbst() {
+    if (!mounted || !_vonSelbstErlaubt || _arbeitet || _mitCode || !d.appEntsperrenMoeglich || d.neueFreigabe != null) return;
+    if (d.phase != AppPhase.gesperrt) return;
+    _vonSelbstErlaubt = false;
+    _los(d.mitAppEntsperren);
   }
 
   /// Neues Gerät: Anfrage stellen und alle 2 Sekunden nachsehen.
@@ -87,6 +110,8 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
       _fehler = e.meldung.startsWith('Der') ? e.meldung : 'Entsperren fehlgeschlagen.';
     } on PasskeyFehler catch (e) {
       _fehler = e.meldung;
+    } on AppSchluesselAbgebrochen {
+      // Person hat die Abfrage der Bildschirmsperre abgebrochen: Knopf bleibt
     } catch (e) {
       _fehler = TresorDienst.fehlerText(e);
     }
@@ -130,12 +155,26 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
     }
     final passkey = d.passkeyGeraete.isNotEmpty && d.passkeys.verfuegbar;
     final konto = d.kontoEntsperrenMoeglich;
-    final code = _mitCode || (!passkey && !konto);
+    final app = d.appEntsperrenMoeglich;
+    final code = _mitCode || (!passkey && !konto && !app);
     return Karte(titel: 'Tresor gesperrt', kinder: [
       Text('Angemeldet als ${d.nutzerName}.', textAlign: TextAlign.center),
       const SizedBox(height: 24),
       if (d.kontoMeldung != null) ...[Hinweis(d.kontoMeldung!, art: HinweisArt.warnung), const SizedBox(height: 16)],
       if (d.freigabeMeldung != null) ...[Hinweis(d.freigabeMeldung!, art: HinweisArt.warnung), const SizedBox(height: 16)],
+      if (app && !code) ...[
+        FilledButton.icon(
+          key: const Key('mit-bildschirmsperre'),
+          onPressed: _arbeitet ? null : () => _los(d.mitAppEntsperren),
+          icon: const Icon(Icons.fingerprint),
+          label: const Text('Mit Bildschirmsperre entsperren'),
+        ),
+        const Padding(
+          padding: EdgeInsets.only(top: 8, bottom: 8),
+          child: Text('Mit Fingerabdruck, Gesicht oder der PIN deines Handys.', textAlign: TextAlign.center),
+        ),
+        TextButton(onPressed: () => setState(() => _mitCode = true), child: const Text('Wiederherstellungscode verwenden')),
+      ],
       if (konto && !code) ...[
         FilledButton.icon(
           key: const Key('mit-konto'),
@@ -166,11 +205,13 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
         TextButton(onPressed: () => setState(() => _mitCode = true), child: const Text('Wiederherstellungscode verwenden')),
       ],
       if (code) ...[
-        if (!passkey && !konto)
-          const Padding(
-            padding: EdgeInsets.only(bottom: 12),
+        if (!passkey && !konto && !app)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
             child: Text('Neues Gerät? Gib deinen Wiederherstellungscode ein oder lass es von einem Gerät freigeben, '
-                'auf dem dein Tresor offen ist. Danach entsperrst du hier mit deinem Rosenweg-Konto.'),
+                'auf dem dein Tresor offen ist. ${d.appSchluessel != null ? (d.appSperreVorhanden ? 'Danach entsperrst du '
+                    'hier mit der Bildschirmsperre deines Handys.' : 'Mit einer Bildschirmsperre am Handy entsperrst du '
+                    'danach mit Fingerabdruck oder PIN.') : 'Danach entsperrst du hier mit deinem Rosenweg-Konto.'}'),
           ),
         TextField(
           key: const Key('code-eingabe'),
@@ -188,12 +229,14 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
           onPressed: _arbeitet ? null : () => _los(() => d.mitCodeEntsperren(_code.text)),
           child: Text(_arbeitet ? 'Wird geprüft …' : 'Entsperren'),
         ),
-        if (konto)
+        if (app)
+          TextButton(onPressed: () => setState(() => _mitCode = false), child: const Text('Doch mit Bildschirmsperre'))
+        else if (konto)
           TextButton(onPressed: () => setState(() => _mitCode = false), child: const Text('Doch mit Rosenweg-Konto'))
         else if (passkey)
           TextButton(onPressed: () => setState(() => _mitCode = false), child: const Text('Doch mit Passkey')),
       ],
-      if (!konto) ...[
+      if (!konto && !app) ...[
         const SizedBox(height: 8),
         OutlinedButton.icon(
           key: const Key('freigabe-starten'),

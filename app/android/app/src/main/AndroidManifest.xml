@@ -1,12 +1,21 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Bildschirmsperre (Fingerabdruck, Gesicht, PIN) fuer den Geraeteschluessel -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <application
-        android:label="rosenweg_passwort"
+        android:label="Rosenweg Passwort"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/keine_sicherung">
+        <!-- singleTask: die Rueckkehr von authentik (ch.rosenweg4303.passwort.oidc:/anmeldung)
+             landet in der laufenden App und schliesst den Browser-Tab darueber. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:taskAffinity=""
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
@@ -24,6 +33,15 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Anmeldung mit dem authentik-Client «passwort» (PKCE). Eigenes Schema, weil
+                 commons-rosenweg (ueber rosenweg_basis) das Schema ch.rosenweg4303.passwort
+                 fuer seine eigene Anmeldung (rosenweg-apps) belegt. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="ch.rosenweg4303.passwort.oidc" />
+            </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
@@ -31,12 +49,15 @@
             android:name="flutterEmbedding"
             android:value="2" />
     </application>
-    <!-- Required to query activities that can process text, see:
-         https://developer.android.com/training/package-visibility and
-         https://developer.android.com/reference/android/content/Intent#ACTION_PROCESS_TEXT.
-
-         In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
+        <!-- Browser fuer die Anmeldeseite (Custom Tabs, Android 11+) -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

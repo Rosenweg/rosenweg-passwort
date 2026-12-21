@@ -436,7 +436,7 @@ packages:
     source: hosted
     version: "2.0.35"
   flutter_secure_storage:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: flutter_secure_storage
       sha256: d4e1fb6b2cb524868929e78dc0282fa000554b22060fb53789dc481c9fc95bb8
@@ -816,9 +816,11 @@ packages:
   passwort_krypto:
     dependency: "direct main"
     description:
-      path: "../krypto"
-      relative: true
-    source: path
+      path: krypto
+      ref: "26656f7e4559d2b3db64fb6270b722724e5552fe"
+      resolved-ref: "26656f7e4559d2b3db64fb6270b722724e5552fe"
+      url: "https://github.com/Rosenweg/rosenweg-passwort.git"
+    source: git
     version: "0.1.0"
   path:
     dependency: transitive
@@ -1155,7 +1157,7 @@ packages:
     source: hosted
     version: "1.1.0"
   url_launcher:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: url_launcher
       sha256: e8cc955c97e06df9879140a1fe301f3d493f01b7c62dec7f46834be31d7e9fda

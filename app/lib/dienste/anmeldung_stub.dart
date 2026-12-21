@@ -1,14 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import 'anmeldung.dart';
+import 'anmeldung_app.dart';
+import 'geraet_kanal.dart';
 
-Anmeldung erstellen(OidcEinstellungen e) => _Fehlt();
+/// Android: eigener PKCE-Ablauf mit Rücksprung in die App. Sonst (Tests,
+/// Desktop bis Etappe 3c): keine Anmeldung.
+Anmeldung erstellen(OidcEinstellungen e) {
+  final kanal = GeraetKanal.android;
+  if (kanal != null) return AppAnmeldung(e, rueckweg: KanalRueckweg(kanal), ablage: SichereTokenAblage());
+  return _Fehlt();
+}
 
 class _Fehlt implements Anmeldung {
+  @override
+  bool get bleibtInApp => false;
   @override
   Future<bool> beimStart() async => false;
   @override
   Future<void> anmelden({String? nonce, String? auftrag, int? maxAlter}) async =>
-      throw AnmeldeFehler('Die Apps für Android und Computer folgen in Etappe 3. Bitte im Browser öffnen.');
+      throw AnmeldeFehler('Die App für Computer folgt in Etappe 3c. Bitte im Browser öffnen.');
   @override
   Future<String?> zugangsToken() async => null;
   @override

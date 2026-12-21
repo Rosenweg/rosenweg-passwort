@@ -372,6 +372,57 @@ Zurück: `PASSWORT_TAG=<sha vorher>`; die Migration bleibt (die alte Version
 kennt die Geräteart `konto` nicht, zeigt solche Geräte aber nur in der Liste an).
 Wer ganz zurück will, spielt den Dump von Schritt 2 ein.
 
+## 11. Android-App (Etappe 3a)
+
+Die App spricht mit demselben Server und demselben authentik-Client `passwort`
+wie das Web. Am Server ändert sich nichts (die Geräteart `app` kennt er seit
+Etappe 1).
+
+1. **authentik: zusätzliche Redirect-URI** am Provider «Passwort» (CT 114),
+   sonst lehnt authentik die Anmeldung der App mit «Redirect URI Error» ab:
+
+   | Matching | URL |
+   |---|---|
+   | strict | `ch.rosenweg4303.passwort.oidc:/anmeldung` |
+
+   Entweder in der Oberfläche (*Anwendungen → Provider → Passwort →
+   Bearbeiten → Redirect-URIs*, die bestehende `https://passwort.rosenweg4303.ch/`
+   bleibt) oder den Blueprint `betrieb/authentik-passwort.yaml` neu einspielen
+   (Befehle im Kopf; er enthält beide URIs). Prüfen: in der App *Anmelden* →
+   authentik → zurück in der App, angemeldet.
+   Warum ein eigenes Schema: `ch.rosenweg4303.passwort:` belegt die
+   Rosenweg-Anmeldung aus commons-rosenweg (über rosenweg-basis).
+2. **Org-Secrets für das Repo freigeben** (GitHub → Organisation → Settings →
+   Secrets → Actions, je Secret *Repository access*): `ANDROID_KEYSTORE_BASE64`,
+   `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`
+   (Release-Signatur wie die übrigen Apps) sowie `PAKETE_APP_ID`/`PAKETE_APP_KEY`
+   (Runner-Wahl im Workflow `App`), falls die nicht schon für alle Repos gelten.
+   Ohne die Android-Secrets baut der Release-Lauf nur mit Debug-Signatur.
+3. **App-Register:** den Eintrag aus `apps-eintrag.json` in
+   `Rosenweg/Website` → `apps-register.json` (Abschnitt `apps`) übernehmen und
+   das Logo `app/assets/logo/rosenweg-passwort-192.png` als
+   `img/apps/rosenweg-passwort.png` ablegen. Erst dann nimmt `/apps` die
+   Releases an (Workflow `An /apps`).
+4. **Release:** Nach dem Merge baut `App` die signierte APK; ist die Version in
+   `app/pubspec.yaml` neu (Tag `vx.y.z` gibt es noch nicht), entsteht ein
+   GitHub-Release und `An /apps` schickt es an www.rosenweg4303.ch/apps
+   (Updater). Für spätere Fassungen die Version in `app/pubspec.yaml` erhöhen.
+   Nachträglich von Hand: `gh workflow run apps.yml --ref v0.1.0`.
+5. **Play Console** (nicht Teil von 3a, nur notiert): App
+   `ch.rosenweg4303.passwort` anlegen, Datenschutzerklärung (keine Daten an
+   Dritte; Tresor Ende-zu-Ende verschlüsselt), Datensicherheits-Formular
+   (Konto-Name/E-Mail aus authentik; Passwörter nur verschlüsselt), App-Signatur
+   durch Google mit dem bestehenden Upload-Schlüssel. Es gibt keinen
+   `AutofillService` (kommt in 3b, dann Erklärung für die Berechtigung).
+6. **PBX-API / Stationen:** nichts nötig (keine Telefonie, keine Station).
+
+Prüfen auf einem Handy mit Bildschirmsperre: APK installieren → anmelden →
+mit dem Wiederherstellungscode entsperren → «Ist das dein persönliches Handy?»
+*Ja* → Fingerabdruck/PIN → App wegwischen, neu öffnen → fragt sofort nach der
+Bildschirmsperre → offen. Im Browser *Einstellungen → Geräte und Passkeys* das
+Handy entfernen → in der App sperren und wieder öffnen → «Dieses Handy wurde
+aus deiner Geräteliste entfernt». Bildschirmfoto bei offenem Tresor: schwarz.
+
 ## Update / Zurückrollen
 
 ```bash

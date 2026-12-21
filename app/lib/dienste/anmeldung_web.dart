@@ -40,6 +40,9 @@ class WebAnmeldung implements Anmeldung {
   ({String auftrag, String idToken})? _frisch;
 
   @override
+  bool get bleibtInApp => false;
+
+  @override
   Future<void> anmelden({String? nonce, String? auftrag, int? maxAlter}) =>
       _weiter(nonce: nonce, auftrag: auftrag, maxAlter: maxAlter);
 

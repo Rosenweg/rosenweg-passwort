@@ -51,8 +51,8 @@ Konto) verschieben.
 
 ## Geräte und Passkeys
 
-- Geräteschlüssel (32 Byte): App → Keystore/Schlüsselbund (Etappe 3); Web → Passkey (oder die
-  Konto-Hülle, siehe unten):
+- Geräteschlüssel (32 Byte): Android-App → Keystore (siehe «Android-App»); Desktop → Schlüsselbund
+  (Etappe 3c); Web → Passkey (oder die Konto-Hülle, siehe unten):
   `crypto_kdf(PRF-Ausgabe, id 1, "rwpasky1")`, PRF-Eingabe `BLAKE2b-256("rwpw1|passkey-prf|")`.
 - Umschlag des Kontogeheimnisses, AAD `geraet|<kontoId>|<geraetId>`.
 - Anmelden beim Server nur mit Signatur über `geraet-anmelden|<kontoId>|<geraetId>|<art>` ‖
@@ -60,6 +60,32 @@ Konto) verschieben.
   keine Geräte anmelden.
 - Geteilte Telefone (Etappe 3): Geräteschlüssel doppelt gesichert (PIN-Argon2id + Keystore),
   `geraet.art = 'geteilt'`.
+
+## Android-App (Geräteschlüssel im Keystore, Art `app`)
+
+Das Handy hält das Kontogeheimnis nicht selbst. Es hält nur einen zufälligen Geräteschlüssel, der
+ohne die Bildschirmsperre des Handys nicht herauskommt; der passende Umschlag liegt beim Server.
+
+- Einrichten (nach dem ersten Entsperren mit Code oder Freigabe, wenn die Person «persönliches
+  Handy» bejaht und das Handy eine Bildschirmsperre hat): `D = randombytes(32)`,
+  Umschlag `U = fuerGeraet(G, D, kontoId, geraetId)` (AAD `geraet|<kontoId>|<geraetId>`, wie oben).
+- `D` wird mit einem AES-256-GCM-Schlüssel des Android-Keystores eingeschlossen
+  (Alias `rosenweg-passwort-geraet`, AAD `rwpw1|app-geraet|<kontoId>|<geraetId>`) und als
+  `IV ‖ Chiffrat` in den privaten Einstellungen der App abgelegt. Keystore-Parameter:
+  `setUserAuthenticationRequired(true)`; ab Android 11
+  `setUserAuthenticationParameters(0, BIOMETRIC_STRONG | DEVICE_CREDENTIAL)` (jede Benutzung
+  verlangt eine Abfrage, gebunden an die Operation über ein `CryptoObject`); Android 8–10 mit
+  einer Gültigkeit von 15 s nach der Abfrage (dort lässt sich «Gerät-PIN» nicht an ein
+  `CryptoObject` binden). `setInvalidatedByBiometricEnrollment(false)`: ein neu angelernter Finger
+  macht den Schlüssel nicht ungültig, eine entfernte Bildschirmsperre schon (Android löscht ihn).
+- Beim Server: `geraet.art = 'app'`, `umschlag = U`, keine Serverhälfte, Signatur wie bei allen
+  Geräten über `geraet-anmelden|<kontoId>|<geraetId>|app` ‖ `U`.
+- Entsperren: Geräteliste frisch holen (gibt es das Gerät nicht mehr, ist es entfernt worden: `D`
+  vergessen), Bildschirmsperre abfragen, `D` aufschliessen, `G = vonGeraet(U, D, …)` und wie bei
+  jedem Entsperren gegen die eigenen öffentlichen Schlüssel prüfen.
+- Gerät entfernen löscht `U` beim Server. `D` allein öffnet danach nichts.
+- Der Server allein (hat `U`, nicht `D`) und das Handy allein (hat `D`, nicht `U`) öffnen beide
+  nichts. Dazu kommt die authentik-Anmeldung, ohne die die API `U` nicht herausgibt.
 
 ## Entsperren mit dem Rosenweg-Konto (Konto-Hülle)
 

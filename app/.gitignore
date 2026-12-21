@@ -46,3 +46,7 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+# Build-Verzeichnis als Symlink (lokal, z. B. nach /tmp)
+/build
+# lokal und in pruefen.yml/Dockerfile: ../krypto statt der Git-Revision (README, «Entwickeln»)
+/pubspec_overrides.yaml

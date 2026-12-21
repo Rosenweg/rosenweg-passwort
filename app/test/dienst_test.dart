@@ -21,6 +21,8 @@ const schnell = Argon2Parameter(ops: 1, mem: 8 * 1024 * 1024);
 /// Anmeldung ohne Browser: merkt sich die frische Anmeldung und liefert sie
 /// nach einem «Seitenwechsel» (starten) wieder.
 class FakeAnmeldung implements Anmeldung {
+  @override
+  bool get bleibtInApp => false;
   String? nonce;
   String? _auftrag;
   bool zurueck = false;

@@ -85,7 +85,9 @@ class _TresorSeiteState extends State<TresorSeite> {
           context,
           ja
               ? (d.diesesGeraet != null
-                  ? 'Dieses Gerät ist eingerichtet: Ab jetzt entsperrst du hier mit deinem Rosenweg-Konto.'
+                  ? (d.appSchluessel != null
+                      ? 'Dieses Handy ist eingerichtet: Ab jetzt entsperrst du mit der Bildschirmsperre.'
+                      : 'Dieses Gerät ist eingerichtet: Ab jetzt entsperrst du hier mit deinem Rosenweg-Konto.')
                   : 'Dieses Gerät liess sich nicht einrichten. Versuch es später in den Einstellungen nochmals.')
               : 'Gut, auf diesem Gerät legt die App nichts ab. Ändern kannst du das in den Einstellungen.');
     } catch (e) {
@@ -200,10 +202,13 @@ class _TresorSeiteState extends State<TresorSeite> {
       if (d.geraetFrage)
         abstand(WarnKarte(
           art: HinweisArt.info,
-          symbol: Icons.computer,
-          titel: 'Ist das dein persönliches Gerät?',
-          text: 'Auf deinem eigenen Gerät entsperrst du künftig einfach mit deinem Rosenweg-Konto (frische Anmeldung '
-              'bei authentik). Auf einem geteilten oder fremden Gerät wähle «Nein»: Dann legt die App hier nichts ab.',
+          symbol: d.appSchluessel != null ? Icons.smartphone : Icons.computer,
+          titel: d.appSchluessel != null ? 'Ist das dein persönliches Handy?' : 'Ist das dein persönliches Gerät?',
+          text: d.appSchluessel != null
+              ? 'Auf deinem eigenen Handy entsperrst du künftig mit der Bildschirmsperre (Fingerabdruck, Gesicht oder PIN). '
+                  'Auf einem geteilten Handy, dessen PIN andere kennen, wähle «Nein»: Dann legt die App hier nichts ab.'
+              : 'Auf deinem eigenen Gerät entsperrst du künftig einfach mit deinem Rosenweg-Konto (frische Anmeldung '
+                  'bei authentik). Auf einem geteilten oder fremden Gerät wähle «Nein»: Dann legt die App hier nichts ab.',
           aktion: Wrap(spacing: 8, children: [
             TextButton(
               key: const Key('geraet-persoenlich-nein'),

@@ -3,14 +3,33 @@ import 'package:material_ui/material_ui.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
 
 import '../app_info.dart';
+import '../dienste/geraet_kanal.dart';
 import '../dienste/passkey.dart';
 import '../dienste/tresor_dienst.dart';
 import '../werkzeuge.dart';
 import 'code_pdf.dart';
 import 'gruppen_dialoge.dart';
 
-/// Sperrzeit in Minuten (nur für diese Sitzung; Standard 5).
+/// Sperrzeit ohne Bedienung in Minuten (Standard 5). Im Browser nur für diese
+/// Sitzung, in der App gemerkt.
 final ValueNotifier<int> sperrMinuten = ValueNotifier(5);
+
+/// App: so lange darf die App im Hintergrund sein, bevor sie sperrt (Minuten,
+/// 0 = sofort; Standard 5). Gemerkt.
+final ValueNotifier<int> hintergrundMinuten = ValueNotifier(5);
+
+/// App: gemerkte Sperrzeiten laden und Änderungen merken.
+Future<void> sperrEinstellungenLaden() async {
+  final k = GeraetKanal.android;
+  if (k == null) return;
+  Future<void> verbinden(ValueNotifier<int> n, String schluessel) async {
+    n.value = int.tryParse(await k.wert(schluessel) ?? '') ?? n.value;
+    n.addListener(() => k.wertSetzen(schluessel, '${n.value}'));
+  }
+
+  await verbinden(sperrMinuten, 'sperrMinuten');
+  await verbinden(hintergrundMinuten, 'hintergrundMinuten');
+}
 
 Future<void> passkeyEinrichten(BuildContext context, TresorDienst d) async {
   try {
@@ -33,7 +52,8 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
           titel: 'Geräte und Passkeys',
           symbol: Icons.devices,
           erklaerung: 'Damit öffnest du deinen Tresor. Geräte mit «Rosenweg-Konto» entsperren nach einer frischen '
-              'Anmeldung bei authentik. Entferne Geräte, die du nicht mehr hast.',
+              'Anmeldung bei authentik, Handys mit «App» mit ihrer Bildschirmsperre. Entferne Geräte, die du nicht mehr hast: '
+              'Sie lassen sich danach nicht mehr entsperren.',
           zeilen: [
             for (final g in d.geraete)
               ListTile(
@@ -51,7 +71,7 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
                   switch (g['art']) {
                     'passkey' => 'Passkey',
                     'konto' => 'Rosenweg-Konto',
-                    _ => 'App',
+                    _ => 'App (Bildschirmsperre)',
                   },
                   'zuletzt benutzt ${datumZeit(DateTime.parse(g['zuletztGesehen'] as String).toLocal())}',
                 ].join(' · ')),
@@ -59,10 +79,13 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
                   tooltip: 'Entfernen',
                   icon: const Icon(Icons.delete_outline),
                   onPressed: () async {
-                    final text = g['art'] == 'konto'
-                        ? 'Auf diesem Gerät lässt sich der Tresor danach nicht mehr mit dem Rosenweg-Konto entsperren '
-                              '(der Server löscht seine Hälfte des Schlüssels).'
-                        : 'Mit diesem Passkey bzw. Gerät lässt sich der Tresor danach nicht mehr öffnen.';
+                    final text = switch (g['art']) {
+                      'konto' => 'Auf diesem Gerät lässt sich der Tresor danach nicht mehr mit dem Rosenweg-Konto entsperren '
+                          '(der Server löscht seine Hälfte des Schlüssels).',
+                      'app' => 'Dieses Handy lässt sich danach nicht mehr mit der Bildschirmsperre entsperren (der Server '
+                          'löscht den Umschlag, den nur der Schlüssel des Handys öffnet).',
+                      _ => 'Mit diesem Passkey bzw. Gerät lässt sich der Tresor danach nicht mehr öffnen.',
+                    };
                     if (!await frage(context, 'Entfernen?', text, ja: 'Entfernen', gefaehrlich: true)) {
                       return;
                     }
@@ -74,13 +97,24 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
                   },
                 ),
               ),
-            if (d.geraeteSchluessel.verfuegbar)
+            if (d.appSchluessel != null && !d.appSperreVorhanden)
+              const ListTile(
+                key: Key('keine-bildschirmsperre'),
+                leading: Icon(Icons.lock_open),
+                title: Text('Dieses Handy hat keine Bildschirmsperre'),
+                subtitle: Text('Richte in den Einstellungen des Handys eine PIN, ein Muster oder einen Fingerabdruck ein. '
+                    'Dann entsperrst du hier mit der Bildschirmsperre statt mit dem Wiederherstellungscode.'),
+              ),
+            if (d.geraetEinrichtbar)
               SwitchListTile(
                 key: const Key('geraet-persoenlich'),
                 secondary: const Icon(Icons.person_outline),
-                title: const Text('Das ist mein persönliches Gerät'),
-                subtitle: const Text('Dann entsperrst du in diesem Browser mit deinem Rosenweg-Konto. Auf geteilten '
-                    'oder fremden Geräten ausschalten: Die App legt dann hier nichts ab.'),
+                title: Text(d.appSchluessel != null ? 'Das ist mein persönliches Handy' : 'Das ist mein persönliches Gerät'),
+                subtitle: Text(d.appSchluessel != null
+                    ? 'Dann entsperrst du hier mit der Bildschirmsperre (Fingerabdruck, Gesicht oder PIN). Auf geteilten '
+                        'Handys ausschalten: Die App legt dann hier nichts ab.'
+                    : 'Dann entsperrst du in diesem Browser mit deinem Rosenweg-Konto. Auf geteilten '
+                        'oder fremden Geräten ausschalten: Die App legt dann hier nichts ab.'),
                 value: d.diesesGeraet != null || d.persoenlichesGeraet == true,
                 onChanged: (an) async {
                   try {
@@ -119,6 +153,18 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
           titel: 'Sicherheit',
           symbol: Icons.lock_clock_outlined,
           zeilen: [
+            if (GeraetKanal.android != null)
+              ValueListenableBuilder(
+                valueListenable: hintergrundMinuten,
+                builder: (_, m, _) => EinstellungsAuswahl<int>(
+                  key: const Key('hintergrund-sperre'),
+                  titel: 'Im Hintergrund sperren',
+                  untertitel: 'So lange darf die App im Hintergrund sein, dann ist der Tresor wieder gesperrt.',
+                  wert: m,
+                  optionen: const {0: 'sofort', 1: 'nach 1 Minute', 5: 'nach 5 Minuten', 15: 'nach 15 Minuten', 30: 'nach 30 Minuten'},
+                  onChanged: (v) => hintergrundMinuten.value = v,
+                ),
+              ),
             ValueListenableBuilder(
               valueListenable: sperrMinuten,
               builder: (_, m, _) => EinstellungsAuswahl<int>(

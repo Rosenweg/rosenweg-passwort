@@ -13,6 +13,7 @@ import 'package:sodium/sodium_sumo.dart';
 
 import 'anmeldung.dart';
 import 'api.dart';
+import 'app_schluessel.dart';
 import 'geraeteschluessel.dart';
 import 'gruppen.dart';
 import 'konto.dart';
@@ -50,6 +51,7 @@ class TresorDienst extends ChangeNotifier {
     required this.anmeldung,
     required this.passkeys,
     GeraeteSchluessel? geraeteSchluessel,
+    this.appSchluessel,
     this.kontoFrischSekunden = 600,
     this.freigabeSekunden = 600,
   }) : geraeteSchluessel = geraeteSchluessel ?? GeraeteSchluessel();
@@ -61,6 +63,10 @@ class TresorDienst extends ChangeNotifier {
 
   /// Nicht exportierbarer Schlüssel dieses Browsers für die Konto-Hülle.
   final GeraeteSchluessel geraeteSchluessel;
+
+  /// App (Android): Geräteschlüssel im Keystore, entsperrt mit der
+  /// Bildschirmsperre. Im Browser null.
+  final AppSchluessel? appSchluessel;
 
   /// So frisch muss die authentik-Anmeldung zum Entsperren sein (vom Server, /konfiguration).
   final int kontoFrischSekunden;
@@ -110,6 +116,19 @@ class TresorDienst extends ChangeNotifier {
   /// Antwort dieser Person für diesen Browser (null = noch nicht gefragt).
   bool? persoenlichesGeraet;
 
+  // ───── App: Geräteschlüssel im Keystore ─────
+
+  /// Hülle dieses Handys (Geräteschlüssel im Keystore), falls vorhanden.
+  GespeicherteHuelle? _appHuelle;
+
+  /// Hat das Handy eine Bildschirmsperre? Ohne sie legt die App keinen
+  /// Geräteschlüssel an (dann bleiben Code und Freigabe).
+  bool appSperreVorhanden = false;
+
+  /// Läuft gerade die Abfrage der Bildschirmsperre? (Die App geht dabei kurz
+  /// in den Hintergrund; das soll sie nicht sperren.)
+  bool abfrageLaeuft = false;
+
   /// Das neue Gerät wartet auf eine Freigabe.
   NeueFreigabe? neueFreigabe;
 
@@ -155,15 +174,24 @@ class TresorDienst extends ChangeNotifier {
 
   List<Map<String, dynamic>> get passkeyGeraete => geraete.where((g) => g['art'] == 'passkey').toList();
 
-  /// ID dieses Browsers in der Geräteliste (Konto-Hülle), sonst null.
+  /// ID dieses Geräts in der Geräteliste (Konto-Hülle im Browser bzw.
+  /// Geräteschlüssel der App), sonst null.
   String? get diesesGeraet {
-    final h = _huelle;
+    final h = appSchluessel != null ? _appHuelle : _huelle;
     if (h == null || h.kontoId != kontoId || !geraete.any((g) => g['id'] == h.geraetId)) return null;
     return h.geraetId;
   }
 
   /// Lässt sich dieser Browser mit dem Rosenweg-Konto entsperren?
-  bool get kontoEntsperrenMoeglich => diesesGeraet != null && geraeteSchluessel.verfuegbar;
+  bool get kontoEntsperrenMoeglich => appSchluessel == null && diesesGeraet != null && geraeteSchluessel.verfuegbar;
+
+  /// Lässt sich diese App mit der Bildschirmsperre entsperren?
+  bool get appEntsperrenMoeglich => appSchluessel != null && diesesGeraet != null;
+
+  /// Kann dieses Gerät überhaupt eine Hülle halten (Frage «persönliches Gerät?»)?
+  bool get geraetEinrichtbar => appSchluessel != null ? appSperreVorhanden : geraeteSchluessel.verfuegbar;
+
+  String get _geraetName => appSchluessel?.geraetName ?? geraeteSchluessel.geraetName;
 
   List<EintragZustand> eintraege({String suche = '', bool papierkorb = false}) {
     final l = _eintraege.values
@@ -192,16 +220,7 @@ class TresorDienst extends ChangeNotifier {
     try {
       final angemeldet = await anmeldung.beimStart();
       if (!angemeldet) return _setze(AppPhase.abgemeldet);
-      _frisch = anmeldung.frischeAnmeldungAbholen();
-      _kontoAnmeldung = null;
-      if (_frisch case final f? when KontoAuftrag.aus(f.auftrag) != null) {
-        final a = KontoAuftrag.aus(f.auftrag)!;
-        _kontoAnmeldung = (auftrag: a, idToken: f.idToken);
-        _frisch = a.bestaetigung;
-      }
-      _huelle = await geraeteSchluessel.laden();
-      await kontoLaden();
-      if (phase == AppPhase.gesperrt && _kontoAnmeldung != null) await _kontoAnmeldungEinloesen();
+      await _angemeldet();
     } on AnmeldeFehler catch (e) {
       _setze(AppPhase.abgemeldet, f: e.meldung);
     } catch (e) {
@@ -209,16 +228,41 @@ class TresorDienst extends ChangeNotifier {
     }
   }
 
+  /// Nach der Anmeldung (im Browser nach dem Neuladen, in der App direkt).
+  Future<void> _angemeldet() async {
+    _frisch = anmeldung.frischeAnmeldungAbholen();
+    _kontoAnmeldung = null;
+    if (_frisch case final f? when KontoAuftrag.aus(f.auftrag) != null) {
+      final a = KontoAuftrag.aus(f.auftrag)!;
+      _kontoAnmeldung = (auftrag: a, idToken: f.idToken);
+      _frisch = a.bestaetigung;
+    }
+    _huelle = await geraeteSchluessel.laden();
+    if (appSchluessel case final s?) {
+      _appHuelle = await s.laden();
+      appSperreVorhanden = await s.verfuegbar();
+    }
+    await kontoLaden();
+    if (phase == AppPhase.gesperrt && _kontoAnmeldung != null) await _kontoAnmeldungEinloesen();
+  }
+
   /// Anmelden. Hat dieser Browser eine Konto-Hülle, gleich mit nonce und
   /// max_age: Ist die authentik-Anmeldung jünger, entsperrt die App nach der
   /// Rückkehr direkt; sonst fragt authentik vorher nochmals nach.
+  /// In der App kehrt die Anmeldung zurück, und es geht gleich weiter.
   Future<void> anmelden() async {
     try {
       final h = geraeteSchluessel.verfuegbar ? await geraeteSchluessel.laden() : null;
-      if (h == null) return await anmeldung.anmelden();
-      final a = KontoAuftrag(geraetId: h.geraetId, zufall: _zufallText());
-      await anmeldung.anmelden(
-          nonce: entsperrenNonce(a.geraetId, a.zufall), auftrag: a.toJson(), maxAlter: (kontoFrischSekunden - 60).clamp(0, kontoFrischSekunden));
+      if (h == null) {
+        await anmeldung.anmelden();
+      } else {
+        final a = KontoAuftrag(geraetId: h.geraetId, zufall: _zufallText());
+        await anmeldung.anmelden(
+            nonce: entsperrenNonce(a.geraetId, a.zufall), auftrag: a.toJson(), maxAlter: (kontoFrischSekunden - 60).clamp(0, kontoFrischSekunden));
+      }
+      if (anmeldung.bleibtInApp) await _angemeldet();
+    } on AnmeldeFehler catch (e) {
+      _setze(AppPhase.abgemeldet, f: e.meldung);
     } catch (e) {
       _setze(AppPhase.abgemeldet, f: _text(e));
     }
@@ -234,7 +278,25 @@ class TresorDienst extends ChangeNotifier {
     offeneBestaetigungen = n['offeneBestaetigungen'] as int? ?? 0;
     _kontoDaten = ich['konto'] as Map<String, dynamic>?;
     geraete = (ich['geraete'] as List).cast<Map<String, dynamic>>();
+    await _appHuellePruefen();
     _setze(_kontoDaten == null ? AppPhase.einrichten : AppPhase.gesperrt);
+  }
+
+  /// Gehört die Hülle dieses Handys zu einem Gerät, das es beim Server nicht
+  /// mehr gibt (in der Geräteliste entfernt)? Dann ist sie wertlos: weg damit.
+  Future<bool> _appHuellePruefen() async {
+    final h = _appHuelle;
+    if (appSchluessel == null || h == null || h.kontoId != kontoId) return true;
+    if (geraete.any((g) => g['id'] == h.geraetId && g['art'] == 'app')) return true;
+    await _appHuelleVergessen();
+    kontoMeldung = 'Dieses Handy wurde aus deiner Geräteliste entfernt. Entsperre mit dem Wiederherstellungscode '
+        'oder lass es von einem anderen Gerät freigeben; danach richtet die App es neu ein.';
+    return false;
+  }
+
+  Future<void> _appHuelleVergessen() async {
+    await appSchluessel?.vergessen();
+    _appHuelle = null;
   }
 
   // ───────────────────────── Einrichtung ─────────────────────────
@@ -437,12 +499,64 @@ class TresorDienst extends ChangeNotifier {
     _huelle = null;
   }
 
+  /// App: mit der Bildschirmsperre entsperren. Zuerst beim Server nachsehen, ob
+  /// es dieses Gerät noch gibt (sonst ist es entfernt worden), dann die
+  /// Bildschirmsperre abfragen, den Geräteschlüssel holen und den Umschlag des
+  /// Servers öffnen. Wirft [AppSchluesselAbgebrochen], wenn die Person abbricht.
+  Future<void> mitAppEntsperren() async {
+    final s = appSchluessel;
+    final g = diesesGeraet;
+    if (s == null || g == null) throw StateError('Dieses Gerät ist nicht eingerichtet.');
+    geraete = await api.geraete();
+    if (!await _appHuellePruefen()) return notifyListeners();
+    final umschlag = ausB64(geraete.firstWhere((x) => x['id'] == g)['umschlag'] as String);
+    final Uint8List roh;
+    abfrageLaeuft = true;
+    try {
+      roh = await s.aufschliessen(geraetId: g);
+    } on GeraeteSchluesselFehler catch (e) {
+      if (e.ungueltig) {
+        // Android hat den Schlüssel gelöscht (Bildschirmsperre geändert): Gerät neu einrichten.
+        await _appHuelleVergessen();
+        unawaited(api.geraetEntfernen(g).catchError((_) {}));
+        kontoMeldung = '${e.meldung} Entsperre mit dem Wiederherstellungscode oder lass dieses Handy von einem anderen '
+            'Gerät freigeben; danach richtet die App es neu ein.';
+        notifyListeners();
+        return;
+      }
+      rethrow;
+    } finally {
+      abfrageLaeuft = false;
+    }
+    final schl = SecureKey.fromList(krypto.sodium, roh);
+    roh.fillRange(0, roh.length, 0);
+    try {
+      final k = krypto.vonGeraet(umschlag, schl, kontoId!, g);
+      _pruefeEigeneSchluessel(k);
+      _konto = k;
+    } on KryptoFehler {
+      throw KryptoFehler('Der Geräteschlüssel passt nicht (der Umschlag beim Server lässt sich nicht öffnen).');
+    } finally {
+      schl.dispose();
+    }
+    kontoMeldung = null;
+    unawaited(api.geraetGesehen(g).catchError((_) {}));
+    await _nachEntsperren();
+  }
+
   /// Nach jedem Entsperren: Hat dieser Browser noch keine (gültige)
   /// Konto-Hülle, je nach Antwort auf «Ist das dein persönliches Gerät?»
   /// eine anlegen (ja), nichts tun (nein) oder fragen (noch keine Antwort).
   Future<void> _huelleSicherstellen() async {
-    if (!geraeteSchluessel.verfuegbar || _konto == null) return;
-    persoenlichesGeraet = await geraeteSchluessel.persoenlich(kontoId!);
+    if (appSchluessel case final s?) {
+      if (_konto == null) return;
+      appSperreVorhanden = await s.verfuegbar();
+      persoenlichesGeraet = await s.persoenlich(kontoId!);
+    } else {
+      if (!geraeteSchluessel.verfuegbar || _konto == null) return;
+      persoenlichesGeraet = await geraeteSchluessel.persoenlich(kontoId!);
+    }
+    if (!geraetEinrichtbar) return notifyListeners();
     if (diesesGeraet != null || persoenlichesGeraet == false) return;
     if (persoenlichesGeraet == null) {
       geraetFrage = true;
@@ -458,6 +572,7 @@ class TresorDienst extends ChangeNotifier {
   /// Konto-Hülle für diesen Browser anlegen. Wirft bei Fehlern (der
   /// Geräteschlüssel wird dann wieder vergessen).
   Future<void> _huelleAnlegen() async {
+    if (appSchluessel != null) return _appGeraetAnlegen();
     final kId = kontoId!;
     final gId = krypto.neueId();
     final s = krypto.neuerSchluessel();
@@ -469,7 +584,7 @@ class TresorDienst extends ChangeNotifier {
       await api.geraetAnmelden({
         'id': gId,
         'art': 'konto',
-        'name': geraeteSchluessel.geraetName,
+        'name': _geraetName,
         'umschlag': b64(aussen),
         'serverHaelfte': b64(s.extractBytes()),
         'signatur': b64(krypto.geraetAnmeldungSignieren(_konto!, kId, gId, 'konto', aussen)),
@@ -485,12 +600,49 @@ class TresorDienst extends ChangeNotifier {
     }
   }
 
+  /// App: Geräteschlüssel (32 Byte) erzeugen, nach der Abfrage der
+  /// Bildschirmsperre im Keystore einschliessen und den Umschlag des
+  /// Kontogeheimnisses damit beim Server anmelden (Art «app»). Bricht die Person
+  /// die Abfrage ab, bleibt alles wie es war ([AppSchluesselAbgebrochen]).
+  Future<void> _appGeraetAnlegen() async {
+    final s = appSchluessel!;
+    final kId = kontoId!;
+    final gId = krypto.neueId();
+    final d = krypto.neuerSchluessel();
+    var eingeschlossen = false;
+    try {
+      final umschlag = krypto.fuerGeraet(_konto!, d, kId, gId);
+      abfrageLaeuft = true;
+      try {
+        await s.einschliessen(kontoId: kId, geraetId: gId, geheimnis: d.extractBytes());
+      } finally {
+        abfrageLaeuft = false;
+      }
+      eingeschlossen = true;
+      await api.geraetAnmelden({
+        'id': gId,
+        'art': 'app',
+        'name': s.geraetName,
+        'umschlag': b64(umschlag),
+        'signatur': b64(krypto.geraetAnmeldungSignieren(_konto!, kId, gId, 'app', umschlag)),
+      });
+      _appHuelle = GespeicherteHuelle(kontoId: kId, geraetId: gId);
+      geraete = await api.geraete();
+      notifyListeners();
+    } catch (_) {
+      if (eingeschlossen) await _appHuelleVergessen();
+      rethrow;
+    } finally {
+      d.dispose();
+    }
+  }
+
   /// Antwort auf «Ist das dein persönliches Gerät?» (oder der Schalter in
   /// den Einstellungen): ja = Konto-Hülle anlegen, nein = keine Hülle und eine
   /// vorhandene entfernen. Gilt für diesen Browser und diese Person.
   Future<void> persoenlichSetzen(bool persoenlich) async {
-    if (!geraeteSchluessel.verfuegbar || kontoId == null) return;
-    await geraeteSchluessel.persoenlichSetzen(kontoId!, persoenlich);
+    if (!geraetEinrichtbar || kontoId == null) return;
+    await (appSchluessel?.persoenlichSetzen ?? geraeteSchluessel.persoenlichSetzen)(kontoId!, persoenlich);
     persoenlichesGeraet = persoenlich;
     geraetFrage = false;
     notifyListeners();
@@ -511,7 +663,7 @@ class TresorDienst extends ChangeNotifier {
     final id = krypto.neueId();
     final paar = krypto.freigabePaar();
     try {
-      await api.freigabeAnfragen(id, b64(krypto.freigabeKommitment(id, paar.publicKey)), geraeteSchluessel.geraetName);
+      await api.freigabeAnfragen(id, b64(krypto.freigabeKommitment(id, paar.publicKey)), _geraetName);
     } catch (_) {
       paar.secretKey.dispose();
       rethrow;
@@ -674,11 +826,12 @@ class TresorDienst extends ChangeNotifier {
 
   Future<void> geraetEntfernen(String id) async {
     await api.geraetEntfernen(id);
-    if (id == _huelle?.geraetId) {
-      await _huelleVergessen();
+    final app = appSchluessel != null && id == _appHuelle?.geraetId;
+    if (app || id == _huelle?.geraetId) {
+      await (app ? _appHuelleVergessen() : _huelleVergessen());
       // Selbst entfernt: nicht beim nächsten Entsperren gleich wieder anlegen.
       if (kontoId != null && persoenlichesGeraet != false) {
-        await geraeteSchluessel.persoenlichSetzen(kontoId!, false);
+        await (appSchluessel?.persoenlichSetzen ?? geraeteSchluessel.persoenlichSetzen)(kontoId!, false);
         persoenlichesGeraet = false;
       }
     }
@@ -1241,6 +1394,12 @@ class TresorDienst extends ChangeNotifier {
     krypto.oeffentlichePruefen(o);
     final auftrag = jsonEncode({'konto': b.kontoId, 'zweck': b.zweck, 'name': b.name, 'box': hex(o.box), 'sign': hex(o.sign)});
     await anmeldung.frischAnmelden(nonce: bestaetigungNonce(b.kontoId, o.box, o.sign), auftrag: auftrag);
+    // App: zurück von authentik, ohne Neuladen. Ist der Tresor noch offen, gleich
+    // signieren; sonst nach dem Entsperren (wie im Browser).
+    if (anmeldung.bleibtInApp) {
+      _frisch = anmeldung.frischeAnmeldungAbholen() ?? _frisch;
+      if (_frisch != null && _konto != null) await _bestaetigungAbschliessen();
+    }
   }
 
   /// Bestätigen, Schritt 2 (nach der frischen Anmeldung und dem Entsperren):
@@ -1388,6 +1547,9 @@ class TresorDienst extends ChangeNotifier {
     ServerWeg() => 'Der Server ist nicht erreichbar. Bitte später nochmals versuchen.',
     AnmeldungAbgelaufen() => 'Die Anmeldung ist abgelaufen. Bitte neu anmelden.',
     AntwortFehler(status: final s) => 'Der Server hat die Anfrage abgelehnt ($s).',
+    AppSchluesselAbgebrochen() => 'Abgebrochen.',
+    GeraeteSchluesselFehler(:final meldung) => meldung,
+    AnmeldeFehler(:final meldung) => meldung,
     _ => e.toString(),
   };
 

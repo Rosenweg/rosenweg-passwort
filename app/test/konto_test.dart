@@ -23,6 +23,8 @@ const schnell = Argon2Parameter(ops: 1, mem: 8 * 1024 * 1024);
 /// Anmeldung ohne Browser: merkt sich, wie zu authentik gegangen wurde, und
 /// liefert nach einem «Seitenwechsel» (starten) Auftrag und ID-Token.
 class TestAnmeldung implements Anmeldung {
+  @override
+  bool get bleibtInApp => false;
   String? art; // 'anmelden' oder 'frisch'
   String? nonce;
   String? auftrag;

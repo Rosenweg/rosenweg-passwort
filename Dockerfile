@@ -22,7 +22,9 @@ WORKDIR /src
 COPY krypto/ krypto/
 COPY app/ app/
 WORKDIR /src/app
-RUN flutter pub get \
+# Krypto-Schicht aus diesem Stand statt aus der Git-Revision in pubspec.yaml
+RUN printf 'dependency_overrides:\n  passwort_krypto:\n    path: ../krypto\n' > pubspec_overrides.yaml \
+ && flutter pub get \
  && flutter build web --release --no-web-resources-cdn --no-source-maps \
  && test -f build/web/sodium.js
 
