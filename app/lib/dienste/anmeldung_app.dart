@@ -78,6 +78,7 @@ class AppAnmeldung implements Anmeldung {
     http.Client? client,
     BrowserOeffnen? oeffnen,
     this.abbruchErkennen = true,
+    this.nurGespeichert = false,
   }) : _http = client ?? http.Client(),
        _oeffnen = oeffnen ?? _customTab;
 
@@ -90,6 +91,10 @@ class AppAnmeldung implements Anmeldung {
   /// Kehrt die App ohne Antwort von authentik zurück (Tab geschlossen), gilt
   /// die Anmeldung nach 2 s als abgebrochen. In Tests aus.
   final bool abbruchErkennen;
+
+  /// Ausfüllen in anderen Apps (Autofill): nur das gespeicherte Refresh-Token benutzen.
+  /// Eine Anmeldung, die in der App gerade unterwegs ist, bleibt unangetastet.
+  final bool nurGespeichert;
 
   /// Rücksprung-Adresse; muss beim authentik-Provider «Passwort» eingetragen sein.
   static const ruecksprung = 'ch.rosenweg4303.passwort.oidc:/anmeldung';
@@ -119,6 +124,10 @@ class AppAnmeldung implements Anmeldung {
 
   @override
   Future<bool> beimStart() async {
+    if (nurGespeichert) {
+      _refresh = await ablage.lesen(_refreshSchluessel);
+      return _refresh != null && await _erneuern();
+    }
     final zurueck = await rueckweg.abholen();
     final unterwegs = await ablage.lesen(_auftragSchluessel);
     if (unterwegs != null) await ablage.loeschen(_auftragSchluessel);
@@ -198,7 +207,8 @@ class AppAnmeldung implements Anmeldung {
   }
 
   /// Token holen. false = authentik lehnt ab (z. B. Refresh-Token abgelaufen).
-  Future<bool> _token(Map<String, String> form, {String? frisch}) async {
+  /// [genutzt]: das Refresh-Token, mit dem erneuert wird (siehe [_erneuern]).
+  Future<bool> _token(Map<String, String> form, {String? frisch, String? genutzt}) async {
     final d = await _entdecken();
     final http.Response r;
     try {
@@ -208,6 +218,14 @@ class AppAnmeldung implements Anmeldung {
     }
     if (r.statusCode != 200) {
       if (r.statusCode >= 500) throw ServerWeg('authentik ${r.statusCode}');
+      if (genutzt != null) {
+        // Gleichzeitig hat ein anderer Teil der App erneuert: dessen neues Token nehmen.
+        final jetzt = await ablage.lesen(_refreshSchluessel);
+        if (jetzt != null && jetzt != genutzt) {
+          _refresh = jetzt;
+          return _token({...form, 'refresh_token': jetzt}, frisch: frisch);
+        }
+      }
       _access = _refresh = null;
       await ablage.loeschen(_refreshSchluessel);
       return false;
@@ -226,8 +244,18 @@ class AppAnmeldung implements Anmeldung {
     return true;
   }
 
-  Future<bool> _erneuern() =>
-      _token({'grant_type': 'refresh_token', 'refresh_token': _refresh!, 'client_id': e.clientId});
+  /// Mit dem Refresh-Token erneuern. Es kann inzwischen im Speicher stehen, was ein
+  /// anderer Teil der App (Ausfüllen in anderen Apps bzw. die App selbst) neu bekommen
+  /// hat: authentik gibt bei jedem Erneuern ein neues aus. Darum immer das gespeicherte.
+  Future<bool> _erneuern() async {
+    final gespeichert = await ablage.lesen(_refreshSchluessel);
+    if (gespeichert == null) {
+      _access = _refresh = null;
+      return false;
+    }
+    _refresh = gespeichert;
+    return _token({'grant_type': 'refresh_token', 'refresh_token': gespeichert, 'client_id': e.clientId}, genutzt: gespeichert);
+  }
 
   @override
   ({String auftrag, String idToken})? frischeAnmeldungAbholen() {

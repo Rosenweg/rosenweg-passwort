@@ -1,0 +1,78 @@
+# Datenschutzerklärung Rosenweg Passwort
+
+Stand: 21.12.2026 · gilt für die App Rosenweg Passwort (Android, Paket `ch.rosenweg4303.passwort`)
+und die Web-Fassung unter https://passwort.rosenweg4303.ch.
+
+## Verantwortlich
+
+Ausschuss der STWEG-Kooperation Rosenweg, Rosenweg 1–18, 4303 Kaiseraugst, Schweiz,
+E-Mail: ausschuss@rosenweg4303.ch. Massgebend ist das Schweizer Datenschutzgesetz (DSG).
+Ergänzend gilt die allgemeine Datenschutzerklärung der Rosenweg-Apps
+(https://www.rosenweg4303.ch/datenschutz.html).
+
+Rosenweg Passwort ist nur für Bewohnerinnen und Bewohner der Überbauung Rosenweg sowie für
+Verwaltung, Hauswart und technischen Dienst bestimmt; angemeldet wird mit dem Rosenweg-Konto.
+
+## Grundsatz: Ende-zu-Ende verschlüsselt
+
+Passwörter, Benutzernamen, Adressen, Notizen und Namen von Tresoren werden **nur auf deinem Gerät**
+ver- und entschlüsselt. Der Server speichert sie ausschliesslich verschlüsselt und kann sie nicht
+lesen (Zero-Knowledge). Ausnahme: verwaltete Tresore einer AD-Gruppe, die der Tresor-Dienst des
+Rosenwegs lesen kann (in der App als «Verwaltet durch Rosenweg» gekennzeichnet).
+
+## Welche Daten wir bearbeiten
+
+- **Konto:** Name und E-Mail-Adresse aus dem Rosenweg-Konto (authentik), eine zufällige Konto-ID,
+  öffentliche Schlüssel, Gruppenzugehörigkeit und Rollen in Gruppentresoren.
+- **Tresore und Einträge:** nur verschlüsselt; dazu Zeitpunkte, Version und ungefähre Grösse.
+- **Geräte:** Gerätename (z. B. «Google Pixel 8»), Art, zuletzt benutzt; auf dem Handy ein
+  Geräteschlüssel im Android-Keystore, der nur nach der Bildschirmsperre benutzt werden kann.
+- **Protokoll:** wer wann was getan hat (z. B. Eintrag angelegt, Gerät hinzugefügt) – ohne Inhalte.
+- **Technisch:** Server-Protokolle (Zeitpunkt, IP-Adresse, aufgerufene Adresse) zur Sicherheit und
+  Fehlersuche.
+
+Keine Werbung, keine Analyse- oder Tracking-Dienste, kein Verkauf und keine Weitergabe an Dritte.
+
+## Ausfüllen in anderen Apps (Autofill)
+
+Wenn du Rosenweg Passwort in den Einstellungen des Handys als **Autofill-Dienst** wählst, gilt
+zusätzlich:
+
+- **Was der Dienst liest:** Android zeigt dem Dienst den Aufbau des Bildschirms, auf dem du ein
+  Feld antippst (Art der Felder, deren Namen und Hinweise, bei Webseiten die Adresse der Seite),
+  den Paketnamen und die Signatur der App. Damit erkennt er Anmeldefelder und wählt passende
+  Einträge aus. Diese Angaben bleiben auf dem Handy, werden nicht gespeichert und nicht an den
+  Server geschickt.
+- **Ausfüllen:** Erst wenn du «Rosenweg Passwort» antippst und den Tresor mit der Bildschirmsperre
+  entsperrst, holt die App deine verschlüsselten Einträge vom Server, entschlüsselt sie im
+  Arbeitsspeicher und zeigt die passenden. Den gewählten Benutzernamen und das Passwort gibt
+  Android an die Felder der App bzw. Webseite weiter, die du gerade ausfüllst. Danach sperrt die
+  App den Tresor wieder; es bleibt nichts Entschlüsseltes auf dem Handy, auch kein Zwischenspeicher.
+- **Speichern:** Nach einer Anmeldung fragt Android, ob du den Login in Rosenweg Passwort speichern
+  willst. Nur wenn du zustimmst, verschlüsselt die App Benutzername, Passwort und Adresse (bei Apps:
+  Paketname und Signatur der App) und speichert sie in dem Tresor, den du wählst – wie einen
+  Eintrag, den du in der App anlegst. Sagst du nein, wird nichts gespeichert.
+- **Digital Asset Links:** Um zu prüfen, ob eine App zu einer Webseite aus deinen Einträgen gehört,
+  ruft die App bei Bedarf die öffentliche Datei `https://<webseite>/.well-known/assetlinks.json`
+  dieser Webseite ab (höchstens fünf je Anfrage). Die Webseite sieht dabei wie bei jedem Aufruf
+  deine IP-Adresse, aber nicht, welche Einträge du hast oder welche App du ausfüllst.
+- **Liste der Apps:** Um Name und Signatur der App zu lesen, die ausgefüllt werden soll, darf die
+  App die installierten Apps mit Startsymbol sehen. Diese Liste wird weder gespeichert noch
+  übertragen.
+
+Den Dienst schaltest du in der App unter *Einstellungen → Ausfüllen in anderen Apps* oder in den
+Einstellungen des Handys wieder aus.
+
+## Wo die Daten liegen und wie lange
+
+Die Daten liegen auf den eigenen Servern des Rosenwegs in der Schweiz. Einträge bleiben
+gespeichert, bis du sie löschst (Papierkorb) bzw. bis der Tresor aufgelöst wird; das Protokoll so
+lange wie das Konto. Auf dem Handy liegen nur das Anmelde-Token (verschlüsselt im sicheren Speicher)
+und der eingeschlossene Geräteschlüssel; beides löscht das Abmelden bzw. das Entfernen des Geräts.
+Die App ist von Sicherungen (Google-Backup, Gerätewechsel) ausgeschlossen.
+
+## Deine Rechte
+
+Du kannst Auskunft über deine Daten verlangen, sie berichtigen oder löschen lassen. Schreib an
+ausschuss@rosenweg4303.ch. Einträge in deinem persönlichen Tresor kannst du jederzeit selbst
+löschen; lesen kann sie ausser dir niemand.

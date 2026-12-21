@@ -56,5 +56,8 @@ abstract class Anmeldung {
   /// Auftrag und ID-Token (nur einmal).
   ({String auftrag, String idToken})? frischeAnmeldungAbholen();
 
-  factory Anmeldung(OidcEinstellungen e) => plattform.erstellen(e);
+  /// [nurGespeichert] (Ausfüllen in anderen Apps, Android): nur mit dem gespeicherten
+  /// Refresh-Token angemeldet sein, keine Rückkehr von authentik einlösen und eine
+  /// laufende Anmeldung der App nicht anfassen.
+  factory Anmeldung(OidcEinstellungen e, {bool nurGespeichert = false}) => plattform.erstellen(e, nurGespeichert: nurGespeichert);
 }

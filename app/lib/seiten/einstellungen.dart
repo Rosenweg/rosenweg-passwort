@@ -149,6 +149,16 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
             EinstellungsLink(titel: 'Neuen Code erstellen', symbol: Icons.autorenew, onTap: () => _neuerCode(context, d)),
           ],
         ),
+        if (GeraetKanal.android case final k?)
+          EinstellungsAbschnitt(
+            titel: 'Ausfüllen in anderen Apps',
+            symbol: Icons.password,
+            erklaerung: 'Rosenweg Passwort schlägt in Apps und Browsern (Chrome, Firefox, Samsung Internet …) passende '
+                'Logins vor und bietet nach dem Anmelden an, neue zu speichern. Vorgeschlagen wird nur, was zur Adresse '
+                'bzw. App passt. Entsperrt wird mit der Bildschirmsperre. In Chrome zusätzlich: Einstellungen → '
+                'Autofill-Dienste → «Autofill mit einem anderen Dienst».',
+            zeilen: [AutofillEinstellung(kanal: k, appEntsperren: d.diesesGeraet != null)],
+          ),
         EinstellungsAbschnitt(
           titel: 'Sicherheit',
           symbol: Icons.lock_clock_outlined,
@@ -262,5 +272,89 @@ Future<void> _protokoll(BuildContext context, TresorDienst d) async {
     )));
   } catch (e) {
     if (context.mounted) zeigeMeldung(context, TresorDienst.fehlerText(e), fehler: true);
+  }
+}
+
+/// Stand des Autofill-Dienstes und Knopf zur Systemeinstellung (Android).
+class AutofillEinstellung extends StatefulWidget {
+  const AutofillEinstellung({super.key, required this.kanal, required this.appEntsperren});
+  final GeraetKanal kanal;
+
+  /// Entsperrt dieses Handy mit der Bildschirmsperre? Sonst geht das Ausfüllen nicht.
+  final bool appEntsperren;
+
+  @override
+  State<AutofillEinstellung> createState() => _AutofillEinstellungState();
+}
+
+class _AutofillEinstellungState extends State<AutofillEinstellung> {
+  ({bool unterstuetzt, bool aktiv})? _stand;
+  AppLifecycleListener? _leben;
+
+  @override
+  void initState() {
+    super.initState();
+    _laden();
+    // Zurück aus der Systemeinstellung: Stand neu lesen.
+    _leben = AppLifecycleListener(onResume: _laden);
+  }
+
+  @override
+  void dispose() {
+    _leben?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _laden() async {
+    try {
+      final s = await widget.kanal.autofillStatus();
+      if (mounted) setState(() => _stand = s);
+    } catch (_) {
+      // ohne Stand: Knopf trotzdem zeigen
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = _stand;
+    if (s != null && !s.unterstuetzt) {
+      return const ListTile(leading: Icon(Icons.block), title: Text('Dieses Handy unterstützt keine Autofill-Dienste.'));
+    }
+    final aktiv = s?.aktiv == true;
+    return Column(children: [
+      if (!widget.appEntsperren)
+        const ListTile(
+          key: Key('autofill-ohne-geraet'),
+          leading: Icon(Icons.info_outline),
+          title: Text('Zuerst «Das ist mein persönliches Handy» einschalten'),
+          subtitle: Text('Ausfüllen geht nur, wenn dieses Handy mit der Bildschirmsperre entsperrt.'),
+        ),
+      if (aktiv)
+        ListTile(
+          key: const Key('autofill-aktiv'),
+          leading: const Icon(Icons.check_circle_outline),
+          title: const Text('Rosenweg Passwort ist der Autofill-Dienst'),
+          trailing: TextButton(
+            onPressed: () async {
+              await widget.kanal.autofillAusschalten();
+              await _laden();
+            },
+            child: const Text('Ausschalten'),
+          ),
+        )
+      else
+        EinstellungsLink(
+          key: const Key('autofill-einrichten'),
+          titel: 'Als Autofill-Dienst einrichten',
+          untertitel: 'Öffnet die Einstellung des Handys; dort «Rosenweg Passwort» wählen.',
+          symbol: Icons.settings_suggest_outlined,
+          onTap: () async {
+            if (!await widget.kanal.autofillEinrichten() && context.mounted) {
+              zeigeMeldung(context, 'Die Einstellung liess sich nicht öffnen. Suche in den Einstellungen des Handys nach «Autofill».',
+                  fehler: true);
+            }
+          },
+        ),
+    ]);
   }
 }

@@ -9,11 +9,12 @@ Konzept: Claude-Doc [«Rosenweg-Passwortmanager – Konzept»](https://claude.ai
 
 - [Grundsätze](#grundsätze)
 - [Aufbau](#aufbau)
-- [Stand: Etappe 3a «Android»](#stand-etappe-3a-android)
+- [Stand: Etappe 3b «Autofill»](#stand-etappe-3b-autofill)
 - [Gruppentresore](#gruppentresore)
 - [Verwaltete AD-Tresore (Tresor-Dienst)](#verwaltete-ad-tresore-tresor-dienst)
 - [Entsperren mit dem Rosenweg-Konto](#entsperren-mit-dem-rosenweg-konto)
 - [Android-App](#android-app)
+- [Ausfüllen in anderen Apps (Autofill)](#ausfüllen-in-anderen-apps-autofill)
 - [Krypto in Kürze](#krypto-in-kürze)
 - [API](#api)
 - [Datenbank](#datenbank)
@@ -35,7 +36,8 @@ Konzept: Claude-Doc [«Rosenweg-Passwortmanager – Konzept»](https://claude.ai
 krypto/   Dart-Paket passwort_krypto: alle Krypto-Bausteine, feste Testvektoren
 server/   API-Server (Node.js, Express, PostgreSQL), liefert auch die Web-Oberfläche aus
 app/      Flutter-App (Web und Android aus derselben Codebasis; Desktop folgt in Etappe 3c)
-docs/     krypto.md (Format), sicherheit.md (Bedrohungen, Grenzen)
+          android/autofill-logik: reine Kotlin-Logik des Autofill-Dienstes (JVM-Tests)
+docs/     krypto.md (Format), sicherheit.md (Bedrohungen, Grenzen), datenschutz.md (App, Autofill)
 betrieb/  Ausrollen, Compose (Server; tresor-dienst/ für den Tresor-Dienst)
 ```
 
@@ -48,12 +50,13 @@ Browser (Flutter Web + libsodium.js)                passwort.rosenweg4303.ch (ei
 Android-App (Flutter, dieselbe Krypto-Schicht)
   ├─ Anmeldung (PKCE, Custom Tab) ──► authentik
   ├─ Geräteschlüssel im Keystore (Bildschirmsperre)
+  ├─ Autofill-Dienst (Kotlin) → Auswahlseite (Flutter, eigener Einstieg)
   └─ nur Umschläge ─────────────────► passwort.rosenweg4303.ch/api/v1
 ```
 
 **Warum Node.js für den Server?** Das bestehende Rosenweg-Backend (`website/api`) ist Node.js mit Express und `pg`; Betrieb, Backup und Know-how sind dafür schon da. Der Server rechnet keine Krypto (nur Plausibilitätsprüfung von Ed25519-Signaturen mit `node:crypto`), darum braucht es hier keine Dart- oder Go-Laufzeit.
 
-## Stand: Etappe 3a «Android»
+## Stand: Etappe 3b «Autofill»
 
 | Teil | Stand |
 |---|---|
@@ -67,9 +70,10 @@ Android-App (Flutter, dieselbe Krypto-Schicht)
 | Dockerfile, Compose, Betrieb | ausgerollt (CT 152, `betrieb/AUSROLLEN.md`), tägliche Sicherung |
 | Verwaltete AD-Tresore mit Tresor-Dienst (eigener LXC), Bestätigung durch Admins mit frischer Anmeldung | fertig, **noch nicht ausgerollt** (Migration 003, `betrieb/AUSROLLEN.md` Abschnitt 9) |
 | Entsperren mit dem Rosenweg-Konto (Konto-Hülle je Browser), Freigabe neuer Geräte mit Prüfcode | fertig, **noch nicht ausgerollt** (Migration 004, `betrieb/AUSROLLEN.md` Abschnitt 10) |
-| Android-App: Anmeldung mit Rücksprung in die App, Geräteschlüssel im Keystore (Bildschirmsperre), Sperren im Hintergrund, Zwischenablage, `FLAG_SECURE`, Release nach /apps | fertig (Etappe 3a), **braucht eine zusätzliche Redirect-URI in authentik** (`betrieb/AUSROLLEN.md` Abschnitt 11) |
+| Android-App: Anmeldung mit Rücksprung in die App, Geräteschlüssel im Keystore (Bildschirmsperre), Sperren im Hintergrund, Zwischenablage, `FLAG_SECURE`, Release nach /apps | fertig (Etappe 3a, v0.1.0), **braucht eine zusätzliche Redirect-URI in authentik** (`betrieb/AUSROLLEN.md` Abschnitt 11) |
+| Autofill-Dienst: Vorschläge in Apps und Browsern, Entsperren mit der Bildschirmsperre, Phishing-Schutz (Domain/App muss passen, Browserliste mit Signatur, Digital Asset Links), neue Logins speichern | fertig (Etappe 3b, App 0.2.0); Handy-Test in `betrieb/AUSROLLEN.md` Abschnitt 12 |
 
-Noch nicht: Autofill (3b), Desktop (3c), FCM/MQTT (3d), geteilte Telefone (3e), Play Store; TOTP, Anhänge, Passkeys speichern, Passwort-Gesundheit (Etappe 4). Das Datenmodell ist dafür vorbereitet (`geraet.art = 'geteilt'`, `anhang`).
+Noch nicht: Desktop (3c), FCM/MQTT (3d), geteilte Telefone (3e), Play Store; TOTP, Anhänge, Passkeys speichern, Passwort-Gesundheit (Etappe 4). Das Datenmodell ist dafür vorbereitet (`geraet.art = 'geteilt'`, `anhang`).
 
 ## Gruppentresore
 
@@ -122,6 +126,34 @@ Dieselbe Flutter-Codebasis wie das Web (`app/`), Paket `ch.rosenweg4303.passwort
 - **Ohne Bildschirmsperre** legt die App keinen Geräteschlüssel an; dann bleiben Code und Freigabe.
 - **Bau und Release:** Workflow `App` (rosenweg-basis, nur Android, Ordner `app`); nach einem Merge mit neuer Version in `app/pubspec.yaml` ein GitHub-Release mit signierter APK, danach `/apps` (Workflow `An /apps`, Eintrag `apps-eintrag.json`).
 - Format: [`docs/krypto.md`](docs/krypto.md#android-app-geräteschlüssel-im-keystore-art-app); gestohlenes Handy, Root, bekannte Handy-PIN: [`docs/sicherheit.md`](docs/sicherheit.md#android-app-geräteschlüssel-bildschirmsperre).
+
+## Ausfüllen in anderen Apps (Autofill)
+
+Rosenweg Passwort kann der Autofill-Dienst des Handys sein (ab Android 8, Vorschläge in der
+Tastaturleiste ab Android 11).
+
+- **Einrichten:** App → *Einstellungen → Ausfüllen in anderen Apps → Als Autofill-Dienst
+  einrichten* führt zur Systemeinstellung. In Chrome zusätzlich *Einstellungen → Autofill-Dienste →
+  «Autofill mit einem anderen Dienst»*. Voraussetzung: das Handy entsperrt den Tresor mit der
+  Bildschirmsperre («Das ist mein persönliches Handy»).
+- **Ausfüllen:** Unter dem Feld erscheint «Rosenweg Passwort». Antippen → Bildschirmsperre →
+  Liste der passenden Einträge aus allen Tresoren → antippen füllt Benutzer und Passwort. Danach
+  ist der Tresor wieder gesperrt.
+- **Was passt:** Webseiten nur aus Browsern der festen Liste mit geprüfter Signatur, und nur
+  Einträge, deren Adresse die Domain der Seite ist oder deren Unterseite die Seite ist. Apps über
+  `androidapp://<paket>` im Eintrag mit gemerkter Signatur, über Digital Asset Links der Webseite
+  des Eintrags oder – mit Warnhinweis und Rückfrage – nur über den Paketnamen. Sonst kein
+  Vorschlag (Phishing-Schutz). Webinhalt in fremden Apps (WebView) bekommt nichts.
+- **Speichern:** Nach einer Anmeldung fragt Android «In Rosenweg Passwort speichern?» → Tresor
+  wählen (persönlich oder ein Gruppentresor mit Rolle *Bearbeiten*/*Verwalten*). Gibt es schon einen
+  passenden Eintrag mit demselben Benutzer, wird sein Passwort aktualisiert (das alte bleibt im
+  Verlauf). Aus Apps wird die Signatur mitgespeichert (Feld `apps` im Eintrag).
+- **Aufbau:** `PasswortAutofillService` (Kotlin) erkennt Felder und Herkunft und bietet nur einen
+  Vorschlag an, der die `AutofillActivity` öffnet: eigene Flutter-Instanz mit Einstieg
+  `autofillMain` (`lib/main.dart`), `FLAG_SECURE`, Schutz vor Overlays. Die Logik liegt in
+  `app/android/autofill-logik` (Kotlin, JUnit) und `lib/dienste/autofill_abgleich.dart` (Dart).
+- Bedrohungsmodell: [`docs/sicherheit.md`](docs/sicherheit.md#ausfüllen-in-anderen-apps-autofill-etappe-3b);
+  Datenschutz (auch für Play): [`docs/datenschutz.md`](docs/datenschutz.md).
 
 ## Krypto in Kürze
 
@@ -219,6 +251,9 @@ cd app && flutter test -j 2
 # Android-App (Debug-APK; braucht Android-SDK mit NDK für die libsodium-Bauhooks)
 cd app && flutter build apk --debug
 
+# Kotlin-Logik des Autofill-Dienstes (JUnit, nur JDK 25 und Gradle nötig)
+gradle -p app/android/autofill-logik test
+
 # Web-Oberfläche bauen und End-to-End prüfen (Chromium, virtueller Passkey)
 cd app && flutter build web --release --no-web-resources-cdn
 cd server && node test/e2e/lauf.js     # Bilder unter /tmp/pw-e2e; braucht playwright(-core) mit Chromium
@@ -297,6 +332,14 @@ Im Rosenweg-Betrieb läuft der Dienst in einem eigenen LXC mit dem fertigen Imag
 - **Etappe 3a – Android-Gerät als Art `app`** (beim Server seit Etappe 1 vorgesehen): Der Umschlag des Kontogeheimnisses liegt beim Server, der Geräteschlüssel (32 Byte) im Keystore hinter der Bildschirmsperre. So macht «Gerät entfernen» das Handy sofort wertlos, ohne dass der Server etwas Neues können muss. Selbst gewählt: keine Serverhälfte und keine frische authentik-Anmeldung zum Entsperren (die Bildschirmsperre ersetzt beides); Android 11+ nur starke Biometrie oder Handy-PIN, jede Benutzung einzeln bestätigt; ein neu angelernter Finger macht den Schlüssel nicht ungültig.
 - **Etappe 3a – eigener Rücksprung `ch.rosenweg4303.passwort.oidc:/anmeldung`:** Das Schema `ch.rosenweg4303.passwort` belegt schon die Rosenweg-Anmeldung aus commons-rosenweg (über rosenweg-basis). Derselbe authentik-Client `passwort` wie im Web, damit der Server nichts Neues braucht; dafür eine zweite Redirect-URI am Provider.
 - **Etappe 3a – Sperren im Hintergrund** nach 5 min (einstellbar, auch sofort). Während die Abfrage der Bildschirmsperre läuft (die App ist dann kurz im Hintergrund), sperrt sie nicht.
+- **Etappe 3b – Autofill: eigene Auswahlseite statt Vorschläge aller Einträge im System-Menü.** Der Dienst entschlüsselt nichts (er hat weder Geräteschlüssel noch Abfrage der Bildschirmsperre); er bietet einen Vorschlag «Rosenweg Passwort», die Auswahlseite (eigene Flutter-Instanz, Dart-Krypto wie in der App) entsperrt, sucht und füllt. So bleibt alles Entschlüsselte in einer Seite mit `FLAG_SECURE` und nur so lange wie nötig im Speicher.
+- **Etappe 3b – nur mit der Bildschirmsperre:** Ausfüllen entsperrt nur mit dem Geräteschlüssel (persönliches Handy), nicht mit Code oder Freigabe – kurz und ohne Tippen; wer das nicht will, nutzt die Zwischenablage.
+- **Etappe 3b – Domainregel:** genaue Adresse oder Unterseite davon (`login.bank.ch` bekommt Einträge von `bank.ch`, nicht umgekehrt), dazu eine kleine Liste öffentlicher Endungen statt der ganzen Public Suffix List (lieber ein Vorschlag zu wenig).
+- **Etappe 3b – App-Zuordnung:** `androidapp://<paket>` wie bei anderen Passwortmanagern, die Signatur im unbekannten Feld `apps` des Eintrags (das Krypto-Format bleibt unverändert, ältere Apps behalten das Feld). Digital Asset Links nur für Webseiten, deren Name rückwärts zum Paketnamen passt (höchstens 5 Abrufe), Ergebnis 10 min im Speicher.
+- **Etappe 3b – Browserliste:** fest im Code (`Browserliste.kt`), Signaturen aus Googles Liste privilegierter Browser; kein Kompatibilitätsmodus (Chrome, Firefox und Co. unterstützen Autofill-Dienste direkt).
+- **Etappe 3b – Webinhalt in Apps (WebView):** bekommt nichts vorgeschlagen und nichts gespeichert, auch wenn die App selbst passend wäre (die App könnte die Seite beliebig verändern).
+- **Etappe 3b – Speichern:** in den persönlichen Tresor (vorgewählt) oder einen Gruppentresor mit Schreibrecht; gleicher Benutzer auf passender Adresse = Passwort aktualisieren statt neuer Eintrag.
+- **Etappe 3b – Anmeldung neben der App:** Die Auswahlseite meldet sich nur mit dem gespeicherten Refresh-Token an; erneuert ein Teil das Token, nimmt der andere das gespeicherte (authentik gibt bei jedem Erneuern ein neues aus).
 - **Etappe 3a – Zwischenablage:** Das Leeren nach 30 s macht WorkManager, damit es auch passiert, wenn Android die App inzwischen beendet hat.
 
 ## Lizenz

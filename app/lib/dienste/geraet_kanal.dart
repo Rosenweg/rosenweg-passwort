@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Kanal zum Android-Teil der App (android/app/src/main/kotlin/…/MainActivity.kt):
+// Kanal zum Android-Teil der App (android/app/src/main/kotlin/…/GeraetKanalHandler.kt):
 // Geräteschlüssel im Keystore, Bildschirmschutz (FLAG_SECURE), Zwischenablage,
-// kleine Einstellungen und die Rückkehr von authentik. Nur auf Android; im
+// kleine Einstellungen, Autofill-Einstellung und die Rückkehr von authentik. Nur auf Android; im
 // Browser und in den Tests gibt es ihn nicht ([GeraetKanal.android] = null).
 import 'dart:async';
 
@@ -67,4 +67,16 @@ class GeraetKanal {
   /// Als sensibel markiert kopieren; Android leert die Zwischenablage nach [sekunden].
   Future<void> kopieren(String text, {int sekunden = 30}) => _kanal.invokeMethod<void>('kopieren', {'text': text, 'sekunden': sekunden});
   Future<void> ablageLeeren() => _kanal.invokeMethod<void>('ablageLeeren');
+
+  /// Autofill: kann das Handy Autofill-Dienste, und ist Rosenweg Passwort der gewählte?
+  Future<({bool unterstuetzt, bool aktiv})> autofillStatus() async {
+    final m = await _kanal.invokeMapMethod<String, Object?>('autofillStatus') ?? const {};
+    return (unterstuetzt: m['unterstuetzt'] == true, aktiv: m['aktiv'] == true);
+  }
+
+  /// Zur Systemeinstellung «Autofill-Dienst» (Android fragt dort nach). false = gibt es nicht.
+  Future<bool> autofillEinrichten() async => await _kanal.invokeMethod<bool>('autofillEinrichten') ?? false;
+
+  /// Rosenweg Passwort als Autofill-Dienst abwählen.
+  Future<void> autofillAusschalten() => _kanal.invokeMethod<void>('autofillAusschalten');
 }

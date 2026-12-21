@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="autofill_dienst_name">Rosenweg Passwort</string>
+    <string name="autofill_vorschlag">Rosenweg Passwort</string>
+    <string name="autofill_speichern_fehler">Rosenweg Passwort konnte den Login nicht übernehmen.</string>
+</resources>

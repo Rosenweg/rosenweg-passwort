@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package ch.rosenweg4303.passwort.autofill
+
+/**
+ * Eine Ansicht aus der AssistStructure, ohne Android-Typen (damit die Erkennung
+ * auf der JVM testbar ist). Der Dienst uebersetzt ViewNode in diese Schnittstelle.
+ */
+interface Knoten<I> {
+    /** AutofillId (im Test etwas Beliebiges); null = laesst sich nicht fuellen. */
+    val id: I?
+
+    /** autofillType == AUTOFILL_TYPE_TEXT */
+    val textFeld: Boolean
+
+    /** autofillHints (z. B. «password», «username», «emailAddress»; Chrome: autocomplete-Werte) */
+    val hinweise: List<String>
+
+    /** android.text.InputType */
+    val eingabeTyp: Int
+
+    /** HTML: Tag und Attribute (type, name, id, autocomplete …); bei nativen Ansichten leer. */
+    val htmlTag: String?
+    val htmlAttribute: Map<String, String>
+
+    /** Name der Ressourcen-ID (z. B. «edit_password»). */
+    val idEintrag: String?
+
+    /** Hinweistext im leeren Feld. */
+    val hinweisText: String?
+
+    /** Domain der Webseite, falls diese Ansicht (bzw. ihr Teilbaum) Webinhalt ist. */
+    val webDomain: String?
+
+    val sichtbar: Boolean
+
+    /** importantForAutofill «no»: Die App will nicht gefuellt werden. */
+    val ausgeschlossen: Boolean
+
+    /** Aktueller Text (nur beim Speichern gebraucht). */
+    val text: String?
+
+    val kinder: List<Knoten<I>>
+}
+
+/** Was in einem Bildschirm zu fuellen ist. Alle Felder stammen aus derselben Domain ([webDomain]). */
+data class Formular<I>(val benutzer: List<Knoten<I>>, val passwort: List<Knoten<I>>, val webDomain: String?) {
+    val leer: Boolean get() = benutzer.isEmpty() && passwort.isEmpty()
+    val ids: List<I> get() = (benutzer + passwort).mapNotNull { it.id }
+}
+
+object Felderkennung {
+    // android.text.InputType
+    private const val KLASSE = 0x0000000f
+    private const val VARIANTE = 0x00000ff0
+    private const val KLASSE_TEXT = 0x00000001
+    private const val KLASSE_ZAHL = 0x00000002
+    private const val TEXT_PASSWORT = 0x00000080
+    private const val TEXT_PASSWORT_SICHTBAR = 0x00000090
+    private const val TEXT_WEB_PASSWORT = 0x000000e0
+    private const val TEXT_EMAIL = 0x00000020
+    private const val TEXT_WEB_EMAIL = 0x000000d0
+    private const val ZAHL_PASSWORT = 0x00000010
+
+    private val passwortHinweise = setOf("password", "current-password", "new-password", "newpassword")
+    private val benutzerHinweise = setOf("username", "emailaddress", "email", "newusername", "phone-or-email")
+    private val benutzerWoerter = Regex("user|login|benutzer|anmelde|account|konto|e-?mail|identifier")
+    private val passwortWoerter = Regex("passw|kennwort|pwd")
+    private val nie = Regex("search|suche|captcha|otp|totp|2fa|one.?time|coupon|gutschein|promo")
+
+    private enum class Art { PASSWORT, BENUTZER, TEXT }
+
+    private class Feld<I>(val knoten: Knoten<I>, val domain: String?, val art: Art, val ausdruecklich: Boolean)
+
+    /** Felder fuer Benutzername und Passwort in den Fenstern [wurzeln] finden. */
+    fun <I> erkennen(wurzeln: List<Knoten<I>>): Formular<I> {
+        val felder = mutableListOf<Feld<I>>()
+        fun gehen(k: Knoten<I>, domain: String?) {
+            val d = k.webDomain?.takeIf { it.isNotBlank() } ?: domain
+            einordnen(k, d)?.let { felder += it }
+            k.kinder.forEach { gehen(it, d) }
+        }
+        wurzeln.forEach { gehen(it, null) }
+
+        val passwoerter = felder.filter { it.art == Art.PASSWORT }
+        if (passwoerter.isNotEmpty()) {
+            // Domain des ersten Passwortfelds; Felder aus anderen Rahmen (fremde iframes) bleiben aussen vor.
+            val domain = passwoerter.first().domain
+            val pw = passwoerter.filter { it.domain == domain }
+            var benutzer = felder.filter { it.art == Art.BENUTZER && it.domain == domain }
+            if (benutzer.isEmpty()) {
+                // Sonst das letzte gewoehnliche Textfeld vor dem ersten Passwortfeld.
+                val vorher = felder.subList(0, felder.indexOf(pw.first()))
+                benutzer = listOfNotNull(vorher.lastOrNull { it.art == Art.TEXT && it.domain == domain && it.knoten.sichtbar })
+            }
+            return Formular(benutzer.map { it.knoten }, pw.map { it.knoten }, domain)
+        }
+        // Nur Benutzername (erster Schritt einer Anmeldung in zwei Schritten): nur ausdrueckliche Felder.
+        val ausdruecklich = felder.filter { it.art == Art.BENUTZER && it.ausdruecklich }
+        if (ausdruecklich.isEmpty()) return Formular(emptyList(), emptyList(), null)
+        val domain = ausdruecklich.first().domain
+        return Formular(ausdruecklich.filter { it.domain == domain }.map { it.knoten }, emptyList(), domain)
+    }
+
+    private fun <I> einordnen(k: Knoten<I>, domain: String?): Feld<I>? {
+        if (k.id == null || !k.textFeld || k.ausgeschlossen) return null
+        val html = k.htmlAttribute.mapKeys { it.key.lowercase() }
+        if (k.htmlTag != null && !k.htmlTag.equals("input", ignoreCase = true)) return null
+        val htmlTyp = html["type"]?.lowercase()
+        if (htmlTyp in setOf("hidden", "submit", "button", "checkbox", "radio", "search", "file", "image", "reset")) return null
+        val hinweise = (k.hinweise + (html["autocomplete"]?.split(' ') ?: emptyList())).map { it.lowercase().trim() }
+        val namen = listOfNotNull(k.idEintrag, k.hinweisText, html["name"], html["id"], html["placeholder"], html["aria-label"])
+            .joinToString(" ").lowercase()
+        if (nie.containsMatchIn(namen) || "one-time-code" in hinweise) return null
+
+        val klasse = k.eingabeTyp and KLASSE
+        val variante = k.eingabeTyp and VARIANTE
+        val passwortTyp = (klasse == KLASSE_TEXT && variante in setOf(TEXT_PASSWORT, TEXT_PASSWORT_SICHTBAR, TEXT_WEB_PASSWORT)) ||
+            (klasse == KLASSE_ZAHL && variante == ZAHL_PASSWORT) || htmlTyp == "password"
+        if (passwortTyp || hinweise.any { it in passwortHinweise }) {
+            return Feld(k, domain, Art.PASSWORT, ausdruecklich = true)
+        }
+        if (hinweise.any { it in benutzerHinweise }) return Feld(k, domain, Art.BENUTZER, ausdruecklich = true)
+        val emailTyp = (klasse == KLASSE_TEXT && (variante == TEXT_EMAIL || variante == TEXT_WEB_EMAIL)) || htmlTyp == "email"
+        if (benutzerWoerter.containsMatchIn(namen) && !passwortWoerter.containsMatchIn(namen)) {
+            return Feld(k, domain, Art.BENUTZER, ausdruecklich = true)
+        }
+        if (emailTyp) return Feld(k, domain, Art.BENUTZER, ausdruecklich = false)
+        if (htmlTyp == "tel" || htmlTyp == "number") return null
+        if (klasse != KLASSE_TEXT && k.htmlTag == null && k.eingabeTyp != 0) return null
+        return Feld(k, domain, Art.TEXT, ausdruecklich = false)
+    }
+}
+
+/** Was beim Speichern ankommt: aus allen Bildschirmen der Anmeldung (auch zweistufig). */
+object Speicherwerte {
+    data class Werte(val benutzer: String, val passwort: String, val webDomain: String?)
+
+    /**
+     * [formulare] in der Reihenfolge der Bildschirme. Passwort: das letzte nicht leere Passwortfeld
+     * (bei «Passwort aendern» das neue), Benutzer: das letzte nicht leere Benutzerfeld.
+     * null, wenn kein Passwort dabei ist.
+     */
+    fun <I> aus(formulare: List<Formular<I>>): Werte? {
+        val mitPasswort = formulare.lastOrNull { f -> f.passwort.any { !it.text.isNullOrEmpty() } } ?: return null
+        val passwort = mitPasswort.passwort.last { !it.text.isNullOrEmpty() }.text!!
+        val benutzer = formulare.flatMap { f -> f.benutzer.filter { f.webDomain == mitPasswort.webDomain } }
+            .lastOrNull { !it.text.isNullOrBlank() }?.text?.trim() ?: ""
+        return Werte(benutzer, passwort, mitPasswort.webDomain)
+    }
+}

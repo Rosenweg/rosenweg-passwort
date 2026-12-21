@@ -3,6 +3,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Bildschirmsperre (Fingerabdruck, Gesicht, PIN) fuer den Geraeteschluessel -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Android 12+: Fenster anderer Apps (Overlays) ausblenden, solange die App bzw. das
+         Ausfuellen vorne ist (Schutz vor Tapjacking) -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <application
         android:label="Rosenweg Passwort"
         android:name="${applicationName}"
@@ -43,6 +46,36 @@
                 <data android:scheme="ch.rosenweg4303.passwort.oidc" />
             </intent-filter>
         </activity>
+        <!-- Autofill: Entsperren, Auswaehlen und Speichern (eigener Flutter-Einstieg autofillMain).
+             Nicht exportiert: starten koennen sie nur der eigene Dienst bzw. Android ueber
+             dessen PendingIntent. Nicht in «Zuletzt verwendet». -->
+        <activity
+            android:name=".autofill.AutofillActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/LaunchTheme"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize">
+            <meta-data
+              android:name="io.flutter.embedding.android.NormalTheme"
+              android:resource="@style/NormalTheme"
+              />
+        </activity>
+        <!-- Autofill-Dienst: nur Android (BIND_AUTOFILL_SERVICE) darf ihn binden. -->
+        <service
+            android:name=".autofill.PasswortAutofillService"
+            android:exported="true"
+            android:label="@string/autofill_dienst_name"
+            android:permission="android.permission.BIND_AUTOFILL_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.autofill.AutofillService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.autofill"
+                android:resource="@xml/autofill_dienst" />
+        </service>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
@@ -50,6 +83,12 @@
             android:value="2" />
     </application>
     <queries>
+        <!-- Autofill: Signatur und Name der App lesen, die ausgefuellt werden soll (Android 11+
+             sieht sonst keine anderen Apps). Nur Apps mit Startsymbol, kein QUERY_ALL_PACKAGES. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <!-- Browser fuer die Anmeldeseite (Custom Tabs, Android 11+) -->
         <intent>
             <action android:name="android.intent.action.VIEW" />
