@@ -116,4 +116,19 @@ class GeraetWorte {
     hinweis: 'Du meldest dich dazu im Browser nochmals bei authentik an, z. B. mit deinem Passkey.',
     computer: true,
   );
+
+  /// Rosenweg-Station: Konto-Hülle im eigenen (mitreisenden) Schlüsselbund, gilt
+  /// an allen Stationen.
+  static const station = GeraetWorte(
+    dieses: 'Dieser Computer',
+    persoenlich: 'persönlicher Computer',
+    ort: 'auf dem Computer',
+    hier: 'an den Rosenweg-Stationen',
+    sperre: 'Rosenweg-Konto',
+    mitSperre: 'mit deinem Rosenweg-Konto',
+    knopf: 'Mit Rosenweg-Konto entsperren',
+    hinweis: 'Beim Öffnen der App entsperrt deine Anmeldung an der Station. Nach dem automatischen Sperren '
+        'meldest du dich im Browser nochmals bei authentik an.',
+    computer: true,
+  );
 }

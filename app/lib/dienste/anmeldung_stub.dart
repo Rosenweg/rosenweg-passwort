@@ -9,7 +9,7 @@ import 'loopback.dart';
 
 /// Android: eigener PKCE-Ablauf mit Rücksprung in die App. Computer: derselbe
 /// Ablauf mit Rücksprung auf 127.0.0.1 (RFC 8252) und Tokens im Schlüsselbund
-/// des Systems (Station: nur im Arbeitsspeicher). Sonst (Tests): keine Anmeldung.
+/// des Systems (Station: nur im Arbeitsspeicher, dafür still per Kerberos). Sonst (Tests): keine Anmeldung.
 Anmeldung erstellen(OidcEinstellungen e, {bool nurGespeichert = false}) {
   final kanal = GeraetKanal.android;
   if (kanal != null) return AppAnmeldung(e, rueckweg: KanalRueckweg(kanal), ablage: SichereTokenAblage(), nurGespeichert: nurGespeichert);
@@ -18,9 +18,10 @@ Anmeldung erstellen(OidcEinstellungen e, {bool nurGespeichert = false}) {
     return AppAnmeldung(
       e,
       rueckweg: LoopbackRueckweg(angekommen: () => Fenster.nachVorne?.call()),
-      ablage: GeheimTokenAblage(d.ablage),
+      ablage: GeheimTokenAblage(d.tokenAblage),
       oeffnen: standardBrowser,
       abbruchErkennen: false,
+      still: d.still,
     );
   }
   return _Fehlt();

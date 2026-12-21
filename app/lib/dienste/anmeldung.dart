@@ -30,6 +30,15 @@ abstract class Abbrechbar {
   void abbrechen();
 }
 
+/// Eine Anmeldung, die ohne Browser und ohne Eingabe gehen kann (Rosenweg-Station:
+/// Kerberos-Ticket der Sitzung). Dann meldet sich die App beim Start von selbst an.
+abstract class StillFaehig {
+  bool get stillMoeglich;
+
+  /// Nur still versuchen, keinen Browser öffnen (beim Start der App).
+  bool nurStill = false;
+}
+
 abstract class Anmeldung {
   /// true (App): [anmelden] und [frischAnmelden] kehren nach der Anmeldung
   /// zurück, die App läuft weiter. false (Browser): die Seite wird verlassen,

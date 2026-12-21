@@ -269,7 +269,21 @@ class TresorDienst extends ChangeNotifier {
   Future<void> starten() async {
     try {
       final angemeldet = await anmeldung.beimStart();
-      if (!angemeldet) return _setze(AppPhase.abgemeldet);
+      if (!angemeldet) {
+        _setze(AppPhase.abgemeldet);
+        // Rosenweg-Station: still mit dem Kerberos-Ticket (geht das nicht, bleibt der Knopf).
+        if (anmeldung case final StillFaehig s when s.stillMoeglich) {
+          s.nurStill = true;
+          try {
+            await anmelden();
+          } finally {
+            s.nurStill = false;
+          }
+          // Ging es nicht still, bleibt einfach der Knopf (ohne Fehlermeldung).
+          if (phase == AppPhase.abgemeldet) _setze(AppPhase.abgemeldet);
+        }
+        return;
+      }
       await _angemeldet();
     } on AnmeldeFehler catch (e) {
       _setze(AppPhase.abgemeldet, f: e.meldung);

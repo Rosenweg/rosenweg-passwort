@@ -91,7 +91,12 @@ List<int> _zufall(int n) {
   return List<int>.generate(n, (_) => r.nextInt(256));
 }
 
-class AppAnmeldung implements Anmeldung, Abbrechbar {
+/// Anmeldung ohne Browser (rosenweg_basis `StilleAnmeldung` mit dem Kerberos-Ticket
+/// der Sitzung): bekommt die volle authorize-Adresse und gibt die Rücksprung-Adresse
+/// samt `code` zurück, oder null = hier nicht still möglich.
+typedef StillAnmelden = Future<Uri?> Function(Uri autorisierung, String rueckAdresse);
+
+class AppAnmeldung implements Anmeldung, Abbrechbar, StillFaehig {
   AppAnmeldung(
     this.e, {
     required this.rueckweg,
@@ -100,6 +105,7 @@ class AppAnmeldung implements Anmeldung, Abbrechbar {
     BrowserOeffnen? oeffnen,
     this.abbruchErkennen = true,
     this.nurGespeichert = false,
+    this.still,
   }) : _http = client ?? http.Client(),
        _oeffnen = oeffnen ?? _customTab;
 
@@ -117,6 +123,20 @@ class AppAnmeldung implements Anmeldung, Abbrechbar {
   /// Ausfüllen in anderen Apps (Autofill): nur das gespeicherte Refresh-Token benutzen.
   /// Eine Anmeldung, die in der App gerade unterwegs ist, bleibt unangetastet.
   final bool nurGespeichert;
+
+  /// Rosenweg-Station: zuerst still mit dem Kerberos-Ticket der Sitzung anmelden,
+  /// nur wenn das nicht geht, im Browser. Nie für eine frische Anmeldung
+  /// (`prompt=login` nach dem automatischen Sperren): die verlangt authentik selbst.
+  final StillAnmelden? still;
+
+  @override
+  bool get stillMoeglich => still != null;
+  @override
+  bool nurStill = false;
+
+  /// Rücksprung der stillen Anmeldung; passt auf die Regex-URI am Provider. Port 0:
+  /// dort lauscht niemand, die App liest den Code aus der Weiterleitung selbst.
+  static const stillerRuecksprung = 'http://127.0.0.1:0/anmeldung';
 
   /// Rücksprung-Adresse auf Android; muss beim authentik-Provider «Passwort»
   /// eingetragen sein. Computer: [Rueckweg.vorbereiten] (127.0.0.1 mit Port).
@@ -186,6 +206,30 @@ class AppAnmeldung implements Anmeldung, Abbrechbar {
     final state = _b64url(_zufall(16));
     final challenge = _b64url(sha256.convert(ascii.encode(verifier)).bytes);
     abbrechen(); // eine ältere, noch wartende Anmeldung
+    if (still != null && !frisch) {
+      final stillZiel = Uri.parse(d['authorization_endpoint'] as String).replace(queryParameters: {
+        'response_type': 'code',
+        'client_id': e.clientId,
+        'redirect_uri': stillerRuecksprung,
+        'scope': e.scopes,
+        'state': state,
+        'code_challenge': challenge,
+        'code_challenge_method': 'S256',
+        'nonce': ?nonce,
+        if (maxAlter != null) 'max_age': '$maxAlter',
+      });
+      Uri? antwort;
+      try {
+        antwort = await still!(stillZiel, stillerRuecksprung);
+      } catch (_) {
+        antwort = null;
+      }
+      if (antwort != null && antwort.queryParameters['code'] != null) {
+        await _einloesen(antwort, {'v': verifier, 's': state, 'r': stillerRuecksprung, 'n': ?nonce, 'a': ?auftrag});
+        return;
+      }
+    }
+    if (nurStill) throw AnmeldeFehler('Still nicht möglich.');
     final adresse = await rueckweg.vorbereiten();
     final merken = <String, dynamic>{'v': verifier, 's': state, 'r': adresse, 'n': ?nonce, 'a': ?auftrag};
     await ablage.schreiben(_auftragSchluessel, jsonEncode(merken));

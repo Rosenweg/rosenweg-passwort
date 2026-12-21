@@ -97,6 +97,9 @@ class AppTestAnmeldung implements Anmeldung {
     _frisch = (auftrag: auftrag, idToken: 'id-token-$nonce');
   }
 
+  /// Wie nach einer Anmeldung mit nonce (Station: still per Kerberos).
+  void frischSetzen(String auftrag, String idToken) => _frisch = (auftrag: auftrag, idToken: idToken);
+
   @override
   ({String auftrag, String idToken})? frischeAnmeldungAbholen() {
     final f = _frisch;

@@ -14,6 +14,7 @@ import 'package:local_auth_platform_interface/local_auth_platform_interface.dart
 import 'package:rosenweg_basis/rosenweg_basis.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../dienste/anmeldung_app.dart' show StillAnmelden;
 import '../dienste/app_schluessel.dart';
 import '../dienste/desktop_schluessel.dart';
 import '../dienste/desktop_umgebung.dart';
@@ -43,21 +44,33 @@ Future<DesktopUmgebung?> desktopVorbereiten() async {
     Protokoll.schreiben('Fenstersteuerung nicht verfügbar', e);
   }
   final station = RosenwegStation.erkannt;
-  final GeheimAblage ablage;
-  if (station) {
-    // Geteilter Computer: weder Refresh-Token noch Geräteschlüssel überleben das Programmende.
-    ablage = SpeicherAblage();
-  } else {
-    final bund = Schluesselbund('rosenweg-passwort');
-    await bund.lesen('-'); // einmal lesen: danach weiss nurImSpeicher, ob der Schlüsselbund geht
-    ablage = SchluesselbundAblage(bund);
-  }
+  // Station: der Anmelde-Schlüsselbund der Person (gnome-keyring, reist über den
+  // Fileserver mit) hält die Konto-Hülle; das Refresh-Token bleibt im Arbeitsspeicher.
+  final bund = Schluesselbund('rosenweg-passwort');
+  await bund.lesen('-'); // einmal lesen: danach weiss nurImSpeicher, ob der Schlüsselbund geht
+  final ablage = SchluesselbundAblage(bund);
   return DesktopUmgebung.aktuell = DesktopUmgebung(
     system: system,
     station: station,
     ablage: ablage,
+    tokenAblage: station ? SpeicherAblage() : null,
     abfrage: system == DesktopSystem.linux ? null : LocalAuthAbfrage(),
+    still: station ? kerberosStill() : null,
   );
+}
+
+/// Stille Anmeldung mit dem Kerberos-Ticket der Sitzung (Station, sssd), wie die
+/// übrigen Rosenweg-Apps (rosenweg_basis, Kerberos-Quelle `ad-kerberos`).
+StillAnmelden kerberosStill() {
+  const k = RosenwegKonfig();
+  final quelle = k.kerberosQuelle;
+  return (autorisierung, rueck) async {
+    if (quelle == null) return null;
+    final s = StilleAnmeldung(authentik: Uri(scheme: autorisierung.scheme, host: autorisierung.host, port: autorisierung.port, path: '/'), quelle: quelle, dienst: k.kerberosDienst);
+    final u = await s.ausfuehren(autorisierung, rueck);
+    if (u == null) Protokoll.schreiben('Stille Anmeldung nicht möglich: ${s.grund}');
+    return u;
+  };
 }
 
 /// macOS (Touch ID bzw. Passwort des Macs, LocalAuthentication) und Windows

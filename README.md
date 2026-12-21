@@ -79,7 +79,7 @@ Desktop-App (Linux, Windows, macOS; Flutter, dieselbe Krypto-Schicht)
 | Entsperren mit dem Rosenweg-Konto (Konto-Hülle je Browser), Freigabe neuer Geräte mit Prüfcode | fertig, **noch nicht ausgerollt** (Migration 004, `betrieb/AUSROLLEN.md` Abschnitt 10) |
 | Android-App: Anmeldung mit Rücksprung in die App, Geräteschlüssel im Keystore (Bildschirmsperre), Sperren im Hintergrund, Zwischenablage, `FLAG_SECURE`, Release nach /apps | fertig (Etappe 3a, v0.1.0), **braucht eine zusätzliche Redirect-URI in authentik** (`betrieb/AUSROLLEN.md` Abschnitt 11) |
 | Autofill-Dienst: Vorschläge in Apps und Browsern, Entsperren mit der Bildschirmsperre, Phishing-Schutz (Domain/App muss passen, Browserliste mit Signatur, Digital Asset Links), neue Logins speichern | fertig (Etappe 3b, App 0.2.0); Handy-Test in `betrieb/AUSROLLEN.md` Abschnitt 12 |
-| Desktop-App für Linux, Windows und macOS: Anmeldung über den Systembrowser (Loopback), Geräteschlüssel im Schlüsselbund, Schnellsuche per Tastenkürzel, Stationen ohne Ablage, Updater | fertig (Etappe 3c, App 0.3.0), **braucht eine zusätzliche Redirect-URI in authentik** (`betrieb/AUSROLLEN.md` Abschnitt 13) |
+| Desktop-App für Linux, Windows und macOS: Anmeldung über den Systembrowser (Loopback), Geräteschlüssel im Schlüsselbund, Schnellsuche per Tastenkürzel, Stationen mit Kerberos-Anmeldung und mitreisender Hülle, Paket für die Stationen, Updater | fertig (Etappe 3c, App 0.3.0), **braucht eine zusätzliche Redirect-URI in authentik** (`betrieb/AUSROLLEN.md` Abschnitt 13) |
 
 Noch nicht: FCM/MQTT (3d), geteilte Telefone (3e), Play Store; TOTP, Anhänge, Passkeys speichern, Passwort-Gesundheit (Etappe 4). Das Datenmodell ist dafür vorbereitet (`geraet.art = 'geteilt'`, `anhang`).
 
@@ -186,14 +186,20 @@ Versionen.
   | Windows | `app` (wie Android) | Anmeldeinformationen (DPAPI) | Windows Hello (Gesicht, Finger, PIN) |
   | Linux | `konto` (Konto-Hülle wie im Web) | Secret Service (GNOME Keyring, KDE Wallet, KeePassXC) | frische authentik-Anmeldung + Serverhälfte |
   | macOS/Windows ohne Touch ID/Passwort bzw. Windows Hello | `konto` | wie oben | frische authentik-Anmeldung + Serverhälfte |
-  | Rosenweg-Station, Linux ohne Secret Service | – | nichts (nur Arbeitsspeicher) | Wiederherstellungscode oder Freigabe |
+  | Rosenweg-Station | `konto`, **eine** Hülle für alle Stationen | Anmelde-Schlüsselbund der Person (gnome-keyring, reist mit dem Home über den Fileserver) | beim Öffnen still mit dem Kerberos-Ticket der Sitzung; nach dem automatischen Sperren frische authentik-Anmeldung im Browser |
+  | Linux ohne Secret Service (auch Station, deren Schlüsselbund gerade nicht bereit ist) | – | nichts (nur Arbeitsspeicher) | Wiederherstellungscode oder Freigabe |
 
   Linux hat keine einheitliche Abfrage wie Touch ID oder Windows Hello; darum dort das Muster
   «Rosenweg-Konto» aus dem Web, die äussere Schicht mit einem Schlüssel aus dem Secret Service statt
   WebCrypto. Ein Computer bleibt bei dem Weg, mit dem er eingerichtet wurde.
-- **Rosenweg-Stationen** (geteilte Computer, erkannt an `/etc/rosenweg-station/` wie in
-  rosenweg-basis): kein Geräteschlüssel, kein gespeichertes Refresh-Token, keine Frage nach dem
-  persönlichen Computer; beim Schliessen der App ist man abgemeldet.
+- **Rosenweg-Stationen** (erkannt an `/etc/rosenweg-station/` wie in rosenweg-basis; Laptops mit
+  Stations-Rolle zählen dazu): Jede Person meldet sich mit ihrem AD-Konto an, Home und
+  Anmelde-Schlüsselbund reisen über den Fileserver mit (os-stationen, Roaming-Profil). Einmal
+  eingerichtet (Code oder Freigabe), liegt die Konto-Hülle in diesem Schlüsselbund und gilt **an allen
+  Stationen** – kein Verknüpfen je Station, keine Frage nach dem persönlichen Computer. Beim Öffnen
+  meldet die App still mit dem Kerberos-Ticket der Sitzung bei authentik an (wie die übrigen
+  Rosenweg-Apps, rosenweg-basis `StilleAnmeldung`) und entsperrt gleich. Das Refresh-Token bleibt nur
+  im Arbeitsspeicher; Abmelden von der Station beendet die App, gesperrt ist damit auch.
 - **Schnellsuche** statt Ausfüllen in fremden Programmen: Strg+Umschalt+Leertaste (macOS
   ⌘⇧Leertaste) holt die App nach vorne mit einem Suchfeld über alle Tresore (nach dem Entsperren,
   falls gesperrt). Enter kopiert das Passwort, Umschalt+Enter den Benutzernamen; danach geht die App
@@ -205,8 +211,9 @@ Versionen.
   sperren*). Auf Windows und macOS ist der Fensterinhalt bei Bildschirmaufnahmen und -freigaben
   schwarz (Content Protection), solange der Tresor offen ist.
 - **Bau und Release:** Workflow `App` (rosenweg-basis, Plattformen android linux windows macos,
-  Ordner `app`). Ein Paket für die Stationen gibt es nicht (keine Stations-Seite, die die App
-  ersetzt).
+  Ordner `app`). Nach jedem Release ein PR in os-stationen mit
+  `pakete/rosenweg-passwort/paket.conf` (`stationen_seite: rosenweg-passwort`); sichtbar ist die App
+  dort für die Gruppen dieser Seite aus der Website-API.
 - Format: [`docs/krypto.md`](docs/krypto.md#desktop-app-schlüsselbund-etappe-3c); Grenzen:
   [`docs/sicherheit.md`](docs/sicherheit.md#desktop-app-etappe-3c).
 
@@ -404,7 +411,7 @@ Im Rosenweg-Betrieb läuft der Dienst in einem eigenen LXC mit dem fertigen Imag
 - **Etappe 3c – Linux mit Konto-Hülle:** keine Systemabfrage, die überall geht (polkit fragt nach dem Admin-Passwort, nicht nach der Person). Darum das Muster «Rosenweg-Konto» aus dem Web; die äussere Schicht im Umschlag-Format 1 (XChaCha20-Poly1305 mit libsodium) statt AES-GCM aus WebCrypto – der Server sieht nur Bytes, das Format bestimmt allein das Gerät.
 - **Etappe 3c – Loopback statt eigenem URL-Schema:** RFC 8252 empfiehlt für Desktop-Apps den Rücksprung über `127.0.0.1` (nicht `localhost`); ein eigenes Schema müsste je System registriert werden und lässt sich von anderen Programmen belegen. Der Port ist zufällig, darum die Regex-URI in authentik. Derselbe Client `passwort`, der Server braucht nichts Neues.
 - **Etappe 3c – Schnellsuche:** Strg+Umschalt+Leertaste bzw. ⌘⇧Leertaste (hotkey_manager); Enter kopiert das Passwort, danach minimiert die App sich wieder. Unter Wayland kein Kürzel (kein verlässlicher Weg über alle Arbeitsumgebungen), Hinweis in den Einstellungen.
-- **Etappe 3c – Stationen:** Die App erkennt sie wie rosenweg-basis an `/etc/rosenweg-station/` und legt dort nichts ab (auch kein Refresh-Token). Ohne Secret Service auf einem anderen Linux gilt dasselbe.
+- **Etappe 3c – Stationen (Entscheid Stefan, 21.12.2026: nicht jedes Mal neu verknüpfen):** Konto-Hülle im mitreisenden Anmelde-Schlüsselbund der Person statt einer Hülle je Station oder einer neuen PIN – das passt zu os-stationen (AD-Sitzung je Person, Roaming-Home, gnome-keyring mit dem AD-Passwort entsperrt) und braucht am Server nichts Neues. Selbst gewählt: still per Kerberos nur beim Öffnen (nonce + `max_age`), **nie** nach dem automatischen Sperren (dort `prompt=login` im Browser, sonst wäre das Sperren an einer offenen Sitzung wirkungslos); Refresh-Token nur im Arbeitsspeicher; Gerätename «Rosenweg-Stationen».
 - **Etappe 3c – Content Protection** auf Windows/macOS statt `FLAG_SECURE`, nur solange der Tresor offen ist (window_manager). Linux kennt das nicht.
 - **Etappe 3a – Zwischenablage:** Das Leeren nach 30 s macht WorkManager, damit es auch passiert, wenn Android die App inzwischen beendet hat.
 

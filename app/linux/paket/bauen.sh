@@ -3,9 +3,10 @@
 # ============================================================================
 # linux/paket/bauen.sh — Rosenweg Passwort als Debian-Paket
 # ============================================================================
-# Fuer eigene Debian-Rechner (Debian 13, amd64) ueber /apps. Ein Paket fuer
-# die Stationen von Rosenweg OS gibt es (noch) nicht: keine Stations-Seite,
-# die die App ersetzt (README, Desktop-App).
+# Fuer die Stationen von Rosenweg OS (Debian 13, amd64), verteilt vom
+# PXE-Server (os-stationen pakete/rosenweg-passwort/, PR nach jedem Release
+# durch den Job stationen in rosenweg-basis app.yml), und fuer eigene
+# Debian-Rechner ueber /apps.
 # Aus der App-Vorlage von rosenweg-basis (Muster: rosenweg-salz, rosenweg-vm).
 #
 #   linux/paket/bauen.sh              Werkzeuge, flutter build linux, Paket

@@ -487,6 +487,8 @@ sich nichts (Gerätearten `app` und `konto` gibt es schon).
    |---|---|
    | regex | `^http://127\.0\.0\.1:[0-9]+/anmeldung$` |
 
+   **Erledigt am 21.12.2026** (eingetragen, Modus regex).
+
    In der Oberfläche (*Anwendungen → Provider → Passwort → Bearbeiten →
    Redirect-URIs → Hinzufügen*, Matching «Regex»; die bestehenden URIs
    bleiben) oder den Blueprint `betrieb/authentik-passwort.yaml` neu
@@ -507,10 +509,23 @@ sich nichts (Gerätearten `app` und `konto` gibt es schon).
    `/apps` bekommt mit dem Release `.deb`, Windows-Installer und DMG.
 4. **Release:** wie Abschnitt 11 (Version 0.3.0 in `app/pubspec.yaml` ist
    neu). Linux und Android sofort, Windows und macOS werden nachgereicht.
-5. **Stationen (os-stationen):** nichts. Es gibt kein Stations-Paket (keine
-   Stations-Web-Seite, die die App ersetzt). Wird die App später doch auf
-   Stationen verteilt, merkt sie sich dort nichts (erkennt
-   `/etc/rosenweg-station/`).
+5. **Stationen:**
+   - **Website** (`Rosenweg/Website`, `api/lib/stationapps.js`,
+     `FESTE_SEITEN`): Eintrag für die Seite `rosenweg-passwort`, sonst bleibt
+     die App auf den Stationen unsichtbar («Seite nicht in der Programmliste»):
+     `{ id: 'rosenweg-passwort', name: 'Passwort', url: 'https://passwort.rosenweg4303.ch/', gruppe: 'Rosenweg' }`
+     (ohne `rechte`: für alle Angemeldeten).
+   - **os-stationen:** Nach dem Release legt der Job `stationen` einen PR mit
+     `pakete/rosenweg-passwort/paket.conf` an (VERSION, SHA256, SEITE,
+     STARTER); von Hand prüfen und mergen, dann lädt os-stationen das `.deb`
+     auf den PXE-Server.
+   - **authentik:** die Kerberos-Quelle `ad-kerberos` (wie für die übrigen
+     Apps) und die Regex-URI aus Schritt 1 (die stille Anmeldung nutzt
+     `http://127.0.0.1:0/anmeldung`).
+   - Prüfen: an Station A anmelden, App öffnen → still angemeldet → Code →
+     offen. Abmelden, an Station B anmelden, App öffnen → **ohne Eingabe**
+     offen. Automatisch sperren lassen → *Mit Rosenweg-Konto entsperren*
+     öffnet den Browser mit Passwortabfrage.
 6. **Linux-Rechner:** braucht einen Secret-Service-Dienst (GNOME Keyring,
    KDE Wallet, KeePassXC), sonst merkt sich die App nichts (Code/Freigabe bei
    jedem Start). Das `.deb` empfiehlt `gnome-keyring`.

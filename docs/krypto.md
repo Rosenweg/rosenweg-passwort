@@ -116,8 +116,16 @@ Schicht hat, entscheidet allein das Gerät, das sie auch wieder öffnet. Entsper
 frischer authentik-Anmeldung (nonce, `max_age` bzw. `prompt=login`), die Anmeldung kehrt aber in
 die laufende App zurück statt die Seite neu zu laden.
 
-**Station und Linux ohne Secret Service:** kein `D`, kein Eintrag, nur Code oder Freigabe; das
-Refresh-Token lebt nur im Arbeitsspeicher.
+**Rosenweg-Station:** wie Linux (Art `konto`), aber der Eintrag liegt im Anmelde-Schlüsselbund der
+Person, der mit ihrem Home über den Fileserver an jede Station mitreist: **eine** Hülle
+(«Rosenweg-Stationen») für alle Stationen, `persoenlich` gilt ohne Frage als «ja». Die frische
+Anmeldung beim Öffnen holt die App still mit dem Kerberos-Ticket der Sitzung (authentik-Quelle
+`ad-kerberos`, `redirect_uri = http://127.0.0.1:0/anmeldung`, dieselbe nonce und `max_age`); der Server
+prüft wie immer `nonce` und `auth_time`. Nach dem automatischen Sperren nie still, sondern
+`prompt=login` im Browser. Das Refresh-Token lebt nur im Arbeitsspeicher.
+
+**Linux ohne Secret Service** (auch eine Station, deren Schlüsselbund gerade nicht bereit ist): kein
+`D`, kein Eintrag, nur Code oder Freigabe; das Refresh-Token lebt nur im Arbeitsspeicher.
 
 **Anmeldung:** OIDC mit PKCE (S256) und `redirect_uri = http://127.0.0.1:<port>/anmeldung`
 (RFC 8252, Port je Anmeldung vom System); beim Token-Tausch dieselbe `redirect_uri`.

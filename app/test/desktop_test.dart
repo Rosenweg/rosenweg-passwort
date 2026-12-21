@@ -52,6 +52,27 @@ class TestAbfrage implements SystemAbfrage {
   }
 }
 
+/// Anmeldung an der Station: still (Kerberos) oder gar nicht.
+class StillTestAnmeldung extends AppTestAnmeldung implements StillFaehig {
+  bool geht = true;
+  bool? nurStillBeimAnmelden;
+  @override
+  bool get stillMoeglich => true;
+  @override
+  bool nurStill = false;
+  @override
+  Future<bool> beimStart() async => false;
+  @override
+  Future<void> anmelden({String? nonce, String? auftrag, int? maxAlter}) async {
+    nurStillBeimAnmelden = nurStill;
+    if (!geht) throw AnmeldeFehler('Still nicht möglich.');
+    art = 'anmelden';
+    this.nonce = nonce;
+    this.auftrag = auftrag;
+    if (nonce != null && auftrag != null) frischSetzen(auftrag, 'id-token-$nonce');
+  }
+}
+
 class TestZwischenablage implements Zwischenablage {
   String inhalt = '';
   @override
@@ -225,7 +246,40 @@ void main() {
       expect(d.phase, AppPhase.offen);
     });
 
-    test('Station: kein Gerät angelegt, Code geht', () async {
+    test('Station: Hülle im mitreisenden Schlüsselbund, an einer anderen Station still entsperrt', () async {
+      // Der Schlüsselbund der Person reist mit (Home auf dem Fileserver): dieselbe Ablage an zwei Stationen.
+      final bund = SpeicherAblage(dauerhaft: true);
+      SchluesselbundHuelle huelle() => SchluesselbundHuelle(krypto: k, ablage: bund, geraetName: 'Rosenweg-Stationen', persoenlichVorgabe: true);
+      final a1 = StillTestAnmeldung();
+      final d1 = TresorDienst(krypto: k, api: server.als('rolf'), anmeldung: a1, passkeys: Passkeys(), geraeteSchluessel: huelle(), worte: GeraetWorte.station);
+      await d1.starten();
+      expect(a1.art, 'anmelden', reason: 'beim Start still angemeldet');
+      d1.einrichtungVorbereiten(parameter: schnell);
+      await d1.einrichtungAbschliessen();
+      expect(d1.geraetFrage, isFalse, reason: 'an der Station ohne Frage');
+      final g = server.geraete[d1.kontoId]!.single;
+      expect(g['art'], 'konto');
+      expect(g['name'], 'Rosenweg-Stationen');
+
+      // Andere Station, neuer Start: Kerberos meldet still an (nonce + max_age), entsperrt direkt.
+      final a2 = StillTestAnmeldung();
+      final d2 = TresorDienst(krypto: k, api: server.als('rolf'), anmeldung: a2, passkeys: Passkeys(), geraeteSchluessel: huelle(), worte: GeraetWorte.station);
+      await d2.starten();
+      expect(a2.nonce, isNotNull);
+      expect(a2.nurStillBeimAnmelden, isTrue, reason: 'beim Start kein Browser');
+      expect(d2.phase, AppPhase.offen);
+      expect(server.geraete[d2.kontoId], hasLength(1), reason: 'keine zweite Hülle');
+
+      // Ohne Kerberos-Ticket: bleibt beim Knopf, ohne Fehlermeldung
+      final a3 = StillTestAnmeldung()..geht = false;
+      final d3 = TresorDienst(krypto: k, api: server.als('rolf'), anmeldung: a3, passkeys: Passkeys(), geraeteSchluessel: huelle(), worte: GeraetWorte.station);
+      await d3.starten();
+      expect(d3.phase, AppPhase.abgemeldet);
+      expect(d3.fehler, isNull);
+      expect(a3.nurStill, isFalse);
+    });
+
+    test('Station ohne Schlüsselbund: kein Gerät angelegt, Code geht', () async {
       final d = TresorDienst(
           krypto: k,
           api: server.als('rolf'),
@@ -251,14 +305,22 @@ void main() {
     DesktopUmgebung u(DesktopSystem s, {bool station = false, GeheimAblage? ablage, SystemAbfrage? abfrage}) =>
         DesktopUmgebung(system: s, station: station, ablage: ablage ?? SpeicherAblage(dauerhaft: true), abfrage: abfrage, geraetName: 'Test');
 
-    test('Station und fehlender Schlüsselbund: nichts dauerhaft, mit Hinweis', () async {
-      for (final x in [u(DesktopSystem.macos, station: true, abfrage: TestAbfrage()), u(DesktopSystem.linux, ablage: SpeicherAblage())]) {
+    test('Station: Konto-Hülle im Schlüsselbund der Person, ohne Frage; ohne Schlüsselbund nichts', () async {
+      final s = await DesktopUmgebung(system: DesktopSystem.linux, station: true, ablage: SpeicherAblage(dauerhaft: true), tokenAblage: SpeicherAblage())
+          .geraetWaehlen(k);
+      expect(s.app, isNull);
+      expect(s.huelle, isA<SchluesselbundHuelle>());
+      expect(s.huelle.geraetName, DesktopUmgebung.stationName);
+      expect(await s.huelle.persoenlich('k'), isTrue);
+      expect(s.worte, GeraetWorte.station);
+      expect(s.hinweis, isNull);
+      for (final x in [u(DesktopSystem.linux, station: true, ablage: SpeicherAblage()), u(DesktopSystem.linux, ablage: SpeicherAblage())]) {
         final g = await x.geraetWaehlen(k);
         expect(g.app, isNull);
         expect(g.huelle, isA<KeineHuelle>());
         expect(g.hinweis, isNotNull);
       }
-      expect((await u(DesktopSystem.linux, station: true).geraetWaehlen(k)).hinweis, contains('Station'));
+      expect((await u(DesktopSystem.linux, station: true, ablage: SpeicherAblage()).geraetWaehlen(k)).hinweis, contains('Station'));
     });
 
     test('macOS/Windows mit Abfrage: Art app; ohne Abfrage Konto-Hülle', () async {
@@ -378,6 +440,67 @@ void main() {
       await expectLater(b2.a.anmelden(), throwsA(isA<AnmeldeFehler>()));
       expect(b2.r.port, isNull);
       expect(await b2.t.lesen('oidc.refresh'), isNull);
+    });
+  });
+
+  group('Stille Anmeldung (Station, Kerberos)', () {
+    const issuer = 'https://authentik.test/application/o/passwort/';
+    final oidc = OidcEinstellungen(issuer: issuer, clientId: 'passwort', scopes: 'openid email profile offline_access');
+
+    ({AppAnmeldung a, List<http.Request> anfragen, List<Uri> geoeffnet, List<Uri> still}) bauen({bool geht = true}) {
+      final anfragen = <http.Request>[];
+      final geoeffnet = <Uri>[];
+      final still = <Uri>[];
+      final client = MockClient((req) async {
+        anfragen.add(req);
+        if (req.url.path.endsWith('openid-configuration')) {
+          return http.Response(jsonEncode({'authorization_endpoint': 'https://authentik.test/application/o/authorize/', 'token_endpoint': 'https://authentik.test/token/'}), 200);
+        }
+        return http.Response(jsonEncode({'access_token': 'zugang', 'refresh_token': 'refresh', 'id_token': 'id', 'expires_in': 600}), 200);
+      });
+      final a = AppAnmeldung(oidc,
+          rueckweg: LoopbackRueckweg(),
+          ablage: GeheimTokenAblage(SpeicherAblage()),
+          client: client,
+          abbruchErkennen: false,
+          oeffnen: (u) async {
+            geoeffnet.add(u);
+            return false; // kein Browser in diesem Test
+          },
+          still: (ziel, rueck) async {
+            still.add(ziel);
+            return geht ? Uri.parse(rueck).replace(queryParameters: {'code': 'k1', 'state': ziel.queryParameters['state']}) : null;
+          });
+      return (a: a, anfragen: anfragen, geoeffnet: geoeffnet, still: still);
+    }
+
+    test('still mit nonce und max_age, ohne Browser; Token-Tausch mit derselben redirect_uri', () async {
+      final b = bauen();
+      expect(b.a.stillMoeglich, isTrue);
+      await b.a.anmelden(nonce: 'n1', auftrag: '{}', maxAlter: 540);
+      expect(b.geoeffnet, isEmpty);
+      final z = b.still.single;
+      expect(z.queryParameters['redirect_uri'], AppAnmeldung.stillerRuecksprung);
+      expect(z.queryParameters['nonce'], 'n1');
+      expect(z.queryParameters['max_age'], '540');
+      expect(z.queryParameters.containsKey('prompt'), isFalse);
+      expect(b.anfragen.last.bodyFields['redirect_uri'], AppAnmeldung.stillerRuecksprung);
+      expect(b.anfragen.last.bodyFields['code'], 'k1');
+      expect(b.a.frischeAnmeldungAbholen()?.auftrag, '{}');
+      expect(RegExp(r'^http://127\.0\.0\.1:[0-9]+/anmeldung$').hasMatch(AppAnmeldung.stillerRuecksprung), isTrue);
+    });
+
+    test('frische Anmeldung (nach dem Sperren) nie still; nurStill ohne Ticket öffnet keinen Browser', () async {
+      final b = bauen();
+      await expectLater(b.a.frischAnmelden(nonce: 'n', auftrag: '{}'), throwsA(isA<AnmeldeFehler>()));
+      expect(b.still, isEmpty);
+      expect(b.geoeffnet.single.queryParameters['prompt'], 'login');
+
+      final c = bauen(geht: false);
+      c.a.nurStill = true;
+      await expectLater(c.a.anmelden(), throwsA(isA<AnmeldeFehler>()));
+      expect(c.still, hasLength(1));
+      expect(c.geoeffnet, isEmpty);
     });
   });
 

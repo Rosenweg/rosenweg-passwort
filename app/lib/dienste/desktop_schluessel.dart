@@ -19,8 +19,11 @@
 //   authentik-Anmeldung plus Serverhälfte, die äussere Schicht mit einem
 //   Schlüssel aus dem Secret Service statt WebCrypto.
 //
-// Auf Rosenweg-Stationen (geteilte Computer) legt die App nichts dauerhaft ab
-// ([SpeicherAblage]): weder Geräteschlüssel noch Refresh-Token.
+// Auf Rosenweg-Stationen (os-stationen) meldet sich jede Person mit ihrem
+// AD-Konto an; ihr Home und ihr Anmelde-Schlüsselbund (gnome-keyring, entsperrt
+// mit dem AD-Passwort) reisen über den Fileserver mit. Dort liegt die
+// Konto-Hülle der Person für alle Stationen; das Refresh-Token bleibt im
+// Arbeitsspeicher (beim Start meldet Kerberos still an).
 // Format und Grenzen: docs/krypto.md, docs/sicherheit.md.
 import 'dart:convert';
 import 'dart:typed_data';
@@ -181,7 +184,7 @@ class DesktopSchluessel implements AppSchluessel {
 /// `aussen = 1 ‖ Nonce (24) ‖ XChaCha20-Poly1305(D, innen, AAD konto-huelle-geraet)`.
 /// Ohne Serverhälfte (frische authentik-Anmeldung) öffnet D nichts.
 class SchluesselbundHuelle implements GeraeteSchluessel {
-  SchluesselbundHuelle({required this.krypto, required this.ablage, required this.geraetName});
+  SchluesselbundHuelle({required this.krypto, required this.ablage, required this.geraetName, this.persoenlichVorgabe});
 
   final Krypto krypto;
   final GeheimAblage ablage;
@@ -189,6 +192,10 @@ class SchluesselbundHuelle implements GeraeteSchluessel {
   final String geraetName;
 
   static const eintrag = 'huelle';
+
+  /// Antwort auf «persönlicher Computer?», solange die Person nichts gewählt hat
+  /// (Station: true – der Schlüsselbund gehört ohnehin nur ihr). null = fragen.
+  final bool? persoenlichVorgabe;
 
   @override
   bool get verfuegbar => ablage.dauerhaft;
@@ -237,7 +244,7 @@ class SchluesselbundHuelle implements GeraeteSchluessel {
   Future<void> vergessen() => ablage.setzen({eintrag: null});
 
   @override
-  Future<bool?> persoenlich(String kontoId) => _persoenlich(ablage, kontoId);
+  Future<bool?> persoenlich(String kontoId) async => await _persoenlich(ablage, kontoId) ?? persoenlichVorgabe;
   @override
   Future<void> persoenlichSetzen(String kontoId, bool wert) => _persoenlichSetzen(ablage, kontoId, wert);
 }

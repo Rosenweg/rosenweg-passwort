@@ -1,8 +1,8 @@
 # Bau und Release der App (app/) fuer Android, Linux, Windows und macOS - die
 # Arbeit macht der wiederverwendbare Workflow in rosenweg-basis
 # (.github/workflows/app.yml, dort die Einzelheiten). Muster wie rosenweg-salz,
-# aber ohne iOS und ohne Stations-Paket (keine Web-Seite der Stationen, die die
-# App ersetzt; auf Stationen merkt sich die App nichts, docs/sicherheit.md).
+# aber ohne iOS. Nach jedem Release ein PR in os-stationen mit
+# pakete/rosenweg-passwort/paket.conf (stationen_seite unten).
 # Die Web-Fassung baut weiterhin pruefen.yml/image.yml (Docker-Image mit Server
 # und Web-App).
 #
@@ -69,6 +69,10 @@ jobs:
       ordner: app
       plattformen: android linux windows macos
       veroeffentlichen: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) }}
+      # Seite, deren Rechte die App auf den Stationen bekommt (Kennung aus
+      # /api/stations/<id>/apps, Website api/lib/stationapps.js). Gesetzt: nach
+      # jedem Release ein PR in os-stationen mit pakete/<app>/paket.conf.
+      stationen_seite: "rosenweg-passwort"
       mac: ${{ github.event_name == 'workflow_dispatch' && inputs.mac }}
       alle_bauen: ${{ github.event_name == 'workflow_dispatch' && inputs.alle_bauen }}
     # nur bei Push auf main; bei pull_request leer (Debug-Signatur)
@@ -84,6 +88,6 @@ jobs:
       NOTAR_ISSUER: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) && secrets.NOTAR_ISSUER || '' }}
       WINDOWS_ZERTIFIKAT_PFX: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) && secrets.WINDOWS_ZERTIFIKAT_PFX || '' }}
       WINDOWS_ZERTIFIKAT_PASSWORT: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) && secrets.WINDOWS_ZERTIFIKAT_PASSWORT || '' }}
-      # GitHub App "Rosenweg Pakete": Runner-Liste (Job wahl, immer)
+      # GitHub App "Rosenweg Pakete": Runner-Liste (Job wahl, immer) und os-stationen (stationen_seite)
       PAKETE_APP_ID: ${{ secrets.PAKETE_APP_ID }}
       PAKETE_APP_KEY: ${{ secrets.PAKETE_APP_KEY }}
