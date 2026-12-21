@@ -229,5 +229,5 @@ Freigabe steht im Tresorprotokoll (`automatisch_freigegeben`, für alle Mitglied
 - Prüfcode auch für den ersten Aussteller eines Zugangs und für Admin-Schlüssel (heute Vertrauen beim ersten Mal).
 - Benachrichtigung per Mail, wenn ein Schlüssel auf Bestätigung wartet (heute nur in der App).
 - Anhänge (Etappe 4) müssen beim Schlüsselwechsel mit umgeschlüsselt werden.
-- Autofill: Browserliste und Public Suffix List (`python3 tool/psl_aktualisieren.py`) vor
-  Veröffentlichungen nachführen.
+- Autofill: Browserliste vor Veröffentlichungen nachführen; die Public Suffix List führt der Workflow
+  `psl.yml` monatlich per PR nach (Merge und neue App-Version von Hand).

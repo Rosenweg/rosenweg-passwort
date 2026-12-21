@@ -15,6 +15,7 @@
 import 'package:passwort_krypto/passwort_krypto.dart';
 
 import 'psl.dart';
+import 'punycode.dart';
 import 'tresor_dienst.dart';
 
 enum HerkunftArt { web, app }
@@ -79,7 +80,8 @@ bool _istIp(String h) => _ipv4.hasMatch(h);
 
 String ohneWww(String h) => h.startsWith('www.') ? h.substring(4) : h;
 
-/// Rechnername aus einer gespeicherten Adresse («example.com/login», «https://…»);
+/// Rechnername aus einer gespeicherten Adresse («example.com/login», «https://…»),
+/// klein und als ASCII (Umlaute als Punycode: `zürich.ch` → `xn--zrich-kva.ch`);
 /// null für App-Verweise und Unlesbares.
 String? hostVon(String url) {
   var u = url.trim();
@@ -87,7 +89,13 @@ String? hostVon(String url) {
   if (!u.contains('://')) u = 'https://$u';
   final uri = Uri.tryParse(u);
   if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) return null;
-  var h = uri.host.toLowerCase();
+  // Dart kodiert Nicht-ASCII im Rechnernamen mit %; Android liefert Punycode.
+  String h;
+  try {
+    h = hostNachAscii(Uri.decodeComponent(uri.host));
+  } on ArgumentError {
+    return null;
+  }
   while (h.endsWith('.')) {
     h = h.substring(0, h.length - 1);
   }
