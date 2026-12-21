@@ -1,7 +1,7 @@
 name: rosenweg_passwort
 description: "Rosenweg Passwort – Passwortmanager mit Tresoren, Zero-Knowledge, Anmeldung über authentik."
 publish_to: 'none'
-version: 0.2.0+2
+version: 0.2.1+3
 
 environment:
   sdk: ^3.14.3

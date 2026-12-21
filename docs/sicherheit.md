@@ -93,7 +93,7 @@ sofort.
 | Zuordnung | Regel |
 |---|---|
 | Adresse | Domain der Seite = Adresse des Eintrags (mit oder ohne `www.`) |
-| Unterseite | Seite ist eine Unterseite der Adresse (`login.bank.ch` ↔ `bank.ch`), nie umgekehrt. Nicht bei öffentlichen Endungen (`github.io`, `co.uk` …, kleine feste Liste) und IP-Adressen |
+| Unterseite | Seite ist eine Unterseite der Adresse (`login.bank.ch` ↔ `bank.ch`), nie umgekehrt. Nicht bei öffentlichen Endungen (`ch`, `co.uk`, `github.io` … nach der vollständigen Public Suffix List) und IP-Adressen |
 | App mit Signatur | `androidapp://<paket>` im Eintrag und eine beim Speichern gemerkte Signatur (`apps` im Eintrag), die zur installierten App passt. Passt sie nicht (gleicher Name, anderer Schlüssel): kein Vorschlag |
 | App, von der Webseite bestätigt | Die Webseite des Eintrags nennt die App samt Signatur in `/.well-known/assetlinks.json` (Digital Asset Links, Beziehung `get_login_creds` oder `handle_all_urls`). Gefragt werden nur Seiten, deren Name rückwärts zum Paketnamen passt (`bank.ch` ↔ `ch.bank.…`), höchstens 5, nur HTTPS ohne Weiterleitung |
 | Nur Paketname | `androidapp://<paket>` ohne gemerkte Signatur (z. B. von Hand eingetragen): Vorschlag **mit Warnhinweis** und Rückfrage vor dem Ausfüllen |
@@ -101,7 +101,7 @@ sofort.
 | Angreifer / Fall | Was er erreicht | Schutz |
 |---|---|---|
 | Phishing-Seite (`bank.ch.boese.example`, `boesebank.ch`) | nichts vorgeschlagen | nur Adresse oder Unterseite zählt; ähnlich aussehende Namen passen nie. Keine Suche über alle Einträge auf der Auswahlseite |
-| Webseite auf einer fremden Unterseite einer öffentlichen Endung (`boese.github.io`) | nichts von `github.io`-Einträgen | Liste öffentlicher Endungen (unvollständig: Einträge mit einer nicht aufgeführten öffentlichen Endung würden auf deren Unterseiten passen) |
+| Webseite auf einer fremden Unterseite einer öffentlichen Endung (`boese.github.io`) | nichts von `github.io`-Einträgen | vollständige Public Suffix List (ICANN- und private Endungen, mit Platzhaltern und Ausnahmen), fest eingebaut in `app/lib/dienste/psl_daten.dart`, ohne Netzabfrage zur Laufzeit. Neue Endungen kommen erst mit einer neuen App-Version (`app/tool/psl_aktualisieren.py`) |
 | Seite mit fremdem iframe | Benutzerfeld des fremden Rahmens bleibt leer | Domain des Passwortfelds zählt, Felder anderer Domains fallen weg |
 | Fremde App gibt eine `webDomain` vor (WebView oder gefälschte Ansicht) | nichts | Webseiten nur aus Browsern der Liste mit Hersteller-Signatur |
 | Nachgebauter Browser mit gleichem Paketnamen (ausserhalb des Stores) | nichts | Signatur muss zur Liste passen |
@@ -229,5 +229,5 @@ Freigabe steht im Tresorprotokoll (`automatisch_freigegeben`, für alle Mitglied
 - Prüfcode auch für den ersten Aussteller eines Zugangs und für Admin-Schlüssel (heute Vertrauen beim ersten Mal).
 - Benachrichtigung per Mail, wenn ein Schlüssel auf Bestätigung wartet (heute nur in der App).
 - Anhänge (Etappe 4) müssen beim Schlüsselwechsel mit umgeschlüsselt werden.
-- Autofill: vollständige Public Suffix List statt der kleinen Liste öffentlicher Endungen; Browserliste
-  nachführen, wenn neue Browser dazukommen.
+- Autofill: Browserliste und Public Suffix List (`python3 tool/psl_aktualisieren.py`) vor
+  Veröffentlichungen nachführen.

@@ -140,7 +140,8 @@ Tastaturleiste ab Android 11).
   Liste der passenden Einträge aus allen Tresoren → antippen füllt Benutzer und Passwort. Danach
   ist der Tresor wieder gesperrt.
 - **Was passt:** Webseiten nur aus Browsern der festen Liste mit geprüfter Signatur, und nur
-  Einträge, deren Adresse die Domain der Seite ist oder deren Unterseite die Seite ist. Apps über
+  Einträge, deren Adresse die Domain der Seite ist oder deren Unterseite die Seite ist (nie unter
+  öffentlichen Endungen wie `co.uk` oder `github.io`, nach der eingebauten Public Suffix List). Apps über
   `androidapp://<paket>` im Eintrag mit gemerkter Signatur, über Digital Asset Links der Webseite
   des Eintrags oder – mit Warnhinweis und Rückfrage – nur über den Paketnamen. Sonst kein
   Vorschlag (Phishing-Schutz). Webinhalt in fremden Apps (WebView) bekommt nichts.
@@ -334,7 +335,7 @@ Im Rosenweg-Betrieb läuft der Dienst in einem eigenen LXC mit dem fertigen Imag
 - **Etappe 3a – Sperren im Hintergrund** nach 5 min (einstellbar, auch sofort). Während die Abfrage der Bildschirmsperre läuft (die App ist dann kurz im Hintergrund), sperrt sie nicht.
 - **Etappe 3b – Autofill: eigene Auswahlseite statt Vorschläge aller Einträge im System-Menü.** Der Dienst entschlüsselt nichts (er hat weder Geräteschlüssel noch Abfrage der Bildschirmsperre); er bietet einen Vorschlag «Rosenweg Passwort», die Auswahlseite (eigene Flutter-Instanz, Dart-Krypto wie in der App) entsperrt, sucht und füllt. So bleibt alles Entschlüsselte in einer Seite mit `FLAG_SECURE` und nur so lange wie nötig im Speicher.
 - **Etappe 3b – nur mit der Bildschirmsperre:** Ausfüllen entsperrt nur mit dem Geräteschlüssel (persönliches Handy), nicht mit Code oder Freigabe – kurz und ohne Tippen; wer das nicht will, nutzt die Zwischenablage.
-- **Etappe 3b – Domainregel:** genaue Adresse oder Unterseite davon (`login.bank.ch` bekommt Einträge von `bank.ch`, nicht umgekehrt), dazu eine kleine Liste öffentlicher Endungen statt der ganzen Public Suffix List (lieber ein Vorschlag zu wenig).
+- **Etappe 3b – Domainregel:** genaue Adresse oder Unterseite davon (`login.bank.ch` bekommt Einträge von `bank.ch`, nicht umgekehrt), nie unter öffentlichen Endungen. Seit 0.2.1 gilt dafür die vollständige Public Suffix List, fest eingebaut (`app/lib/dienste/psl_daten.dart`, Quelle und Stand im Kopf), ohne Netzabfrage zur Laufzeit. Aktualisieren: im Ordner `app/` `python3 tool/psl_aktualisieren.py` ausführen und das Ergebnis committen (vor jeder Veröffentlichung).
 - **Etappe 3b – App-Zuordnung:** `androidapp://<paket>` wie bei anderen Passwortmanagern, die Signatur im unbekannten Feld `apps` des Eintrags (das Krypto-Format bleibt unverändert, ältere Apps behalten das Feld). Digital Asset Links nur für Webseiten, deren Name rückwärts zum Paketnamen passt (höchstens 5 Abrufe), Ergebnis 10 min im Speicher.
 - **Etappe 3b – Browserliste:** fest im Code (`Browserliste.kt`), Signaturen aus Googles Liste privilegierter Browser; kein Kompatibilitätsmodus (Chrome, Firefox und Co. unterstützen Autofill-Dienste direkt).
 - **Etappe 3b – Webinhalt in Apps (WebView):** bekommt nichts vorgeschlagen und nichts gespeichert, auch wenn die App selbst passend wäre (die App könnte die Seite beliebig verändern).
