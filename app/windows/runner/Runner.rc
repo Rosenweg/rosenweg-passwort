@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "ch.rosenweg4303" "\0"
-            VALUE "FileDescription", "rosenweg_passwort" "\0"
+            VALUE "CompanyName", "Rosenweg" "\0"
+            VALUE "FileDescription", "Rosenweg Passwort" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "rosenweg_passwort" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 ch.rosenweg4303. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Rosenweg, GPL-3.0-or-later" "\0"
             VALUE "OriginalFilename", "rosenweg_passwort.exe" "\0"
-            VALUE "ProductName", "rosenweg_passwort" "\0"
+            VALUE "ProductName", "Rosenweg Passwort" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

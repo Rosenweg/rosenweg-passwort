@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Rücksprung von authentik auf dem Computer (Linux, Windows, macOS) nach
+// RFC 8252, Abschnitt 7.3 «Loopback Interface Redirection»: Für jede Anmeldung
+// öffnet die App einen kurzlebigen Port, den das Betriebssystem wählt, nur auf
+// 127.0.0.1 (nicht «localhost», das je nach System auf ::1 zeigt oder sich
+// umbiegen lässt). redirect_uri = http://127.0.0.1:<port>/anmeldung. Kein
+// Client-Geheimnis; den Code schützt PKCE (S256). Beim authentik-Provider
+// «Passwort» steht dafür eine Redirect-URI im Modus Regex
+// (betrieb/AUSROLLEN.md Abschnitt 13).
+//
+// Angenommen wird nur GET auf genau diesen Pfad mit `code` oder `error`; alles
+// andere bekommt 404. Danach schliesst die App den Port wieder.
+import 'dart:async';
+import 'dart:io';
+
+import 'anmeldung_app.dart';
+
+class LoopbackRueckweg implements Rueckweg {
+  LoopbackRueckweg({this.pfad = '/anmeldung', this.angekommen});
+
+  /// Pfad der redirect_uri.
+  final String pfad;
+
+  /// Nach der Rückkehr von authentik (z. B. das Fenster der App nach vorne holen).
+  final void Function()? angekommen;
+
+  HttpServer? _server;
+  final _rueckkehr = StreamController<String>.broadcast();
+
+  /// Der Port, solange eine Anmeldung wartet (Tests).
+  int? get port => _server?.port;
+
+  @override
+  Stream<String> get rueckkehr => _rueckkehr.stream;
+
+  /// Auf dem Computer startet die App nie mit einer Antwort von authentik neu.
+  @override
+  Future<String?> abholen() async => null;
+
+  @override
+  Future<String> vorbereiten() async {
+    await beenden();
+    final s = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    _server = s;
+    final adresse = 'http://127.0.0.1:${s.port}$pfad';
+    var fertig = false;
+    s.listen((r) {
+      final q = r.uri.queryParameters;
+      final passt = r.method == 'GET' && r.uri.path == pfad && (q.containsKey('code') || q.containsKey('error'));
+      r.response.headers
+        ..set(HttpHeaders.cacheControlHeader, 'no-store')
+        ..set('Referrer-Policy', 'no-referrer')
+        ..contentType = ContentType.html;
+      if (!passt) {
+        r.response.statusCode = HttpStatus.notFound;
+        r.response.write(_seite('Nicht gefunden', ''));
+        unawaited(r.response.close());
+        return;
+      }
+      final fehler = q.containsKey('error');
+      r.response.write(fehler
+          ? _seite('Anmeldung abgebrochen', 'Du kannst dieses Fenster schliessen und es in Rosenweg Passwort nochmals versuchen.')
+          : _seite('Angemeldet', 'Du kannst dieses Fenster schliessen und zu Rosenweg Passwort zurückkehren.'));
+      unawaited(r.response.close());
+      if (fertig) return;
+      fertig = true;
+      _rueckkehr.add('$adresse?${r.uri.query}');
+      angekommen?.call();
+    }, onError: (_) {});
+    return adresse;
+  }
+
+  @override
+  Future<void> beenden() async {
+    final s = _server;
+    _server = null;
+    await s?.close(force: true);
+  }
+
+  static String _seite(String titel, String text) => '<!doctype html><html lang="de"><head><meta charset="utf-8">'
+      '<meta name="viewport" content="width=device-width"><title>$titel – Rosenweg Passwort</title></head>'
+      '<body style="font-family:sans-serif;text-align:center;padding:4em 1em">'
+      '<h1>$titel</h1><p>$text</p></body></html>';
+}

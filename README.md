@@ -9,12 +9,13 @@ Konzept: Claude-Doc [«Rosenweg-Passwortmanager – Konzept»](https://claude.ai
 
 - [Grundsätze](#grundsätze)
 - [Aufbau](#aufbau)
-- [Stand: Etappe 3b «Autofill»](#stand-etappe-3b-autofill)
+- [Stand: Etappe 3c «Desktop»](#stand-etappe-3c-desktop)
 - [Gruppentresore](#gruppentresore)
 - [Verwaltete AD-Tresore (Tresor-Dienst)](#verwaltete-ad-tresore-tresor-dienst)
 - [Entsperren mit dem Rosenweg-Konto](#entsperren-mit-dem-rosenweg-konto)
 - [Android-App](#android-app)
 - [Ausfüllen in anderen Apps (Autofill)](#ausfüllen-in-anderen-apps-autofill)
+- [Desktop-App (Linux, Windows, macOS)](#desktop-app-linux-windows-macos)
 - [Krypto in Kürze](#krypto-in-kürze)
 - [API](#api)
 - [Datenbank](#datenbank)
@@ -26,7 +27,7 @@ Konzept: Claude-Doc [«Rosenweg-Passwortmanager – Konzept»](https://claude.ai
 ## Grundsätze
 
 - **Zero-Knowledge:** Ver- und entschlüsselt wird nur in den Clients. Server und Datenbank sehen IDs, Rollen, Zeiten und Grössen – nie Titel, Benutzernamen, Adressen oder Passwörter.
-- **Kein Masterpasswort:** angemeldet wird nur über authentik (OIDC). authentik allein öffnet aber nichts: Den Tresor öffnet eine **frische authentik-Anmeldung zusammen mit einem eingerichteten Gerät** (Konto-Hülle), ein Passkey mit PRF (Web), auf dem Handy der Geräteschlüssel hinter der Bildschirmsperre oder der Wiederherstellungscode.
+- **Kein Masterpasswort:** angemeldet wird nur über authentik (OIDC). authentik allein öffnet aber nichts: Den Tresor öffnet eine **frische authentik-Anmeldung zusammen mit einem eingerichteten Gerät** (Konto-Hülle), ein Passkey mit PRF (Web), auf dem Handy der Geräteschlüssel hinter der Bildschirmsperre, auf Mac und Windows hinter Touch ID bzw. Windows Hello oder der Wiederherstellungscode.
 - **Nur libsodium**, keine eigenen Verfahren. Eine Krypto-Schicht in Dart für Web, Android und Desktop.
 - **Nichts Neues merken:** Den Wiederherstellungscode druckt man aus.
 
@@ -35,7 +36,7 @@ Konzept: Claude-Doc [«Rosenweg-Passwortmanager – Konzept»](https://claude.ai
 ```
 krypto/   Dart-Paket passwort_krypto: alle Krypto-Bausteine, feste Testvektoren
 server/   API-Server (Node.js, Express, PostgreSQL), liefert auch die Web-Oberfläche aus
-app/      Flutter-App (Web und Android aus derselben Codebasis; Desktop folgt in Etappe 3c)
+app/      Flutter-App (Web, Android, Linux, Windows und macOS aus derselben Codebasis)
           android/autofill-logik: reine Kotlin-Logik des Autofill-Dienstes (JVM-Tests)
 docs/     krypto.md (Format), sicherheit.md (Bedrohungen, Grenzen), datenschutz.md (App, Autofill)
 betrieb/  Ausrollen, Compose (Server; tresor-dienst/ für den Tresor-Dienst)
@@ -52,11 +53,17 @@ Android-App (Flutter, dieselbe Krypto-Schicht)
   ├─ Geräteschlüssel im Keystore (Bildschirmsperre)
   ├─ Autofill-Dienst (Kotlin) → Auswahlseite (Flutter, eigener Einstieg)
   └─ nur Umschläge ─────────────────► passwort.rosenweg4303.ch/api/v1
+
+Desktop-App (Linux, Windows, macOS; Flutter, dieselbe Krypto-Schicht)
+  ├─ Anmeldung (PKCE, Systembrowser, Rücksprung auf 127.0.0.1:<port>) ──► authentik
+  ├─ Geräteschlüssel im Schlüsselbund des Systems (Touch ID/Windows Hello; Linux: Konto-Hülle)
+  ├─ Schnellsuche per Tastenkürzel → Zwischenablage (30 s)
+  └─ nur Umschläge ─────────────────► passwort.rosenweg4303.ch/api/v1
 ```
 
 **Warum Node.js für den Server?** Das bestehende Rosenweg-Backend (`website/api`) ist Node.js mit Express und `pg`; Betrieb, Backup und Know-how sind dafür schon da. Der Server rechnet keine Krypto (nur Plausibilitätsprüfung von Ed25519-Signaturen mit `node:crypto`), darum braucht es hier keine Dart- oder Go-Laufzeit.
 
-## Stand: Etappe 3b «Autofill»
+## Stand: Etappe 3c «Desktop»
 
 | Teil | Stand |
 |---|---|
@@ -72,8 +79,9 @@ Android-App (Flutter, dieselbe Krypto-Schicht)
 | Entsperren mit dem Rosenweg-Konto (Konto-Hülle je Browser), Freigabe neuer Geräte mit Prüfcode | fertig, **noch nicht ausgerollt** (Migration 004, `betrieb/AUSROLLEN.md` Abschnitt 10) |
 | Android-App: Anmeldung mit Rücksprung in die App, Geräteschlüssel im Keystore (Bildschirmsperre), Sperren im Hintergrund, Zwischenablage, `FLAG_SECURE`, Release nach /apps | fertig (Etappe 3a, v0.1.0), **braucht eine zusätzliche Redirect-URI in authentik** (`betrieb/AUSROLLEN.md` Abschnitt 11) |
 | Autofill-Dienst: Vorschläge in Apps und Browsern, Entsperren mit der Bildschirmsperre, Phishing-Schutz (Domain/App muss passen, Browserliste mit Signatur, Digital Asset Links), neue Logins speichern | fertig (Etappe 3b, App 0.2.0); Handy-Test in `betrieb/AUSROLLEN.md` Abschnitt 12 |
+| Desktop-App für Linux, Windows und macOS: Anmeldung über den Systembrowser (Loopback), Geräteschlüssel im Schlüsselbund, Schnellsuche per Tastenkürzel, Stationen ohne Ablage, Updater | fertig (Etappe 3c, App 0.3.0), **braucht eine zusätzliche Redirect-URI in authentik** (`betrieb/AUSROLLEN.md` Abschnitt 13) |
 
-Noch nicht: Desktop (3c), FCM/MQTT (3d), geteilte Telefone (3e), Play Store; TOTP, Anhänge, Passkeys speichern, Passwort-Gesundheit (Etappe 4). Das Datenmodell ist dafür vorbereitet (`geraet.art = 'geteilt'`, `anhang`).
+Noch nicht: FCM/MQTT (3d), geteilte Telefone (3e), Play Store; TOTP, Anhänge, Passkeys speichern, Passwort-Gesundheit (Etappe 4). Das Datenmodell ist dafür vorbereitet (`geraet.art = 'geteilt'`, `anhang`).
 
 ## Gruppentresore
 
@@ -155,6 +163,52 @@ Tastaturleiste ab Android 11).
   `app/android/autofill-logik` (Kotlin, JUnit) und `lib/dienste/autofill_abgleich.dart` (Dart).
 - Bedrohungsmodell: [`docs/sicherheit.md`](docs/sicherheit.md#ausfüllen-in-anderen-apps-autofill-etappe-3b);
   Datenschutz (auch für Play): [`docs/datenschutz.md`](docs/datenschutz.md).
+
+## Desktop-App (Linux, Windows, macOS)
+
+Dieselbe Flutter-Codebasis wie Web und Android, gleiches Aussehen und gleicher Funktionsumfang
+(Tresore, Gruppen, Geräteliste, Freigabe, Wiederherstellungscode). Pakete im Release: `.deb`
+(Debian 13), Windows-Installer, macOS-DMG; der Rosenweg Updater (rosenweg-basis) meldet neue
+Versionen.
+
+- **Anmelden:** authentik im **Systembrowser**, PKCE, derselbe öffentliche Client `passwort`, kein
+  Client-Geheimnis. Zurück kommt die Anmeldung nach RFC 8252 über einen kurzlebigen Port auf
+  `127.0.0.1`, den das System wählt (`http://127.0.0.1:<port>/anmeldung`); er nimmt nur diese eine
+  Antwort an und schliesst danach. Dafür braucht der Provider eine Redirect-URI im Modus Regex
+  ([`betrieb/AUSROLLEN.md` Abschnitt 13](betrieb/AUSROLLEN.md#13-desktop-app-etappe-3c-app-030)).
+  Das Refresh-Token liegt im Schlüsselbund des Systems.
+- **Geräteschlüssel und Entsperren im Alltag** (erstes Entsperren immer mit Code oder Freigabe,
+  danach die Frage «Ist das dein persönlicher Computer?»):
+
+  | System | Geräteart beim Server | Wo der Schlüssel liegt | Entsperren |
+  |---|---|---|---|
+  | macOS | `app` (wie Android) | Schlüsselbund (Anmeldung) | Touch ID oder Mac-Passwort |
+  | Windows | `app` (wie Android) | Anmeldeinformationen (DPAPI) | Windows Hello (Gesicht, Finger, PIN) |
+  | Linux | `konto` (Konto-Hülle wie im Web) | Secret Service (GNOME Keyring, KDE Wallet, KeePassXC) | frische authentik-Anmeldung + Serverhälfte |
+  | macOS/Windows ohne Touch ID/Passwort bzw. Windows Hello | `konto` | wie oben | frische authentik-Anmeldung + Serverhälfte |
+  | Rosenweg-Station, Linux ohne Secret Service | – | nichts (nur Arbeitsspeicher) | Wiederherstellungscode oder Freigabe |
+
+  Linux hat keine einheitliche Abfrage wie Touch ID oder Windows Hello; darum dort das Muster
+  «Rosenweg-Konto» aus dem Web, die äussere Schicht mit einem Schlüssel aus dem Secret Service statt
+  WebCrypto. Ein Computer bleibt bei dem Weg, mit dem er eingerichtet wurde.
+- **Rosenweg-Stationen** (geteilte Computer, erkannt an `/etc/rosenweg-station/` wie in
+  rosenweg-basis): kein Geräteschlüssel, kein gespeichertes Refresh-Token, keine Frage nach dem
+  persönlichen Computer; beim Schliessen der App ist man abgemeldet.
+- **Schnellsuche** statt Ausfüllen in fremden Programmen: Strg+Umschalt+Leertaste (macOS
+  ⌘⇧Leertaste) holt die App nach vorne mit einem Suchfeld über alle Tresore (nach dem Entsperren,
+  falls gesperrt). Enter kopiert das Passwort, Umschalt+Enter den Benutzernamen; danach geht die App
+  wieder weg. Die Zwischenablage wird nach 30 s geleert, wenn sie dann noch das Kopierte enthält. In
+  der App öffnet Strg+K/⌘K dieselbe Suche. **Unter Wayland** kann eine App kein Tastenkürzel für das
+  ganze System belegen: dort verzichtet die App darauf und zeigt in den Einstellungen einen Hinweis
+  (Strg+K bleibt). Ein- und ausschalten unter Einstellungen → *Schnellsuche*.
+- **Sperren:** nach Untätigkeit wie im Web und nach 5 min minimiert (Einstellungen → *Minimiert
+  sperren*). Auf Windows und macOS ist der Fensterinhalt bei Bildschirmaufnahmen und -freigaben
+  schwarz (Content Protection), solange der Tresor offen ist.
+- **Bau und Release:** Workflow `App` (rosenweg-basis, Plattformen android linux windows macos,
+  Ordner `app`). Ein Paket für die Stationen gibt es nicht (keine Stations-Seite, die die App
+  ersetzt).
+- Format: [`docs/krypto.md`](docs/krypto.md#desktop-app-schlüsselbund-etappe-3c); Grenzen:
+  [`docs/sicherheit.md`](docs/sicherheit.md#desktop-app-etappe-3c).
 
 ## Krypto in Kürze
 
@@ -246,8 +300,13 @@ cd krypto && dart test
 cd server && npm ci && npm test        # API-, Gruppen- und Abgleich-Tests + Testvektoren mit libsodium.js
 
 # Dienst-Logik der App (bekannte Schlüssel, Freischalten, Schlüsselwechsel, Geräteschlüssel der
-# Android-App, Anmeldung mit Rücksprung – gegen einen Server und authentik im Speicher)
+# Android- und Desktop-App, Anmeldung mit Rücksprung bzw. über 127.0.0.1, Schnellsuche –
+# gegen einen Server und authentik im Speicher)
 cd app && flutter test -j 2
+
+# Desktop-App für Linux (braucht clang, cmake, ninja, libgtk-3-dev, libsecret-1-dev, libxi-dev);
+# Windows und macOS baut die CI
+cd app && flutter build linux
 
 # Android-App (Debug-APK; braucht Android-SDK mit NDK für die libsodium-Bauhooks)
 cd app && flutter build apk --debug
@@ -293,7 +352,7 @@ Im Rosenweg-Betrieb läuft der Dienst in einem eigenen LXC mit dem fertigen Imag
 | `KONTO_FRISCH_S` | `600` | so alt darf die authentik-Anmeldung beim Entsperren mit dem Rosenweg-Konto höchstens sein (die App verlangt beim Öffnen `max_age` = Wert − 60) |
 | `FREIGABE_ABLAUF_S` | `600` | so lange gilt eine Freigabe-Anfrage eines neuen Geräts |
 
-**authentik:** Anwendung + OAuth2-Provider «Passwort» (Slug `passwort`, Blueprint `betrieb/authentik-passwort.yaml`), Client-Typ *public*, Redirect-URIs `https://passwort.rosenweg4303.ch/` und (Android-App) `ch.rosenweg4303.passwort.oidc:/anmeldung`, Scopes `openid email profile offline_access`, Signatur RS256. authentik muss CORS für diese Herkunft am Token-Endpunkt erlauben (macht es für registrierte Redirect-URIs).
+**authentik:** Anwendung + OAuth2-Provider «Passwort» (Slug `passwort`, Blueprint `betrieb/authentik-passwort.yaml`), Client-Typ *public*, Redirect-URIs `https://passwort.rosenweg4303.ch/`, (Android-App) `ch.rosenweg4303.passwort.oidc:/anmeldung` und (Desktop-App, Modus Regex) `^http://127\.0\.0\.1:[0-9]+/anmeldung$`, Scopes `openid email profile offline_access`, Signatur RS256. authentik muss CORS für diese Herkunft am Token-Endpunkt erlauben (macht es für registrierte Redirect-URIs).
 
 **Gruppen (Etappe 2):** Der Server liest die Admin-Gruppen aus dem Claim `groups` im Access-Token. Das Standard-Mapping des Scopes `profile` in authentik liefert ihn; kommt er nicht an (prüfen: `GET /api/v1/ich` → `nutzer.admin`), nimmt der Server die Gruppen aus dem letzten AD-Abgleich (dafür braucht es das API-Token) – oder man ergänzt am Provider ein Scope-Mapping mit `return {"groups": [g.name for g in request.user.ak_groups.all()]}`. Der AD-Abgleich ordnet authentik-Benutzer über `uid` den Konten zu; das passt, solange der Provider `sub_mode: hashed_user_id` hat (nie ändern). Token und Rechte: [`betrieb/AUSROLLEN.md`](betrieb/AUSROLLEN.md#8-gruppentresore-etappe-2).
 
@@ -329,7 +388,7 @@ Im Rosenweg-Betrieb läuft der Dienst in einem eigenen LXC mit dem fertigen Imag
 - **Tresor-Dienst – Admin-Schlüssel in den Apps:** eigenes Konto, bekannt aus der Ablage oder beim ersten Mal gemerkt (Vertrauen beim ersten Mal wie bei Ausstellern); ein späterer anderer Schlüssel derselben Konto-ID gilt nie. Die Gruppenzugehörigkeit eines Admins kann die App nicht selbst prüfen (das macht der Server beim Bestätigen und der Dienst mit seinem eigenen authentik-Token).
 - **Tresor-Dienst – Benachrichtigung** über offene Bestätigungen nur in der App (Hinweis, Zähler im Menü). Einen Mailweg hat der Passwort-Server nicht; Vorschlag: später über den Mailversand der Website oder ntfy.
 - **Tresor-Dienst – Sicherung:** Kontoschlüssel nur im LXC (0600), Kopie beim Server mit dem Wiederherstellungscode verschlüsselt (Papier), gemerkte Schlüssel in seiner verschlüsselten Ablage beim Server. Neuer Dienstschlüssel (`einrichten --ersetzen`): alter Dienst verliert jeden Zugang, Admin bestätigt, Mitglieder-Apps schalten ihn frei, der Dienst wechselt sofort alle Schlüssel (auch wenn ein Mitglied den Zugang ausgestellt hat).
-- **App-Symbole für Desktop** fehlen noch (Etappe 3c). Android-Symbole (auch adaptiv und monochrom) sind aus `app/assets/logo` erzeugt.
+- **App-Symbole:** Android (auch adaptiv und monochrom), macOS und Windows sind mit `werkzeug/logo/app-symbole.sh` (rosenweg-basis) aus `app/assets/logo` erzeugt.
 - **Etappe 3a – Android-Gerät als Art `app`** (beim Server seit Etappe 1 vorgesehen): Der Umschlag des Kontogeheimnisses liegt beim Server, der Geräteschlüssel (32 Byte) im Keystore hinter der Bildschirmsperre. So macht «Gerät entfernen» das Handy sofort wertlos, ohne dass der Server etwas Neues können muss. Selbst gewählt: keine Serverhälfte und keine frische authentik-Anmeldung zum Entsperren (die Bildschirmsperre ersetzt beides); Android 11+ nur starke Biometrie oder Handy-PIN, jede Benutzung einzeln bestätigt; ein neu angelernter Finger macht den Schlüssel nicht ungültig.
 - **Etappe 3a – eigener Rücksprung `ch.rosenweg4303.passwort.oidc:/anmeldung`:** Das Schema `ch.rosenweg4303.passwort` belegt schon die Rosenweg-Anmeldung aus commons-rosenweg (über rosenweg-basis). Derselbe authentik-Client `passwort` wie im Web, damit der Server nichts Neues braucht; dafür eine zweite Redirect-URI am Provider.
 - **Etappe 3a – Sperren im Hintergrund** nach 5 min (einstellbar, auch sofort). Während die Abfrage der Bildschirmsperre läuft (die App ist dann kurz im Hintergrund), sperrt sie nicht.
@@ -341,6 +400,12 @@ Im Rosenweg-Betrieb läuft der Dienst in einem eigenen LXC mit dem fertigen Imag
 - **Etappe 3b – Webinhalt in Apps (WebView):** bekommt nichts vorgeschlagen und nichts gespeichert, auch wenn die App selbst passend wäre (die App könnte die Seite beliebig verändern).
 - **Etappe 3b – Speichern:** in den persönlichen Tresor (vorgewählt) oder einen Gruppentresor mit Schreibrecht; gleicher Benutzer auf passender Adresse = Passwort aktualisieren statt neuer Eintrag.
 - **Etappe 3b – Anmeldung neben der App:** Die Auswahlseite meldet sich nur mit dem gespeicherten Refresh-Token an; erneuert ein Teil das Token, nimmt der andere das gespeicherte (authentik gibt bei jedem Erneuern ein neues aus).
+- **Etappe 3c – Desktop als Art `app` auf macOS/Windows:** wie Android, damit «Gerät entfernen» sofort wirkt und der Server nichts Neues braucht. Selbst gewählt: Der Schlüssel liegt im Schlüsselbund des Systems (rosenweg-basis `Schluesselbund`, ein Eintrag je App), die App gibt ihn erst nach Touch ID/Mac-Passwort bzw. Windows Hello heraus (LocalAuthentication bzw. `UserConsentVerifier` über `local_auth`). Die Abfrage ist ein Tor der App, keine Bindung des Schlüssels an die Hardware (siehe `docs/sicherheit.md`).
+- **Etappe 3c – Linux mit Konto-Hülle:** keine Systemabfrage, die überall geht (polkit fragt nach dem Admin-Passwort, nicht nach der Person). Darum das Muster «Rosenweg-Konto» aus dem Web; die äussere Schicht im Umschlag-Format 1 (XChaCha20-Poly1305 mit libsodium) statt AES-GCM aus WebCrypto – der Server sieht nur Bytes, das Format bestimmt allein das Gerät.
+- **Etappe 3c – Loopback statt eigenem URL-Schema:** RFC 8252 empfiehlt für Desktop-Apps den Rücksprung über `127.0.0.1` (nicht `localhost`); ein eigenes Schema müsste je System registriert werden und lässt sich von anderen Programmen belegen. Der Port ist zufällig, darum die Regex-URI in authentik. Derselbe Client `passwort`, der Server braucht nichts Neues.
+- **Etappe 3c – Schnellsuche:** Strg+Umschalt+Leertaste bzw. ⌘⇧Leertaste (hotkey_manager); Enter kopiert das Passwort, danach minimiert die App sich wieder. Unter Wayland kein Kürzel (kein verlässlicher Weg über alle Arbeitsumgebungen), Hinweis in den Einstellungen.
+- **Etappe 3c – Stationen:** Die App erkennt sie wie rosenweg-basis an `/etc/rosenweg-station/` und legt dort nichts ab (auch kein Refresh-Token). Ohne Secret Service auf einem anderen Linux gilt dasselbe.
+- **Etappe 3c – Content Protection** auf Windows/macOS statt `FLAG_SECURE`, nur solange der Tresor offen ist (window_manager). Linux kennt das nicht.
 - **Etappe 3a – Zwischenablage:** Das Leeren nach 30 s macht WorkManager, damit es auch passiert, wenn Android die App inzwischen beendet hat.
 
 ## Lizenz

@@ -52,7 +52,7 @@ Konto) verschieben.
 ## Geräte und Passkeys
 
 - Geräteschlüssel (32 Byte): Android-App → Keystore (siehe «Android-App»); Desktop → Schlüsselbund
-  (Etappe 3c); Web → Passkey (oder die Konto-Hülle, siehe unten):
+  des Systems (siehe «Desktop-App»); Web → Passkey (oder die Konto-Hülle, siehe unten):
   `crypto_kdf(PRF-Ausgabe, id 1, "rwpasky1")`, PRF-Eingabe `BLAKE2b-256("rwpw1|passkey-prf|")`.
 - Umschlag des Kontogeheimnisses, AAD `geraet|<kontoId>|<geraetId>`.
 - Anmelden beim Server nur mit Signatur über `geraet-anmelden|<kontoId>|<geraetId>|<art>` ‖
@@ -86,6 +86,41 @@ ohne die Bildschirmsperre des Handys nicht herauskommt; der passende Umschlag li
 - Gerät entfernen löscht `U` beim Server. `D` allein öffnet danach nichts.
 - Der Server allein (hat `U`, nicht `D`) und das Handy allein (hat `D`, nicht `U`) öffnen beide
   nichts. Dazu kommt die authentik-Anmeldung, ohne die die API `U` nicht herausgibt.
+
+## Desktop-App (Schlüsselbund, Etappe 3c)
+
+Alles, was die App auf einem Computer merkt, steht in **einem** Eintrag im Schlüsselbund des
+Systems (rosenweg-basis `Schluesselbund('rosenweg-passwort')`: macOS Schlüsselbund, Windows
+Anmeldeinformationen mit DPAPI, Linux Secret Service über libsecret): Refresh-Token, Geräteschlüssel
+bzw. Hüllenschlüssel und die Antwort `persoenlich|<kontoId>` = `ja`/`nein`.
+
+**macOS und Windows, Art `app`** (wie Android): `D = randombytes(32)`, Umschlag
+`U = fuerGeraet(G, D, kontoId, geraetId)` beim Server, Signatur über
+`geraet-anmelden|<kontoId>|<geraetId>|app` ‖ `U`. `D` liegt base64 im Eintrag `geraet`
+(`{kontoId, geraetId, schluessel}`); die App gibt ihn erst nach Touch ID/Mac-Passwort bzw.
+Windows Hello heraus (beim Einrichten und bei jedem Entsperren eine Abfrage). Das ist ein Tor der
+App, keine Verschlüsselung durch das System über die des Schlüsselbunds hinaus (siehe
+`docs/sicherheit.md`). Gilt nur, wenn das System eine solche Abfrage hat; sonst wie Linux.
+
+**Linux, Art `konto`** (Konto-Hülle wie im Browser, Abschnitt unten): `innen` und Serverhälfte `S`
+genau wie im Web; nur die äussere Schicht nimmt statt WebCrypto einen Schlüssel aus dem
+Secret Service:
+
+```
+aussen = 1 ‖ Nonce (24) ‖ XChaCha20-Poly1305(D, innen, AAD 'rwpw1|konto-huelle-geraet|<kontoId>|<geraetId>')   (Umschlag, libsodium)
+```
+
+`D` (32 Byte Zufall) liegt base64 im Eintrag `huelle` (`{kontoId, geraetId, schluessel}`). Der
+Server prüft bei `art = 'konto'` nur Formatversion 1 und Länge; welches Verfahren die äussere
+Schicht hat, entscheidet allein das Gerät, das sie auch wieder öffnet. Entsperren wie im Web mit
+frischer authentik-Anmeldung (nonce, `max_age` bzw. `prompt=login`), die Anmeldung kehrt aber in
+die laufende App zurück statt die Seite neu zu laden.
+
+**Station und Linux ohne Secret Service:** kein `D`, kein Eintrag, nur Code oder Freigabe; das
+Refresh-Token lebt nur im Arbeitsspeicher.
+
+**Anmeldung:** OIDC mit PKCE (S256) und `redirect_uri = http://127.0.0.1:<port>/anmeldung`
+(RFC 8252, Port je Anmeldung vom System); beim Token-Tausch dieselbe `redirect_uri`.
 
 ## Entsperren mit dem Rosenweg-Konto (Konto-Hülle)
 

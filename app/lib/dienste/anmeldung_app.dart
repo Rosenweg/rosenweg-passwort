@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Anmeldung der Android-App bei authentik: derselbe Client «passwort» wie im
-// Browser (PKCE, ID-Token mit nonce für frische Anmeldungen), Rücksprung auf
-// die App über das eigene Schema ch.rosenweg4303.passwort.oidc:/anmeldung
-// (authentik: zusätzliche Redirect-URI, betrieb/AUSROLLEN.md Abschnitt 11).
-// Die Seite von authentik öffnet sich in einem Browser-Tab der App (Custom Tab).
+// Anmeldung der App bei authentik: derselbe Client «passwort» wie im Browser
+// (PKCE, ID-Token mit nonce für frische Anmeldungen), ohne Client-Geheimnis.
 //
-// Das Refresh-Token liegt im sicheren Speicher des Handys (Keystore, ohne
-// Abfrage der Bildschirmsperre), damit die App nach dem Start ohne Browser
-// angemeldet ist. Es öffnet allein keinen Tresor: dafür braucht es den
-// Geräteschlüssel (Bildschirmsperre) oder den Wiederherstellungscode.
+// - Android: Rücksprung auf die App über das eigene Schema
+//   ch.rosenweg4303.passwort.oidc:/anmeldung (authentik: zusätzliche
+//   Redirect-URI, betrieb/AUSROLLEN.md Abschnitt 11). Die Seite von authentik
+//   öffnet sich in einem Browser-Tab der App (Custom Tab).
+// - Computer (Linux, Windows, macOS): Rücksprung auf einen kurzlebigen Port
+//   auf 127.0.0.1 (RFC 8252, «Loopback Interface Redirection», loopback.dart),
+//   authentik im Standardbrowser (Redirect-URI als Regex, AUSROLLEN.md
+//   Abschnitt 13).
+//
+// Das Refresh-Token liegt im sicheren Speicher (Android: Keystore ohne Abfrage
+// der Bildschirmsperre; Computer: Schlüsselbund des Systems, auf Stationen nur
+// im Arbeitsspeicher), damit die App nach dem Start ohne Browser angemeldet
+// ist. Es öffnet allein keinen Tresor: dafür braucht es den Geräteschlüssel
+// oder den Wiederherstellungscode.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
@@ -31,6 +38,13 @@ abstract class Rueckweg {
 
   /// Rückkehr, die vor dem Start von Dart ankam (Android hat die App neu gestartet).
   Future<String?> abholen();
+
+  /// Vor jeder Anmeldung: Empfang vorbereiten. Ergebnis ist die redirect_uri
+  /// (Android fest, Computer mit frischem Port).
+  Future<String> vorbereiten();
+
+  /// Nach der Anmeldung (oder dem Abbruch): Empfang beenden.
+  Future<void> beenden();
 }
 
 class KanalRueckweg implements Rueckweg {
@@ -40,6 +54,10 @@ class KanalRueckweg implements Rueckweg {
   Stream<String> get rueckkehr => kanal.rueckkehr;
   @override
   Future<String?> abholen() => kanal.rueckkehrAbholen();
+  @override
+  Future<String> vorbereiten() async => AppAnmeldung.ruecksprung;
+  @override
+  Future<void> beenden() async {}
 }
 
 /// Kleiner Schlüssel-Wert-Speicher für Tokens (Tests: im Speicher).
@@ -64,13 +82,16 @@ typedef BrowserOeffnen = Future<bool> Function(Uri url);
 
 Future<bool> _customTab(Uri url) => launchUrl(url, mode: LaunchMode.inAppBrowserView);
 
+/// Computer: authentik im Standardbrowser.
+Future<bool> standardBrowser(Uri url) => launchUrl(url, mode: LaunchMode.externalApplication);
+
 String _b64url(List<int> b) => base64Url.encode(b).replaceAll('=', '');
 List<int> _zufall(int n) {
   final r = Random.secure();
   return List<int>.generate(n, (_) => r.nextInt(256));
 }
 
-class AppAnmeldung implements Anmeldung {
+class AppAnmeldung implements Anmeldung, Abbrechbar {
   AppAnmeldung(
     this.e, {
     required this.rueckweg,
@@ -89,14 +110,16 @@ class AppAnmeldung implements Anmeldung {
   final BrowserOeffnen _oeffnen;
 
   /// Kehrt die App ohne Antwort von authentik zurück (Tab geschlossen), gilt
-  /// die Anmeldung nach 2 s als abgebrochen. In Tests aus.
+  /// die Anmeldung nach 2 s als abgebrochen. Android; auf dem Computer und in
+  /// Tests aus (dort bricht die Person mit [abbrechen] ab).
   final bool abbruchErkennen;
 
   /// Ausfüllen in anderen Apps (Autofill): nur das gespeicherte Refresh-Token benutzen.
   /// Eine Anmeldung, die in der App gerade unterwegs ist, bleibt unangetastet.
   final bool nurGespeichert;
 
-  /// Rücksprung-Adresse; muss beim authentik-Provider «Passwort» eingetragen sein.
+  /// Rücksprung-Adresse auf Android; muss beim authentik-Provider «Passwort»
+  /// eingetragen sein. Computer: [Rueckweg.vorbereiten] (127.0.0.1 mit Port).
   static const ruecksprung = 'ch.rosenweg4303.passwort.oidc:/anmeldung';
   static const _refreshSchluessel = 'oidc.refresh';
   static const _auftragSchluessel = 'oidc.unterwegs';
@@ -107,8 +130,17 @@ class AppAnmeldung implements Anmeldung {
   DateTime _ablauf = DateTime.fromMillisecondsSinceEpoch(0);
   ({String auftrag, String idToken})? _frisch;
 
+  /// Die laufende Anmeldung (wartet auf die Rückkehr von authentik).
+  Completer<Uri>? _laufend;
+
   @override
   bool get bleibtInApp => true;
+
+  @override
+  void abbrechen() {
+    final l = _laufend;
+    if (l != null && !l.isCompleted) l.completeError(AnmeldeFehler('Anmeldung abgebrochen.'));
+  }
 
   Future<Map<String, dynamic>> _entdecken() async {
     if (_discovery != null) return _discovery!;
@@ -153,12 +185,14 @@ class AppAnmeldung implements Anmeldung {
     final verifier = _b64url(_zufall(32));
     final state = _b64url(_zufall(16));
     final challenge = _b64url(sha256.convert(ascii.encode(verifier)).bytes);
-    final merken = <String, dynamic>{'v': verifier, 's': state, 'n': ?nonce, 'a': ?auftrag};
+    abbrechen(); // eine ältere, noch wartende Anmeldung
+    final adresse = await rueckweg.vorbereiten();
+    final merken = <String, dynamic>{'v': verifier, 's': state, 'r': adresse, 'n': ?nonce, 'a': ?auftrag};
     await ablage.schreiben(_auftragSchluessel, jsonEncode(merken));
     final ziel = Uri.parse(d['authorization_endpoint'] as String).replace(queryParameters: {
       'response_type': 'code',
       'client_id': e.clientId,
-      'redirect_uri': ruecksprung,
+      'redirect_uri': adresse,
       'scope': e.scopes,
       'state': state,
       'code_challenge': challenge,
@@ -166,7 +200,7 @@ class AppAnmeldung implements Anmeldung {
       'nonce': ?nonce,
       if (frisch) ...{'prompt': 'login', 'max_age': '0'} else if (maxAlter != null) 'max_age': '$maxAlter',
     });
-    final antwort = Completer<Uri>();
+    final antwort = _laufend = Completer<Uri>();
     final abo = rueckweg.rueckkehr.listen((u) {
       final uri = Uri.tryParse(u);
       if (uri != null && !antwort.isCompleted) antwort.complete(uri);
@@ -186,6 +220,8 @@ class AppAnmeldung implements Anmeldung {
     } finally {
       await abo.cancel();
       zurueck?.dispose();
+      if (identical(_laufend, antwort)) _laufend = null;
+      await rueckweg.beenden();
       await ablage.loeschen(_auftragSchluessel);
     }
   }
@@ -199,7 +235,7 @@ class AppAnmeldung implements Anmeldung {
     final ok = await _token({
       'grant_type': 'authorization_code',
       'code': q['code']!,
-      'redirect_uri': ruecksprung,
+      'redirect_uri': m['r'] as String? ?? ruecksprung,
       'client_id': e.clientId,
       'code_verifier': m['v'] as String,
     }, frisch: m['a'] as String?);

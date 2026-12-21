@@ -3,8 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
 
 import '../app_info.dart';
+import '../dienste/desktop_umgebung.dart';
 import '../dienste/geraet_kanal.dart';
 import '../dienste/passkey.dart';
+import '../dienste/schnellsuche.dart';
 import '../dienste/tresor_dienst.dart';
 import '../werkzeuge.dart';
 import 'code_pdf.dart';
@@ -18,17 +20,34 @@ final ValueNotifier<int> sperrMinuten = ValueNotifier(5);
 /// 0 = sofort; Standard 5). Gemerkt.
 final ValueNotifier<int> hintergrundMinuten = ValueNotifier(5);
 
-/// App: gemerkte Sperrzeiten laden und Änderungen merken.
+/// App: gemerkte Sperrzeiten laden und Änderungen merken (Android über den
+/// Kanal, Computer in der Datei der App-Einstellungen von rosenweg_basis).
 Future<void> sperrEinstellungenLaden() async {
   final k = GeraetKanal.android;
-  if (k == null) return;
-  Future<void> verbinden(ValueNotifier<int> n, String schluessel) async {
-    n.value = int.tryParse(await k.wert(schluessel) ?? '') ?? n.value;
-    n.addListener(() => k.wertSetzen(schluessel, '${n.value}'));
-  }
+  if (k != null) {
+    Future<void> verbinden(ValueNotifier<int> n, String schluessel) async {
+      n.value = int.tryParse(await k.wert(schluessel) ?? '') ?? n.value;
+      n.addListener(() => k.wertSetzen(schluessel, '${n.value}'));
+    }
 
-  await verbinden(sperrMinuten, 'sperrMinuten');
-  await verbinden(hintergrundMinuten, 'hintergrundMinuten');
+    await verbinden(sperrMinuten, 'sperrMinuten');
+    await verbinden(hintergrundMinuten, 'hintergrundMinuten');
+    return;
+  }
+  if (DesktopUmgebung.aktuell == null) return;
+  try {
+    final a = await AppSpeicher.app();
+    Future<void> verbinden(ValueNotifier<int> n, String schluessel) async {
+      final w = await a.lesen(schluessel);
+      if (w is int) n.value = w;
+      n.addListener(() => a.schreiben(schluessel, n.value));
+    }
+
+    await verbinden(sperrMinuten, 'sperrMinuten');
+    await verbinden(hintergrundMinuten, 'hintergrundMinuten');
+  } catch (_) {
+    // ohne Ablage: Standardwerte bis zum Programmende
+  }
 }
 
 Future<void> passkeyEinrichten(BuildContext context, TresorDienst d) async {
@@ -52,8 +71,8 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
           titel: 'Geräte und Passkeys',
           symbol: Icons.devices,
           erklaerung: 'Damit öffnest du deinen Tresor. Geräte mit «Rosenweg-Konto» entsperren nach einer frischen '
-              'Anmeldung bei authentik, Handys mit «App» mit ihrer Bildschirmsperre. Entferne Geräte, die du nicht mehr hast: '
-              'Sie lassen sich danach nicht mehr entsperren.',
+              'Anmeldung bei authentik, Handys und Computer mit «App» mit der Abfrage des Systems (Bildschirmsperre, '
+              'Touch ID, Windows Hello). Entferne Geräte, die du nicht mehr hast: Sie lassen sich danach nicht mehr entsperren.',
           zeilen: [
             for (final g in d.geraete)
               ListTile(
@@ -61,6 +80,7 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
                 leading: Icon(switch (g['art']) {
                   'passkey' => Icons.fingerprint,
                   'konto' => Icons.computer,
+                  _ when g['id'] == d.diesesGeraet && d.worte.computer => Icons.computer,
                   _ => Icons.smartphone,
                 }),
                 title: Text([
@@ -71,7 +91,7 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
                   switch (g['art']) {
                     'passkey' => 'Passkey',
                     'konto' => 'Rosenweg-Konto',
-                    _ => 'App (Bildschirmsperre)',
+                    _ => 'App (Gerätesperre)',
                   },
                   'zuletzt benutzt ${datumZeit(DateTime.parse(g['zuletztGesehen'] as String).toLocal())}',
                 ].join(' · ')),
@@ -82,8 +102,8 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
                     final text = switch (g['art']) {
                       'konto' => 'Auf diesem Gerät lässt sich der Tresor danach nicht mehr mit dem Rosenweg-Konto entsperren '
                           '(der Server löscht seine Hälfte des Schlüssels).',
-                      'app' => 'Dieses Handy lässt sich danach nicht mehr mit der Bildschirmsperre entsperren (der Server '
-                          'löscht den Umschlag, den nur der Schlüssel des Handys öffnet).',
+                      'app' => 'Dieses Gerät lässt sich danach nicht mehr mit seiner Gerätesperre entsperren (der Server '
+                          'löscht den Umschlag, den nur der Schlüssel des Geräts öffnet).',
                       _ => 'Mit diesem Passkey bzw. Gerät lässt sich der Tresor danach nicht mehr öffnen.',
                     };
                     if (!await frage(context, 'Entfernen?', text, ja: 'Entfernen', gefaehrlich: true)) {
@@ -98,22 +118,32 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
                 ),
               ),
             if (d.appSchluessel != null && !d.appSperreVorhanden)
-              const ListTile(
-                key: Key('keine-bildschirmsperre'),
-                leading: Icon(Icons.lock_open),
-                title: Text('Dieses Handy hat keine Bildschirmsperre'),
-                subtitle: Text('Richte in den Einstellungen des Handys eine PIN, ein Muster oder einen Fingerabdruck ein. '
-                    'Dann entsperrst du hier mit der Bildschirmsperre statt mit dem Wiederherstellungscode.'),
+              ListTile(
+                key: const Key('keine-bildschirmsperre'),
+                leading: const Icon(Icons.lock_open),
+                title: Text(d.worte.computer ? '${d.worte.sperre} ist hier nicht eingerichtet' : 'Dieses Handy hat keine Bildschirmsperre'),
+                subtitle: Text(d.worte.computer
+                    ? 'Richte in den Einstellungen des Systems ${d.worte.sperre} ein. Dann entsperrst du hier '
+                        '${d.worte.mitSperre} statt mit dem Wiederherstellungscode.'
+                    : 'Richte in den Einstellungen des Handys eine PIN, ein Muster oder einen Fingerabdruck ein. '
+                        'Dann entsperrst du hier mit der Bildschirmsperre statt mit dem Wiederherstellungscode.'),
+              ),
+            if (d.geraetHinweis != null)
+              ListTile(
+                key: const Key('geraet-hinweis'),
+                leading: const Icon(Icons.info_outline),
+                title: const Text('Dieser Computer merkt sich nichts'),
+                subtitle: Text(d.geraetHinweis!),
               ),
             if (d.geraetEinrichtbar)
               SwitchListTile(
                 key: const Key('geraet-persoenlich'),
                 secondary: const Icon(Icons.person_outline),
-                title: Text(d.appSchluessel != null ? 'Das ist mein persönliches Handy' : 'Das ist mein persönliches Gerät'),
-                subtitle: Text(d.appSchluessel != null
+                title: Text('Das ist mein ${d.worte.persoenlich}'),
+                subtitle: Text(d.appSchluessel != null && !d.worte.computer
                     ? 'Dann entsperrst du hier mit der Bildschirmsperre (Fingerabdruck, Gesicht oder PIN). Auf geteilten '
                         'Handys ausschalten: Die App legt dann hier nichts ab.'
-                    : 'Dann entsperrst du in diesem Browser mit deinem Rosenweg-Konto. Auf geteilten '
+                    : 'Dann entsperrst du ${d.worte.hier} ${d.worte.mitSperre}. Auf geteilten '
                         'oder fremden Geräten ausschalten: Die App legt dann hier nichts ab.'),
                 value: d.diesesGeraet != null || d.persoenlichesGeraet == true,
                 onChanged: (an) async {
@@ -159,17 +189,29 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
                 'Autofill-Dienste → «Autofill mit einem anderen Dienst».',
             zeilen: [AutofillEinstellung(kanal: k, appEntsperren: d.diesesGeraet != null)],
           ),
+        if (schnellsucheKuerzel case final k?)
+          EinstellungsAbschnitt(
+            titel: 'Schnellsuche',
+            symbol: Icons.manage_search,
+            erklaerung: 'Ein Tastenkürzel holt Rosenweg Passwort aus jedem Programm nach vorne, mit einer Suche über alle '
+                'Tresore. Enter kopiert das Passwort (nach 30 Sekunden wird die Zwischenablage geleert), dann zurück ins '
+                'Programm und einfügen. In der App öffnet ${DesktopUmgebung.aktuell?.system == DesktopSystem.macos ? '⌘K' : 'Strg+K'} '
+                'die Schnellsuche. Ausfüllen in anderen Programmen gibt es auf dem Computer nicht.',
+            zeilen: [SchnellsucheEinstellung(kuerzel: k)],
+          ),
         EinstellungsAbschnitt(
           titel: 'Sicherheit',
           symbol: Icons.lock_clock_outlined,
           zeilen: [
-            if (GeraetKanal.android != null)
+            if (GeraetKanal.android != null || DesktopUmgebung.aktuell != null)
               ValueListenableBuilder(
                 valueListenable: hintergrundMinuten,
                 builder: (_, m, _) => EinstellungsAuswahl<int>(
                   key: const Key('hintergrund-sperre'),
-                  titel: 'Im Hintergrund sperren',
-                  untertitel: 'So lange darf die App im Hintergrund sein, dann ist der Tresor wieder gesperrt.',
+                  titel: DesktopUmgebung.aktuell != null ? 'Minimiert sperren' : 'Im Hintergrund sperren',
+                  untertitel: DesktopUmgebung.aktuell != null
+                      ? 'So lange darf das Fenster minimiert sein, dann ist der Tresor wieder gesperrt.'
+                      : 'So lange darf die App im Hintergrund sein, dann ist der Tresor wieder gesperrt.',
                   wert: m,
                   optionen: const {0: 'sofort', 1: 'nach 1 Minute', 5: 'nach 5 Minuten', 15: 'nach 15 Minuten', 30: 'nach 30 Minuten'},
                   onChanged: (v) => hintergrundMinuten.value = v,
@@ -357,4 +399,37 @@ class _AutofillEinstellungState extends State<AutofillEinstellung> {
         ),
     ]);
   }
+}
+
+/// Schalter für das Tastenkürzel der Schnellsuche (Computer).
+class SchnellsucheEinstellung extends StatelessWidget {
+  const SchnellsucheEinstellung({super.key, required this.kuerzel});
+  final SchnellsucheKuerzel kuerzel;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: kuerzel,
+    builder: (context, _) {
+      final mac = DesktopUmgebung.aktuell?.system == DesktopSystem.macos;
+      return Column(children: [
+        SwitchListTile(
+          key: const Key('schnellsuche-schalter'),
+          secondary: const Icon(Icons.keyboard),
+          title: Text('Tastenkürzel ${kuerzelText(mac: mac)}'),
+          subtitle: Text(switch (kuerzel.stand) {
+            KuerzelStand.aktiv => 'Aktiv: holt die Schnellsuche aus jedem Programm.',
+            KuerzelStand.aus => 'Aus.',
+            KuerzelStand.nichtMoeglich => 'Geht hier nicht.',
+          }),
+          value: kuerzel.gewuenscht && kuerzel.stand != KuerzelStand.nichtMoeglich,
+          onChanged: kuerzel.wayland ? null : (an) => kuerzel.setzen(an),
+        ),
+        if (kuerzel.hinweis != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Hinweis(kuerzel.hinweis!, key: const Key('schnellsuche-hinweis')),
+          ),
+      ]);
+    },
+  );
 }

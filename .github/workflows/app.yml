@@ -1,23 +1,30 @@
-# Bau und Release der Android-App (app/) - die Arbeit macht der wiederverwendbare
-# Workflow in rosenweg-basis (.github/workflows/app.yml, dort die Einzelheiten).
-# Muster wie rosenweg-salz/rosenweg-zutritt, aber nur Android (ordner: app,
-# plattformen: android). Die Web-Fassung baut weiterhin pruefen.yml/image.yml
-# (Docker-Image mit Server und Web-App).
+# Bau und Release der App (app/) fuer Android, Linux, Windows und macOS - die
+# Arbeit macht der wiederverwendbare Workflow in rosenweg-basis
+# (.github/workflows/app.yml, dort die Einzelheiten). Muster wie rosenweg-salz,
+# aber ohne iOS und ohne Stations-Paket (keine Web-Seite der Stationen, die die
+# App ersetzt; auf Stationen merkt sich die App nichts, docs/sicherheit.md).
+# Die Web-Fassung baut weiterhin pruefen.yml/image.yml (Docker-Image mit Server
+# und Web-App).
 #
-# Gebaut wird nur, wenn sich der Client unter app/ geaendert hat (lib/, assets/,
-# pubspec.*, android/); Server, Krypto-Paket und Doku loesen hier nichts aus
-# (dafuer pruefen.yml). workflow_dispatch baut immer.
+# Gebaut werden nur die Plattformen, deren Client sich unter app/ geaendert hat
+# (lib/, assets/, pubspec.* = alle; android/, linux/, windows/, macos/ = je
+# eine); Server, Krypto-Paket und Doku loesen hier nichts aus (dafuer
+# pruefen.yml). workflow_dispatch baut immer.
 #
-#   Pull Request          APK mit Debug-Signatur (analyze, test)
+#   Pull Request          Linux (analyze, test, .deb), Android (APK, Debug-
+#                         Signatur) und Windows (Installer); macOS NICHT
 #   Merge auf main        dasselbe; ist die Version in app/pubspec.yaml NEU (Tag
 #                         vx.y.z gibt es noch nicht): GitHub-Release vx.y.z mit
-#                         der signierten APK, dann /apps (apps.yml)
+#                         Linux und Android; Windows und macOS kommen dazu,
+#                         sobald sie durch sind, dann /apps (apps.yml)
+#   von Hand              macOS nur mit Eingabe "mac" (true), ohne Release
 #
 # Runner: nur von GitHub gehostete (oeffentliches Repo).
 #
 # Secrets: die Org-Secrets ANDROID_KEYSTORE_BASE64/-PASSWORD und
-# ANDROID_KEY_ALIAS/-PASSWORD (fuer dieses Repo freigeben). Weitergereicht
-# werden sie nur bei Push auf main, nie bei einem Pull Request.
+# ANDROID_KEY_ALIAS/-PASSWORD (fuer dieses Repo freigeben), optional
+# MACOS_*/NOTAR_* (Developer ID) und WINDOWS_ZERTIFIKAT_* (Code-Signing).
+# Weitergereicht werden sie nur bei Push auf main, nie bei einem Pull Request.
 name: App
 
 on:
@@ -28,6 +35,10 @@ on:
     inputs:
       veroeffentlichen:
         description: Release anlegen (nur der Runner-Waechter startet so, Zweig main)
+        type: boolean
+        default: false
+      mac:
+        description: macOS auch ohne Release bauen
         type: boolean
         default: false
       alle_bauen:
@@ -56,8 +67,9 @@ jobs:
       paket: ch.rosenweg4303.passwort
       titel: Rosenweg Passwort
       ordner: app
-      plattformen: android
+      plattformen: android linux windows macos
       veroeffentlichen: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) }}
+      mac: ${{ github.event_name == 'workflow_dispatch' && inputs.mac }}
       alle_bauen: ${{ github.event_name == 'workflow_dispatch' && inputs.alle_bauen }}
     # nur bei Push auf main; bei pull_request leer (Debug-Signatur)
     secrets:
@@ -65,6 +77,13 @@ jobs:
       ANDROID_KEYSTORE_PASSWORD: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
       ANDROID_KEY_ALIAS: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) && secrets.ANDROID_KEY_ALIAS || '' }}
       ANDROID_KEY_PASSWORD: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) && secrets.ANDROID_KEY_PASSWORD || '' }}
+      MACOS_ZERTIFIKAT_P12: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) && secrets.MACOS_ZERTIFIKAT_P12 || '' }}
+      MACOS_ZERTIFIKAT_PASSWORT: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) && secrets.MACOS_ZERTIFIKAT_PASSWORT || '' }}
+      NOTAR_KEY_P8: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) && secrets.NOTAR_KEY_P8 || '' }}
+      NOTAR_KEY_ID: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) && secrets.NOTAR_KEY_ID || '' }}
+      NOTAR_ISSUER: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) && secrets.NOTAR_ISSUER || '' }}
+      WINDOWS_ZERTIFIKAT_PFX: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) && secrets.WINDOWS_ZERTIFIKAT_PFX || '' }}
+      WINDOWS_ZERTIFIKAT_PASSWORT: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) && secrets.WINDOWS_ZERTIFIKAT_PASSWORT || '' }}
       # GitHub App "Rosenweg Pakete": Runner-Liste (Job wahl, immer)
       PAKETE_APP_ID: ${{ secrets.PAKETE_APP_ID }}
       PAKETE_APP_KEY: ${{ secrets.PAKETE_APP_KEY }}

@@ -1,27 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import 'dart:async';
-
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:passwort_krypto/passwort_krypto.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
 
 import 'dienste/geraet_kanal.dart';
+import 'dienste/schnellsuche.dart';
 
-Timer? _ablageLeeren;
+/// Zwischenablage von Flutter (Browser, Computer).
+class _SystemAblage implements Zwischenablage {
+  @override
+  Future<String?> lesen() async => (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+  @override
+  Future<void> schreiben(String text) => Clipboard.setData(ClipboardData(text: text));
+}
 
-/// In die Zwischenablage; nach 30 Sekunden wird sie wieder geleert. In der
+/// Leert nach 30 s. Auf dem Computer nur, wenn noch das Kopierte drin ist; im
+/// Browser liesse sich die Zwischenablage nicht ohne Rückfrage lesen.
+final _ablage = AblageMitFrist(_SystemAblage(), pruefen: !kIsWeb);
+
+/// Text in die Zwischenablage; nach 30 Sekunden wird sie wieder geleert. In der
 /// App (Android) als sensibel markiert (keine Vorschau) und von Android selbst
 /// geleert, auch wenn die App dann im Hintergrund schläft.
-Future<void> kopieren(BuildContext context, String text, String was) async {
+Future<void> textKopieren(String text) async {
   final kanal = GeraetKanal.android;
   if (kanal != null) {
     await kanal.kopieren(text, sekunden: 30);
   } else {
-    await Clipboard.setData(ClipboardData(text: text));
-    _ablageLeeren?.cancel();
-    _ablageLeeren = Timer(const Duration(seconds: 30), () => Clipboard.setData(const ClipboardData(text: '')));
+    await _ablage.kopieren(text);
   }
+}
+
+/// Wie [textKopieren], mit Meldung.
+Future<void> kopieren(BuildContext context, String text, String was) async {
+  await textKopieren(text);
   if (context.mounted) zeigeMeldung(context, '$was kopiert – wird nach 30 Sekunden gelöscht.');
 }
 

@@ -50,3 +50,8 @@ app.*.map.json
 /build
 # lokal und in pruefen.yml/Dockerfile: ../krypto statt der Git-Revision (README, «Entwickeln»)
 /pubspec_overrides.yaml
+
+# Debian-Paket (linux/paket/bauen.sh) und CI-Ausgabe
+/linux/paket/arbeit/
+/linux/paket/out/
+/ausgabe/

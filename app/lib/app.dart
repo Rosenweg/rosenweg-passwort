@@ -6,17 +6,24 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
 
+import 'dienste/desktop_umgebung.dart';
+import 'dienste/fenster.dart';
 import 'dienste/geraet_kanal.dart';
+import 'dienste/schnellsuche.dart';
 import 'dienste/tresor_dienst.dart';
 import 'seiten/anmelden_seite.dart';
 import 'seiten/einrichten_seite.dart';
 import 'seiten/einstellungen.dart';
 import 'seiten/entsperren_seite.dart';
+import 'seiten/schnellsuche_dialog.dart';
 import 'seiten/tresor_seite.dart';
 
 class PasswortApp extends StatelessWidget {
-  const PasswortApp({super.key, required this.dienst});
+  const PasswortApp({super.key, required this.dienst, this.aktualisierung});
   final TresorDienst dienst;
+
+  /// Computer: Updater aus rosenweg_basis (Leiste oben bei neuer Fassung).
+  final RosenwegAktualisierung? aktualisierung;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -27,6 +34,7 @@ class PasswortApp extends StatelessWidget {
     locale: const Locale('de', 'CH'),
     supportedLocales: const [Locale('de', 'CH'), Locale('de')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    builder: aktualisierung == null ? null : (_, kind) => AktualisierungsLeiste(aktualisierung: aktualisierung!, child: kind!),
     home: Huelle(dienst: dienst),
   );
 }
@@ -37,8 +45,10 @@ bool hintergrundAbgelaufen(DateTime? weg, DateTime jetzt, int minuten) =>
     weg != null && !jetzt.difference(weg).isNegative && jetzt.difference(weg) >= Duration(minutes: minuten);
 
 /// Zeigt je nach Phase die passende Seite und sperrt nach Untätigkeit. In der
-/// App zusätzlich: sperrt nach [hintergrundMinuten] im Hintergrund und
-/// verhindert Bildschirmfotos, solange der Tresor offen ist (FLAG_SECURE).
+/// App zusätzlich: sperrt nach [hintergrundMinuten] im Hintergrund (Computer:
+/// minimiert) und verhindert auf Android Bildschirmfotos, solange der Tresor
+/// offen ist (FLAG_SECURE). Computer: öffnet die Schnellsuche (Tastenkürzel,
+/// Strg+K), nach dem Entsperren, falls der Tresor gesperrt war.
 class Huelle extends StatefulWidget {
   const Huelle({super.key, required this.dienst, bool? mitHintergrundSperre})
       : mitHintergrundSperre = mitHintergrundSperre ?? !kIsWeb;
@@ -58,6 +68,10 @@ class _HuelleState extends State<Huelle> {
 
   /// App: seit wann im Hintergrund (null = sichtbar).
   DateTime? _weg;
+
+  /// Computer: Schnellsuche angefragt (Tastenkürzel), aber der Tresor war gesperrt.
+  DateTime? _sucheAngefragt;
+  bool _sucheOffen = false;
   Timer? _hintergrund;
   AppLifecycleListener? _leben;
 
@@ -72,7 +86,31 @@ class _HuelleState extends State<Huelle> {
     HardwareKeyboard.instance.addHandler(_taste);
     sperrMinuten.addListener(_bedient);
     if (widget.mitHintergrundSperre) _leben = AppLifecycleListener(onHide: _versteckt, onShow: _sichtbar);
+    schnellsucheAnfrage.addListener(_sucheVonAussen);
     _schutz(widget.dienst.phase);
+  }
+
+  /// Tastenkürzel für das ganze System: Fenster nach vorne, Schnellsuche (nach
+  /// dem Entsperren, wenn das innert 2 Minuten passiert).
+  void _sucheVonAussen() {
+    Fenster.nachVorne?.call();
+    _sucheAngefragt = DateTime.now();
+    _sucheWennMoeglich(vonAussen: true);
+  }
+
+  void _sucheWennMoeglich({bool vonAussen = false}) {
+    final a = _sucheAngefragt;
+    if (a == null || _sucheOffen || widget.dienst.phase != AppPhase.offen) return;
+    _sucheAngefragt = null;
+    if (DateTime.now().difference(a) > const Duration(minutes: 2)) return;
+    _sucheOffen = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        _sucheOffen = false;
+        return;
+      }
+      schnellsucheZeigen(context, widget.dienst, vonAussen: vonAussen).whenComplete(() => _sucheOffen = false);
+    });
   }
 
   /// In den Hintergrund: Zeit merken; «sofort» sperrt gleich, sonst ein Wecker
@@ -102,15 +140,22 @@ class _HuelleState extends State<Huelle> {
   }
 
   /// Entsperrt (und beim Einrichten, wenn der Code zu sehen ist): keine
-  /// Bildschirmfotos, keine Vorschau in «Zuletzt verwendet».
-  void _schutz(AppPhase p) =>
-      GeraetKanal.android?.bildschirmSchutz(p == AppPhase.offen || p == AppPhase.einrichten).catchError((Object _) {});
+  /// Bildschirmfotos, keine Vorschau in «Zuletzt verwendet» (Android), keine
+  /// Bildschirmfotos und -freigabe des Fensters (Windows, macOS).
+  void _schutz(AppPhase p) {
+    final an = p == AppPhase.offen || p == AppPhase.einrichten;
+    GeraetKanal.android?.bildschirmSchutz(an).catchError((Object _) {});
+    try {
+      Fenster.schutz?.call(an);
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
     widget.dienst.removeListener(_geaendert);
     HardwareKeyboard.instance.removeHandler(_taste);
     sperrMinuten.removeListener(_bedient);
+    schnellsucheAnfrage.removeListener(_sucheVonAussen);
     _sperre?.cancel();
     _freigaben?.cancel();
     _hintergrund?.cancel();
@@ -118,8 +163,16 @@ class _HuelleState extends State<Huelle> {
     super.dispose();
   }
 
-  bool _taste(KeyEvent _) {
+  bool _taste(KeyEvent e) {
     _bedient();
+    // Computer: Strg+K (macOS ⌘K) öffnet die Schnellsuche in der App.
+    final k = HardwareKeyboard.instance;
+    if (DesktopUmgebung.aktuell != null && e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.keyK &&
+        (k.isControlPressed || k.isMetaPressed) && widget.dienst.phase == AppPhase.offen && !_sucheOffen) {
+      _sucheAngefragt = DateTime.now();
+      _sucheWennMoeglich();
+      return true;
+    }
     return false;
   }
 
@@ -130,6 +183,7 @@ class _HuelleState extends State<Huelle> {
       Navigator.of(context).popUntil((r) => r.isFirst);
       _vorher = p;
       _schutz(p);
+      if (p == AppPhase.offen) _sucheWennMoeglich(vonAussen: true);
     }
     _bedient();
     setState(() {});

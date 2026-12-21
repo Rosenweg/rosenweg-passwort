@@ -37,15 +37,20 @@ class AnmeldenSeite extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Karte(titel: 'Rosenweg Passwort', kinder: [
-    Text('Passwörter und Zugänge sicher aufbewahren. Verschlüsselt wird ${dienst.appSchluessel != null ? 'auf deinem Handy' : 'in deinem Browser'} – '
+    Text('Passwörter und Zugänge sicher aufbewahren. Verschlüsselt wird ${dienst.worte.ort} – '
         'der Server sieht nie ein Passwort.', textAlign: TextAlign.center),
     const SizedBox(height: 24),
     if (dienst.fehler != null) ...[Hinweis(dienst.fehler!, art: HinweisArt.fehler), const SizedBox(height: 16)],
     FilledButton.icon(
       key: const Key('anmelden'),
-      onPressed: dienst.anmelden,
+      onPressed: dienst.anmeldungLaeuft ? null : dienst.anmelden,
       icon: const Icon(Icons.login),
       label: const Text('Mit Rosenweg-Konto anmelden'),
     ),
+    if (dienst.anmeldungLaeuft && dienst.anmeldung.bleibtInApp) ...[
+      const SizedBox(height: 16),
+      const Text('Melde dich im Browser bei authentik an. Danach geht es hier weiter.', textAlign: TextAlign.center),
+      TextButton(key: const Key('anmeldung-abbrechen'), onPressed: dienst.anmeldungAbbrechen, child: const Text('Abbrechen')),
+    ],
   ]);
 }

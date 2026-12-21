@@ -5,7 +5,8 @@
 #     && docker compose exec server ak apply_blueprint /blueprints/authentik-passwort.yaml'
 # ak apply_blueprint nimmt nur Pfade unter /blueprints an (sonst «Invalid blueprint path»).
 # Eingespielt am 12.12.2026 auf authentik 2026.5.3. Die zweite Redirect-URI (Android-App)
-# ist noch NICHT eingespielt (AUSROLLEN.md Abschnitt 11).
+# ist noch NICHT eingespielt (AUSROLLEN.md Abschnitt 11), die dritte (Desktop-App,
+# Regex) auch nicht (Abschnitt 13).
 version: 1
 metadata:
   name: Rosenweg Passwort
@@ -31,7 +32,12 @@ entries:
         # Android-App (Etappe 3a): Rücksprung in die App, eigenes Schema (AUSROLLEN.md Abschnitt 11)
         - matching_mode: strict
           url: ch.rosenweg4303.passwort.oidc:/anmeldung
-      signing_key: !Find [authentik_crypto.certificatekeypair, [name, rosenweg-signing]  # wie die übrigen Rosenweg-Provider]
+        # Desktop-App (Etappe 3c): Rücksprung über 127.0.0.1 mit freiem Port (RFC 8252,
+        # AUSROLLEN.md Abschnitt 13)
+        - matching_mode: regex
+          url: ^http://127\.0\.0\.1:[0-9]+/anmeldung$
+      # wie die übrigen Rosenweg-Provider (der Kommentar stand früher in der Klammer: ungültiges YAML)
+      signing_key: !Find [authentik_crypto.certificatekeypair, [name, rosenweg-signing]]
       issuer_mode: per_provider
       sub_mode: hashed_user_id
       include_claims_in_id_token: true

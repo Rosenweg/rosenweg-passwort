@@ -1,11 +1,11 @@
 {
-  "_hinweis": "Eintrag fuer das App-Register (Rosenweg/Website apps-register.json, Abschnitt 'apps', Schluessel = 'app'). Erst damit nimmt die Anlage Releases dieses Repos an. Logo: app/assets/logo/rosenweg-passwort-192.png nach www img/apps/rosenweg-passwort.png. Nur Android (app/); die Web-Fassung laeuft unter https://passwort.rosenweg4303.ch.",
+  "_hinweis": "Eintrag fuer das App-Register (Rosenweg/Website apps-register.json, Abschnitt 'apps', Schluessel = 'app'). Erst damit nimmt die Anlage Releases dieses Repos an. Logo: app/assets/logo/rosenweg-passwort-192.png nach www img/apps/rosenweg-passwort.png. Android, Linux (.deb), Windows und macOS (app/); die Web-Fassung laeuft unter https://passwort.rosenweg4303.ch.",
   "app": "passwort",
   "name": "Rosenweg Passwort",
   "repo": "Rosenweg/rosenweg-passwort",
   "paket": "ch.rosenweg4303.passwort",
   "logo": "/img/apps/rosenweg-passwort.png",
   "reihenfolge": 100,
-  "text": "Passwortmanager mit persönlichen und gemeinsamen Tresoren (Zero-Knowledge). Auf dem Handy mit Fingerabdruck, Gesicht oder Handy-PIN entsperren.",
+  "text": "Passwortmanager mit persönlichen und gemeinsamen Tresoren (Zero-Knowledge). Auf dem Handy mit Fingerabdruck, Gesicht oder Handy-PIN entsperren, auf dem Mac mit Touch ID, unter Windows mit Windows Hello; Schnellsuche per Tastenkürzel.",
   "fuer": "Für alle Bewohnerinnen und Bewohner."
 }
