@@ -76,6 +76,12 @@
                 android:name="android.autofill"
                 android:resource="@xml/autofill_dienst" />
         </service>
+        <!-- Signale im Hintergrund (PasswortZustellung.kt): bei jedem Prozessstart (auch nach
+             dem Neustart) die Zustellung einrichten, falls die App sie eingeschaltet hat. -->
+        <provider
+            android:name=".PasswortZustellungStart"
+            android:authorities="${applicationId}.passwortzustellung"
+            android:exported="false" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

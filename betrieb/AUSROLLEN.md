@@ -569,6 +569,78 @@ Prüfen je System:
    Fenster schwarz.
 6. Minimieren, 5 min warten → gesperrt.
 
+## 14. Signale (Etappe 3d, App 0.4.0)
+
+Änderungen gehen sofort an alle Geräte: Web und Desktop über einen Strom
+(Server-Sent Events, braucht nichts Neues), Android im Hintergrund über FCM und
+ohne FCM über den Rosenweg-Broker (MQTT). **Ohne die Zugänge unten läuft alles
+weiter**: der Strom geht immer, Android bekommt dann nur bei offener App
+Signale. Beim Start loggt der Server `Signale: Strom an, FCM an|aus, MQTT an|aus`.
+
+**Nichts davon ist angelegt** – alles hier ist von Hand einzurichten.
+
+1. **Migration 005** (`005_signale.sql`: Spalten `geraet.zustell_thema`,
+   `geraet.zustellung_gemeldet`, `konto.admin`, Trigger mit `NOTIFY
+   passwort_signal`) läuft beim Start. Vorher einen Dump ziehen (siehe unten).
+2. **Proxy (edge-traefik):** nichts Neues, solange keine Middleware puffert
+   oder komprimiert. Der Strom `GET /api/v1/signale` bleibt bis 30 min offen,
+   der Server sendet alle 25 s einen Ping und `X-Accel-Buffering: no`. Eine
+   `compress`-Middleware darf `text/event-stream` nicht einschliessen
+   (Traefik nimmt ihn von sich aus aus). Prüfen:
+   `curl -N "https://passwort.rosenweg4303.ch/api/v1/signale?karte=x"` → sofort
+   `401 nicht_angemeldet` (nicht hängen bleiben).
+3. **FCM (Android mit Google-Diensten):**
+   - Firebase-Projekt **`rosenweg-4303`** (gemeinsames Projekt laut Website
+     `docs/push-fcm.md`): Android-Apps `ch.rosenweg4303.passwort` und
+     `ch.rosenweg4303.passwort.debug` eintragen, dann
+     `firebase apps:sdkconfig ANDROID <appId> --project rosenweg-4303 > app/android/app/google-services.json`
+     und ins Repo committen (nur öffentliche Client-Angaben, wie Messenger und
+     Uhr). Ohne die Datei baut die App trotzdem, Firebase startet dann nicht.
+   - Schlüssel eines Dienstkontos mit der Rolle *Firebase Cloud Messaging API
+     Admin* (`roles/firebasecloudmessaging.admin`) im selben Projekt – derselbe
+     wie die Website (`/run/secrets/fcm/rosenweg-4303.json`, Geheimnisse in
+     CT 128) oder besser ein eigener. Datei nach
+     `/opt/rosenweg-passwort/geheim/fcm.json` (Modus 0640, Gruppe des
+     Containers bzw. 0644 im LXC ohne andere Benutzer) und in `.env`:
+     `FCM_SCHLUESSEL=/run/secrets/fcm.json` (compose.yml bindet `./geheim`
+     nur lesend ein).
+4. **MQTT (Android ohne Google-Dienste):**
+   - Broker-Dienstkonto in der Website anlegen (MQTT-Verwaltung, `POST
+     /api/mqtt/service-users`, technik): Benutzer `passwort-zustellung`,
+     `can_write: true`, `topic_filter: zustellung/+/ch.rosenweg4303.passwort`,
+     Beschreibung «Rosenweg Passwort: Signale an Android». Das Passwort wird nur
+     einmal angezeigt.
+   - In `.env`: `ZUSTELLUNG_MQTT_URL=wss://mqtt.rosenweg4303.ch/mqtt` (oder die
+     interne Adresse des Brokers, CT 105, falls der LXC die öffentliche nicht
+     erreicht), `ZUSTELLUNG_MQTT_BENUTZER=passwort-zustellung`,
+     `ZUSTELLUNG_MQTT_PASSWORT=<Passwort>`.
+   - Die Handys holen den Lesezugang selbst bei der Website (`POST
+     /api/me/zustellung {app: "ch.rosenweg4303.passwort"}`); dafür braucht es
+     auf dem Handy die Rosenweg-Anmeldung (Begleit-App «Rosenweg Anmeldung»).
+     Die Website gibt jeder App ihr Thema `zustellung/<uid>/<paket>` ohne
+     Freischaltung je App.
+5. **Play-Konsole** (erst beim Play-Store, 3e): Erklärung für den
+   Vordergrund-Dienst `specialUse` (`ZustellungDienst` aus commons-rosenweg;
+   Vorlage clock-rosenweg `docs/play-richtlinien.md`) und Angabe «FCM» im
+   Datensicherheits-Formular (`docs/datenschutz.md`).
+6. **Optional:** `SIGNALE_JE_KONTO` (Standard 10 offene Ströme je Konto).
+
+Prüfen:
+
+1. `GET /api/v1/konfiguration` → `signale: {strom: true, fcm: true, mqtt: true}`.
+2. Web in zwei Browsern mit demselben Konto offen: in A einen Eintrag ändern →
+   B zeigt ihn nach unter einer Sekunde (ohne Neuladen). Gruppentresor mit
+   einer zweiten Person: Eintrag in A → B sieht ihn sofort.
+3. Neues Gerät *Freigabe anfragen* → das offene Gerät zeigt die Anfrage
+   sofort (nicht erst nach 10 s).
+4. Android (Gerät mit Geräteschlüssel, App geschlossen): im Web eine Freigabe
+   anfragen → Meldung «Neues Gerät wartet auf Freigabe»; nach dem Ablehnen
+   verschwindet sie. `adb shell dumpsys activity service
+   ch.rosenweg4303.zustellung` zeigt bei Handys ohne Google-Dienste den Dienst
+   «Eigene Verbindung».
+5. Datenbank: `SELECT art, fcm_token IS NOT NULL, zustell_thema FROM geraet;`
+   → beim Android-Gerät Token und/oder Thema.
+
 ## Update / Zurückrollen
 
 ```bash

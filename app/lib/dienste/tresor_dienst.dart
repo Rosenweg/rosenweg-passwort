@@ -19,6 +19,8 @@ import 'gruppen.dart';
 import 'konto.dart';
 import 'geraet_worte.dart';
 import 'passkey.dart';
+import 'push.dart';
+import 'signale.dart';
 
 enum AppPhase { laden, abgemeldet, einrichten, gesperrt, offen, fehler }
 
@@ -69,8 +71,26 @@ class TresorDienst extends ChangeNotifier {
     this.nurAutofill = false,
     GeraetWorte? worte,
     this.geraetHinweis,
+    this.signale,
+    this.push,
   }) : geraeteSchluessel = geraeteSchluessel ?? GeraeteSchluessel(),
-       _worte = worte; // ignore: prefer_initializing_formals
+       _worte = worte { // ignore: prefer_initializing_formals
+    signale?.signale.listen(signalEmpfangen);
+    signale?.addListener(notifyListeners);
+  }
+
+  /// Signale vom Server (Strom, solange die App läuft); null = nur Abfrage.
+  final SignalVerbindung? signale;
+
+  /// Android: FCM bzw. eigene MQTT-Verbindung für Signale im Hintergrund.
+  final PushZustellung? push;
+
+  /// Ist der Signal-Strom verbunden? Dann fragt die App seltener selbst nach.
+  bool get signaleLive => signale?.live ?? false;
+
+  /// Zählt Signale zu Freigaben: Seiten, die auf eine Freigabe warten, sehen
+  /// sofort nach (statt erst beim nächsten Abfragen).
+  final freigabeSignal = ValueNotifier<int>(0);
 
   final Krypto krypto;
   final PasswortApi api;
@@ -261,6 +281,14 @@ class TresorDienst extends ChangeNotifier {
   void _setze(AppPhase p, {String? f}) {
     phase = p;
     fehler = f;
+    // Signale nur mit eingerichtetem Konto (gesperrt: Freigaben; offen: alles).
+    if (!nurAutofill) {
+      if (p == AppPhase.gesperrt || p == AppPhase.offen) {
+        signale?.starten();
+      } else if (p != AppPhase.laden) {
+        signale?.stoppen();
+      }
+    }
     notifyListeners();
   }
 
@@ -941,6 +969,7 @@ class TresorDienst extends ChangeNotifier {
   }
 
   void abmelden() {
+    unawaited(push?.ausschalten().catchError((Object _) {}));
     sperren();
     anmeldung.abmelden();
     _kontoDaten = null;
@@ -965,6 +994,76 @@ class TresorDienst extends ChangeNotifier {
     await _huelleSicherstellen();
     unawaited(freigabenLaden().catchError((_) {}));
     unawaited(gruppenPflegen());
+    unawaited(_pushEinschalten());
+  }
+
+  /// Android mit Geräteschlüssel: Signale auch im Hintergrund (FCM, sonst MQTT).
+  /// Ohne Geräteeintrag (nur Code/Freigabe) gibt es keinen Ort für das Token.
+  Future<void> _pushEinschalten() async {
+    final p = push;
+    final g = diesesGeraet;
+    if (p == null || appSchluessel == null || g == null || kontoId == null) return;
+    try {
+      await p.einschalten(kontoId: kontoId!, geraetId: g);
+    } catch (_) {
+      // Ohne Push bleibt der Strom (offen) und die Abfrage.
+    }
+  }
+
+  // ───────────────────────── Signale ─────────────────────────
+
+  final _signalWarteschlange = <Signal>[];
+  Future<void>? _signalLauf;
+
+  /// Signal vom Server (Strom) oder von Android (Push, App offen). Signale an
+  /// ein anderes Konto verwirft die App. Mehrere kurz hintereinander werden
+  /// nacheinander und zusammengefasst abgearbeitet.
+  Future<void> signalEmpfangen(Signal s) {
+    if (s.konto != null && kontoId != null && s.konto != kontoId) return Future.value();
+    _signalWarteschlange.add(s);
+    return _signalLauf ??= _signaleAbarbeiten().whenComplete(() => _signalLauf = null);
+  }
+
+  Future<void> _signaleAbarbeiten() async {
+    while (_signalWarteschlange.isNotEmpty) {
+      final liste = [..._signalWarteschlange];
+      _signalWarteschlange.clear();
+      try {
+        await _signaleAnwenden(liste);
+      } catch (_) {
+        // Netz weg o. ä.: die regelmässige Abfrage holt es nach.
+      }
+    }
+  }
+
+  Future<void> _signaleAnwenden(List<Signal> liste) async {
+    final arten = {for (final s in liste) s.art};
+    if (arten.contains('freigabe') || arten.contains(Signal.neu)) {
+      freigabeSignal.value++;
+      if (phase == AppPhase.offen) await freigabenLaden();
+    }
+    if (phase != AppPhase.offen || _konto == null) return;
+    if (arten.contains('bestaetigung') && admin) {
+      await bestaetigungenLaden();
+      notifyListeners();
+    }
+    final alles = arten.contains(Signal.neu);
+    // Mitgliedschaft, Schlüssel, Name oder Zugang geändert: Liste neu, dann pflegen.
+    final tresorListe = alles ||
+        arten.contains('tresore') ||
+        liste.any((s) => s.art == 'tresor') ||
+        (arten.contains('bestaetigung') && !admin) ||
+        liste.any((s) => s.art == 'eintraege' && !tresore.any((t) => t.id == s.tresor));
+    if (tresorListe) await tresoreLaden();
+    // Einträge des angezeigten Tresors: nur, wenn der Server weiter ist (eigene
+    // Änderungen kennt die App schon).
+    final angezeigt = tresorId;
+    if (angezeigt != null &&
+        (alles ||
+            liste.any((s) => s.tresor == angezeigt && (s.art == 'tresor' || (s.art == 'eintraege' && (s.stand ?? 1 << 52) > _stand))))) {
+      await synchronisieren();
+    }
+    if (tresorListe) unawaited(gruppenPflegen());
   }
 
   /// Tresorliste vom Server holen und alle aktiven Tresore öffnen. Zugänge

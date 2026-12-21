@@ -40,6 +40,16 @@ function lesen(env = process.env) {
     kontoFrischSekunden: env.KONTO_FRISCH_S === undefined ? 600 : Number(env.KONTO_FRISCH_S),
     // Freigabe eines neuen Geräts durch ein offenes Gerät: so lange gilt eine Anfrage (Sekunden).
     freigabeSekunden: env.FREIGABE_ABLAUF_S === undefined ? 600 : Number(env.FREIGABE_ABLAUF_S),
+    // Signale an die Geräte (Etappe 3d). FCM: Dienstkonto-Schlüssel des gemeinsamen
+    // Firebase-Projekts (Datei, leer = aus). MQTT: Broker-Dienstkonto für den Rückfall
+    // der Android-App ohne FCM (leer = aus). Der Strom (SSE) braucht nichts.
+    fcmSchluessel: env.FCM_SCHLUESSEL || '',
+    zustellung: {
+      url: env.ZUSTELLUNG_MQTT_URL || '',
+      benutzer: env.ZUSTELLUNG_MQTT_BENUTZER || '',
+      passwort: env.ZUSTELLUNG_MQTT_PASSWORT || '',
+    },
+    signaleJeKonto: env.SIGNALE_JE_KONTO === undefined ? 10 : Number(env.SIGNALE_JE_KONTO),
   };
 }
 

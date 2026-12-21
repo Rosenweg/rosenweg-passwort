@@ -5,6 +5,7 @@
 // aber keine Signaturen – das machen die Server-Tests.
 import 'package:rosenweg_passwort/dienste/api.dart';
 import 'package:rosenweg_passwort/dienste/konto.dart';
+import 'package:rosenweg_passwort/dienste/signale.dart';
 
 class FakeServer {
   final konten = <String, Map<String, dynamic>>{}; // kontoId → Konto-JSON
@@ -38,6 +39,11 @@ class FakeServer {
 
   /// Freigaben: id → {konto, name, kommitment, zufall, boxPublic, versiegelt, erstellt, ablauf}
   final freigaben = <String, Map<String, dynamic>>{};
+
+  /// Signale (Etappe 3d): kennt der Server sie? Gemeldete Zustellungen je Gerät.
+  var signaleAn = true;
+  var karten = 0;
+  final zustellung = <String, Map<String, Object?>>{};
 
   void hinweisFuer(String kontoId, String tresorId, Map<String, Object?> details) =>
       (hinweise[kontoId] ??= []).add({'id': ++_hinweisId, 'tresorId': tresorId, 'art': 'passwoerter_aendern', 'details': details});
@@ -422,6 +428,24 @@ class FakeApi implements PasswortApi {
 
   @override
   Future<void> hinweisGesehen(int id) async => s.hinweise[_ich]?.removeWhere((h) => h['id'] == id);
+
+  @override
+  String get basis => 'https://passwort.test/api/v1';
+
+  @override
+  Future<String> signalKarte() async {
+    _ich;
+    if (!s.signaleAn) throw KeineSignale();
+    return 'karte-${++s.karten}';
+  }
+
+  @override
+  Future<Map<String, dynamic>> zustellungSetzen(String geraetId, {String? fcmToken, String? thema}) async {
+    final g = (s.geraete[_ich] ?? const <Map<String, dynamic>>[]).where((g) => g['id'] == geraetId && g['art'] == 'app').firstOrNull;
+    if (g == null) throw _fehler(404, 'unbekannt');
+    s.zustellung[geraetId] = {'fcmToken': fcmToken, 'thema': thema};
+    return {'ok': true, 'fcm': false, 'mqtt': true};
+  }
 
   @override
   dynamic noSuchMethod(Invocation i) => throw UnimplementedError('FakeApi: ${i.memberName}');

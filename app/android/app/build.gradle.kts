@@ -3,7 +3,11 @@ plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+    // FCM (Etappe 3d) wie rosenweg-basis docs/push.md: ohne google-services.json baut die App
+    // trotzdem; Firebase startet dann nicht, Signale kommen ueber die eigene Verbindung.
+    id("com.google.gms.google-services") apply false
 }
+if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")
 
 android {
     namespace = "ch.rosenweg4303.passwort"
@@ -77,4 +81,8 @@ dependencies {
     implementation("androidx.autofill:autofill:1.3.0")
     // Autofill: Felderkennung, Browserliste, Herkunft, Digital Asset Links (eingebundener Build, JVM-Tests)
     implementation("ch.rosenweg4303.passwort:autofill-logik")
+    // Signale im Hintergrund (PasswortZustellung.kt): eigene MQTT-Verbindung, wenn FCM nicht geht,
+    // und die Rosenweg-Anmeldung fuer den Broker-Zugang. Gleiche Fassungen wie rosenweg_basis v0.20.1.
+    implementation("ch.rosenweg4303:zustellung:0.2.0")
+    implementation("ch.rosenweg4303:cloud:0.18.2")
 }
