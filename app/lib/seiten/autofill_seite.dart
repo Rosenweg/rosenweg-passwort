@@ -23,7 +23,7 @@ class AutofillApp extends StatelessWidget {
     locale: const Locale('de', 'CH'),
     supportedLocales: const [Locale('de', 'CH'), Locale('de')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
-    home: AutofillSeite(ablauf: ablauf),
+    home: AutofillSeite(key: ObjectKey(ablauf), ablauf: ablauf),
   );
 }
 

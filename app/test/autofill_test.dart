@@ -314,6 +314,7 @@ void main() {
       expect(a.bestehend, isNull);
       expect([for (final t in a.tresore) t.anzeigeName], ['Persönlich', 'Team']);
       await a.speichern(tresorId: team, titel: 'Neu');
+      expect(a.meldung, isNull);
       expect(a.phase, AutofillPhase.fertig);
       expect(b.geschlossen, 1);
       expect(a.dienst.phase, AppPhase.gesperrt);
@@ -339,6 +340,8 @@ void main() {
       expect(a.bestehend?.eintrag.titel, 'Bank');
       final persoenlich = a.tresore.first.id;
       await a.speichern(tresorId: persoenlich, titel: 'egal');
+      expect(a.meldung, isNull);
+      expect(a.phase, AutofillPhase.fertig);
       final h = handy2(server, k, 'anna', _handys['anna']!);
       await h.starten();
       await h.mitAppEntsperren();
@@ -413,6 +416,7 @@ void main() {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
         await tester.pump();
       }
+      await tester.pump();
       expect(a.phase, AutofillPhase.auswahl);
       expect(find.text('Andere App'), findsOneWidget);
       expect(find.textContaining('Nur über den Paketnamen'), findsOneWidget);
@@ -436,6 +440,7 @@ void main() {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
         await tester.pump();
       }
+      await tester.pump();
       expect(a2.phase, AutofillPhase.auswahl);
       await tester.pump(const Duration(seconds: 31));
       expect(b2.geschlossen, 1);
