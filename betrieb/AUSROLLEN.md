@@ -288,7 +288,7 @@ nehmen danach nichts mehr von ihm an.
 
 Menü → *Verwalteten AD-Tresor anlegen* → AD-Gruppe (z. B. `technik`,
 `verwaltung`, `stweg1-ausschuss` …). Der Dienst richtet den Tresor beim
-nächsten Lauf ein (höchstens `DIENST_SEKUNDEN`, Standard 60 s) und gibt allen
+nächsten Lauf ein (sofort über das Signal des Servers, sonst nach höchstens `DIENST_SEKUNDEN`, Standard 600 s) und gibt allen
 Gruppenmitgliedern mit eingerichtetem Konto Zugang (Rolle Bearbeiten). Wer
 anlegt, wird dadurch **nicht** Mitglied. Mitglieder pflegt man nur in
 authentik; in der App gibt es dafür keine Knöpfe. Hat jemand, dem der Dienst

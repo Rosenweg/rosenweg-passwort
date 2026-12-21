@@ -131,6 +131,10 @@ function signalZentrale({ pool, fcm = null, mqtt = null, jeKonto = 10, hoechsten
         // Admins: Zähler offener Bestätigungen; das betroffene Konto: Stand seiner Bestätigung.
         await senden(rows.map((r) => r.id), { art: 'bestaetigung', offen: b.offen }, { dringend: b.offen > 0 });
         if (!rows.some((r) => r.id === id)) await senden([id], { art: 'bestaetigung' });
+      } else if (art === 'd') {
+        // Tresor-Dienst: nur «es gibt etwas zu tun» (keine Push-Wege, er hat nur den Strom)
+        const { rows } = await pool.query("SELECT id FROM konto WHERE art = 'dienst' AND ersetzt_durch IS NULL");
+        await senden(rows.map((r) => r.id), { art: 'dienst' });
       }
     }
   }

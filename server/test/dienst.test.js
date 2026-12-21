@@ -6,7 +6,8 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { umgebung, uuid } = require('./hilfe');
+const { umgebung, uuid, DIENST_TOKEN } = require('./hilfe');
+const { signalWecker, sseLeser } = require('../lib/dienstsignale');
 const K = require('./klient');
 const KR = require('../lib/krypto');
 const { dienst } = require('../lib/tresordienst');
@@ -325,4 +326,44 @@ test('Wiederherstellen mit dem Code vom Papier ergibt dieselben Schlüssel', asy
     wiederherstellung: { salz: b64(w.salz), ops: w.ops, mem: w.mem, umschlag: b64(w.umschlag) },
   });
   assert.equal(r.neu, false);
+});
+
+test('Signale wecken den Dienst: neue Konten, verwaltete Tresore, Bestätigungen; nicht Einträge', async () => {
+  // Leser: Ereignisse über Stückgrenzen hinweg, Kommentare, mehrzeilige Daten
+  const aus = [];
+  const l = sseLeser((e, d) => aus.push([e, d]));
+  l(': ping\n\nevent: sig');
+  l('nal\ndata: {"a":\r\ndata: 1}\n\n');
+  assert.deepEqual(aus, [['signal', '{"a":\n1}']]);
+
+  const { kontoId } = await dienstEinrichten();
+  let geweckt = 0;
+  const w = signalWecker({ basis: u.basis, token: DIENST_TOKEN, wecken: () => geweckt++, log: { warn() {} } });
+  w.starten();
+  const bis = async (f, ms = 3000) => {
+    const ende = Date.now() + ms;
+    while (!f()) {
+      if (Date.now() > ende) throw new Error('Zeit um');
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  };
+  try {
+    await bis(() => w.live);
+    // Signale vom Einrichten des Dienstes (Ersatz, Bestätigung) abwarten
+    await new Promise((r) => setTimeout(r, 400));
+    geweckt = 0;
+    // Neues Konto: der Dienst kann die Person freigeben
+    const p = await person('signal-person', ['verwaltung']);
+    await bis(() => geweckt >= 1);
+    assert.ok(u.signale.verlauf.some((v) => v.daten.art === 'dienst' && v.konten.includes(kontoId)));
+    // Einträge im eigenen Tresor einer Person wecken nicht
+    const vorher = geweckt;
+    const id = uuid();
+    const r = await p.api.post(`/tresore/${p.c.tresorId}/eintraege`, { id, umschlag: p.c.eintrag(id, { titel: 'x' }), schluesselVersion: 1 });
+    assert.equal(r.status, 201);
+    await new Promise((r) => setTimeout(r, 400));
+    assert.equal(geweckt, vorher);
+  } finally {
+    w.stoppen();
+  }
 });

@@ -17,7 +17,7 @@ services:
       AUTHENTIK_API_URL: ${AUTHENTIK_API_URL:?AUTHENTIK_API_URL fehlt}
       AUTHENTIK_API_TOKEN: ${AUTHENTIK_API_TOKEN:?AUTHENTIK_API_TOKEN fehlt}
       ADMIN_GRUPPEN: ${ADMIN_GRUPPEN:-technik,präsident,praesident}
-      DIENST_SEKUNDEN: ${DIENST_SEKUNDEN:-60}
+      DIENST_SEKUNDEN: ${DIENST_SEKUNDEN:-600}  # Rückfall; sonst läuft er bei Signalen
       DIENST_DATEN: /daten
     volumes:
       - ./daten:/daten

@@ -16,12 +16,16 @@ const readline = require('node:readline/promises');
 const K = require('./lib/krypto');
 const authentik = require('./lib/authentik');
 const { dienst, apiKlient, ApiFehler } = require('./lib/tresordienst');
+const { signalWecker } = require('./lib/dienstsignale');
 
 const env = process.env;
 const DATEN = env.DIENST_DATEN || '/daten';
 const SCHLUESSEL = path.join(DATEN, 'dienst-schluessel.json');
 const LEBT = path.join(env.DIENST_LEBT_VERZEICHNIS || '/tmp', 'tresor-dienst.lebt');
-const SEKUNDEN = Number(env.DIENST_SEKUNDEN || 60);
+// Rückfall: so oft läuft der Dienst auch ohne Signal (AD-Änderungen in authentik, Strom weg).
+const SEKUNDEN = Number(env.DIENST_SEKUNDEN || 600);
+// Nach einem Signal kurz sammeln (ein AD-Abgleich meldet vieles nacheinander).
+const SAMMELN_MS = 2000;
 const b64 = (b) => Buffer.from(b).toString('base64');
 
 function api() {
@@ -137,9 +141,21 @@ async function laufen() {
   if (server.kontoId !== kontoId || server.boxPublic !== b64(d.ich.box)) {
     throw new Error('Der Schlüssel in /daten gehört nicht zum Dienst-Konto beim Server. Nichts tun.');
   }
-  console.log(`Tresor-Dienst läuft (alle ${SEKUNDEN} s). Prüfcode: ${d.pruefcode()}`);
+  console.log(`Tresor-Dienst läuft (bei Signalen, sonst alle ${SEKUNDEN} s). Prüfcode: ${d.pruefcode()}`);
   let weiter = true;
-  const halt = () => { weiter = false; };
+  let geweckt = false;
+  let aufwecken = null;
+  const wecken = () => {
+    geweckt = true;
+    aufwecken?.();
+  };
+  const signale = signalWecker({ basis: (env.PASSWORT_API_URL || '').replace(/\/$/, ''), token: env.TRESOR_DIENST_TOKEN || '', wecken });
+  signale.starten();
+  const halt = () => {
+    weiter = false;
+    signale.stoppen();
+    aufwecken?.();
+  };
   process.on('SIGTERM', halt);
   process.on('SIGINT', halt);
   while (weiter) {
@@ -153,7 +169,16 @@ async function laufen() {
     } catch (f) {
       console.error(`Tresor-Dienst: Lauf fehlgeschlagen: ${f.message}`);
     }
-    for (let i = 0; i < SEKUNDEN && weiter; i++) await new Promise((r) => setTimeout(r, 1000));
+    // Warten auf ein Signal oder den Rückfall; nach einem Signal kurz sammeln.
+    if (!geweckt && weiter) {
+      await new Promise((r) => {
+        const t = setTimeout(r, SEKUNDEN * 1000);
+        aufwecken = () => { clearTimeout(t); r(); };
+      });
+      aufwecken = null;
+    }
+    if (geweckt && weiter) await new Promise((r) => setTimeout(r, SAMMELN_MS));
+    geweckt = false;
   }
 }
 

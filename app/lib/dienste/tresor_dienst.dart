@@ -968,7 +968,18 @@ class TresorDienst extends ChangeNotifier {
     if (phase == AppPhase.offen) _setze(AppPhase.gesperrt);
   }
 
-  void abmelden() {
+  /// Abmelden. Android mit Push: zuerst FCM-Token und Thema beim Server
+  /// löschen (solange die Anmeldung noch gilt; offline oder Fehler: egal, die
+  /// App verwirft danach ohnehin alles, und mit dem Gerät geht beides weg).
+  Future<void> abmelden() async {
+    final g = diesesGeraet;
+    if (push != null && appSchluessel != null && g != null) {
+      try {
+        await api.zustellungSetzen(g).timeout(const Duration(seconds: 5));
+      } catch (_) {
+        // offline, Anmeldung abgelaufen, älterer Server
+      }
+    }
     unawaited(push?.ausschalten().catchError((Object _) {}));
     sperren();
     anmeldung.abmelden();

@@ -113,4 +113,4 @@ async function umgebung({ authentik = null } = {}) {
 
 const uuid = () => crypto.randomUUID();
 
-module.exports = { umgebung, uuid, ISSUER };
+module.exports = { umgebung, uuid, ISSUER, DIENST_TOKEN };

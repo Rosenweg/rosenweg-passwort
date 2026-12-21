@@ -47,8 +47,8 @@ Passwörter, Titel oder Adressen.
 - **Rosenweg-Server:** Ohne Google-Dienste hält die App eine eigene Verbindung zum Rosenweg-Server
   (MQTT, eine dauerhafte Benachrichtigung zeigt das an). Dafür speichert der Server das Thema
   (enthält deine Benutzernummer der Rosenweg-Website) am Geräteeintrag.
-- Beim Entfernen des Geräts werden Token und Thema mit dem Geräteeintrag gelöscht; nach dem
-  Abmelden beendet die App die eigene Verbindung und zeigt keine Meldungen mehr. Die Benachrichtigungen
+- Beim Abmelden löscht die App Token und Thema beim Server (ohne Netz spätestens mit dem
+  Entfernen des Geräts) und beendet die eigene Verbindung; danach zeigt sie keine Meldungen mehr. Die Benachrichtigungen
   kannst du in den Android-Einstellungen der App ausschalten; die App holt Änderungen dann beim
   Öffnen.
 

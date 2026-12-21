@@ -336,7 +336,7 @@ class _TresorSeiteState extends State<TresorSeite> {
                 case 'ueber':
                   await zeigeUeber(context, passwortApp);
                 case 'abmelden':
-                  d.abmelden();
+                  await d.abmelden();
               }
             },
             itemBuilder: (_) => [

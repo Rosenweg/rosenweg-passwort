@@ -152,8 +152,20 @@ void main() {
       expect(h.p.ein, [(h.d.kontoId!, h.d.diesesGeraet!)]);
       h.d.sperren();
       expect(h.d.signale!.an, isTrue, reason: 'gesperrt: Freigaben kommen weiter');
-      h.d.abmelden();
+      server.zustellung[h.d.diesesGeraet!] = {'fcmToken': 'fcm-1', 'thema': 'zustellung/7/ch.rosenweg4303.passwort'};
+      await h.d.abmelden();
       expect(h.d.signale!.an, isFalse);
+      expect(h.p.aus, 1);
+      expect(server.zustellung.values.single, {'fcmToken': null, 'thema': null}, reason: 'beim Server gelöscht');
+      expect(h.d.phase, AppPhase.abgemeldet);
+    });
+
+    test('Abmelden geht auch, wenn der Server das Löschen ablehnt (offline, Gerät weg)', () async {
+      final h = handy('anna');
+      await einrichten(h.d);
+      server.geraete[h.d.kontoId]!.clear();
+      await h.d.abmelden();
+      expect(h.d.phase, AppPhase.abgemeldet);
       expect(h.p.aus, 1);
     });
 

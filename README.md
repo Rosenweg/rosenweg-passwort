@@ -110,7 +110,7 @@ Noch nicht: geteilte Telefone (3e), Play Store; TOTP, Anhänge, Passkeys speiche
 | `TRESOR_DIENST_TOKEN` | – | Anmeldegeheimnis; beim Server steht nur der SHA-256 |
 | `AUTHENTIK_API_URL`, `AUTHENTIK_API_TOKEN` | – | eigenes authentik-Dienstkonto, nur lesend |
 | `ADMIN_GRUPPEN` | `technik,präsident,praesident` | wer Schlüssel bestätigen darf |
-| `DIENST_SEKUNDEN` | `60` | Abstand der Läufe |
+| `DIENST_SEKUNDEN` | `600` | Rückfall: Abstand der Läufe ohne Signal (sonst läuft der Dienst bei jedem Signal des Servers, Etappe 3d; Änderungen der AD-Gruppen in authentik sieht er nur so) |
 | `DIENST_DATEN` | `/daten` | Ordner der Schlüsseldatei `dienst-schluessel.json` (0600) |
 
 Befehle: `node tresor-dienst.js einrichten [--ersetzen]`, `wiederherstellen`, `pruefcode`, `gesund`, ohne Befehl: laufen.
@@ -230,6 +230,7 @@ Versionen.
 | `tresor` (Tresor) | Mitgliedschaft, Rolle, Schlüsselwechsel, Name | alle Mitglieder (auch Wartende) |
 | `tresore` | aus einem Tresor entfernt | die entfernte Person |
 | `freigabe` (offen) | Freigabe-Anfrage eines neuen Geräts, Antwort, Ende | alle Geräte des Kontos (dringend) |
+| `dienst` | neues oder zurückgesetztes Konto, neuer verwalteter Tresor | nur der Tresor-Dienst (er hört wie der Desktop auf den Strom und läuft dann sofort; Abfrage nur noch alle 10 min) |
 | `bestaetigung` (offen) | Tresor-Dienst oder geänderter Schlüssel wartet auf Bestätigung | Admins (mit Zähler), das betroffene Konto (ohne) |
 
 Dazu `konto` (Empfänger; die App verwirft fremde) und `version` (Millisekunden, steigt). Quelle sind Trigger in der Datenbank (`NOTIFY passwort_signal`, erst nach dem Commit, gleiche Signale einer Transaktion nur einmal); `server/lib/signale.js` sammelt 150 ms und verteilt:
@@ -237,7 +238,7 @@ Dazu `konto` (Empfänger; die App verwirft fremde) und `version` (Millisekunden,
 - **Web und Desktop:** Server-Sent Events, `GET /api/v1/signale?karte=…`. `EventSource` kann keinen `Authorization`-Header; darum holt die App mit dem Token zuerst eine **Karte** (`POST /signale/karte`, 60 s, einmal gültig, beim Server nur als SHA-256). Ping alle 25 s, ein Strom lebt höchstens 30 min, höchstens 10 je Konto (der älteste fliegt) und 1000 insgesamt. Bricht er ab, verbindet die App neu (1 s bis 60 s) und gleicht danach einmal alles ab. Läuft der Strom, fragt die App Freigaben nur noch alle 5 min ab (sonst alle 10 s wie bisher); ein älterer Server ohne Signale (404) wird erst nach 10 min wieder gefragt.
 - **Android:** solange die App offen ist derselbe Strom. Im Hintergrund nach der Rosenweg-Regel «FCM, ohne FCM automatisch MQTT» (rosenweg-basis `docs/push.md`): FCM-Token (`firebase_messaging`, gemeinsames Firebase-Projekt `rosenweg-4303`) und MQTT-Thema `zustellung/<uid>/ch.rosenweg4303.passwort` (Zugang von der Website, `POST /api/me/zustellung`, über die Rosenweg-Anmeldung des Handys) kommen an den Geräteeintrag (`PUT /geraete/:id/zustellung`); der Server sendet immer über beide, das Modul `zustellung` von commons-rosenweg hält die eigene Verbindung nur, wenn FCM nicht geht. Im Hintergrund zeigt die App nur «Neues Gerät wartet auf Freigabe» und «Schlüssel wartet auf Bestätigung»; Tresor-Signale holt sie beim Öffnen ohnehin nach.
 
-Push gibt es nur für Handys mit Geräteschlüssel (Art `app`), nicht auf geteilten Telefonen (kommt mit 3e).
+Push gibt es nur für Handys mit Geräteschlüssel (Art `app`), nicht auf geteilten Telefonen (kommt mit 3e). Beim Abmelden löscht die App Token und Thema beim Server (Fehler, z. B. ohne Netz, zählen nicht).
 
 ## Krypto in Kürze
 
@@ -274,7 +275,7 @@ Alle Pfade unter `/api/v1`, JSON, Bytes als Base64. Ausser `gesundheit` und `kon
 | POST/PUT | `/tresore/:t/eintraege[/:id]` | anlegen / ändern mit `basisVersion` → 409 `konflikt` mit aktuellem Stand |
 | DELETE, POST …/wiederherstellen | `/tresore/:t/eintraege/:id` | Papierkorb hinein/heraus (mit `basisVersion`) |
 | GET | `/protokoll` | eigenes Protokoll (ohne Inhalte) |
-| POST | `/signale/karte` | Karte für den Strom (60 s, einmal gültig) → 409 ohne Konto |
+| POST | `/signale/karte` | Karte für den Strom (60 s, einmal gültig) → 409 ohne Konto; auch für den Tresor-Dienst |
 | GET | `/signale?karte=…` | Strom der Signale (Server-Sent Events, ohne `Authorization`, die Karte zählt) |
 | PUT | `/geraete/:id/zustellung` | `{fcmToken, thema}` des eigenen Android-Geräts (Art `app`; `null` löscht) → `{ok, fcm, mqtt}` (welche Wege der Server hat) |
 | POST | `/konto/zuruecksetzen` | Konto zurücksetzen (wie Einrichtung, plus `bestaetigung: "ZURÜCKSETZEN"`) |
@@ -446,6 +447,7 @@ Im Rosenweg-Betrieb läuft der Dienst in einem eigenen LXC mit dem fertigen Imag
 - **Etappe 3d – Server-Sent Events statt WebSocket oder MQTT über WebSocket:** nur eine Richtung nötig, geht durch Traefik ohne Extras, die strenge CSP braucht nur `connect-src 'self'`, und der Passwort-Server bleibt unabhängig vom Broker. Kurzlebige Karte statt Token in der Adresse (Adressen landen in Logs).
 - **Etappe 3d – Android: eigener Weg statt RosenwegPush der Basis:** RosenwegPush meldet sich bei der Website an (`/api/me/push-geraete`, Client `rosenweg-apps`), und die Website kann für den Passwort-Server nicht senden. Darum sendet der Passwort-Server selbst: FCM mit eigenem Dienstkonto-Schlüssel (gleiches Projekt) und MQTT mit eigenem Broker-Dienstkonto; Token und Thema stehen am Geräteeintrag. Die eigene Verbindung (Kotlin) ist dasselbe Modul `zustellung` von commons-rosenweg wie in der Basis, nur mit eigener Anbindung (`PasswortZustellung.kt`).
 - **Etappe 3d – MQTT braucht die Rosenweg-Anmeldung des Handys:** Den Lesezugang zum Broker gibt nur die Website (`POST /api/me/zustellung`), und die nimmt nur Tokens von `rosenweg-apps`. Ohne Rosenweg-Anmeldung (Begleit-App «Rosenweg Anmeldung» bzw. commons-rosenweg) bleibt auf Handys ohne Google-Dienste nur der Strom bei offener App.
+- **Etappe 3d – Tresor-Dienst auf Signalen:** Er holt wie der Desktop eine Karte (`POST /signale/karte`, zusätzlich erlaubt für den Dienst) und hört auf den Strom (`server/lib/dienstsignale.js`). Ein Lauf startet bei `dienst`, `tresor`, `tresore` und `bestaetigung` (nach 2 s Sammeln), nicht bei `eintraege`; nach einem Abbruch verbindet er neu und läuft einmal. Die Abfrage bleibt als Rückfall alle 10 min (`DIENST_SEKUNDEN=600`). Änderungen der AD-Gruppen in authentik (neues oder entferntes Gruppenmitglied) sieht er damit erst beim Rückfall, also nach höchstens 10 min; neue Konten, Tresore und Bestätigungen sofort.
 - **Etappe 3d – Admins für Bestätigungs-Signale:** Der Server merkt sich bei jedem `/ich`, ob das Konto Admin ist (`konto.admin`); wer seit dem Entzug der Gruppe die App nicht geöffnet hat, bekommt noch Zähler (ohne Inhalt).
 - **Etappe 3a – Zwischenablage:** Das Leeren nach 30 s macht WorkManager, damit es auch passiert, wenn Android die App inzwischen beendet hat.
 

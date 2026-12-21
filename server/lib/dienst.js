@@ -29,6 +29,8 @@ const DIENST_PFADE = [
   ['PUT', new RegExp('^/konto/ablage$')],
   ['GET', new RegExp(`^/konten/${UUID}/schluessel$`)],
   ['*', new RegExp('^/dienst/')],
+  // Signale (Etappe 3d): Karte für den Strom, statt alle 60 s abzufragen
+  ['POST', new RegExp('^/signale/karte$')],
 ];
 
 /** Was der Dienst aufrufen darf (alles andere: 403). */
