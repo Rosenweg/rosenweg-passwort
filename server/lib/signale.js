@@ -46,6 +46,8 @@ function signalZentrale({ pool, fcm = null, mqtt = null, jeKonto = 10, hoechsten
   let neuVerbinden = null;
   const gesammelt = new Set();
   let sammler = null;
+  /** Laufende Verarbeitungen (stoppen wartet darauf, damit nichts den Pool nach dem Ende braucht). */
+  const laufend = new Set();
   /** Zuletzt gesendete Signale (für Tests und den Stand). */
   const verlauf = [];
 
@@ -61,16 +63,21 @@ function signalZentrale({ pool, fcm = null, mqtt = null, jeKonto = 10, hoechsten
     if (gestoppt) return;
     try {
       const c = await pool.connect();
+      if (gestoppt) {
+        c.release();
+        return;
+      }
       c.on('notification', (n) => {
         if (n.channel === KANAL && n.payload) sammeln(n.payload);
       });
       c.on('error', (e) => {
-        log.warn(`[signale] Datenbank: ${e.message}`);
+        if (!gestoppt) log.warn(`[signale] Datenbank: ${e.message}`);
         verloren(c);
       });
       await c.query(`LISTEN ${KANAL}`);
       client = c;
     } catch (e) {
+      if (gestoppt) return;
       log.warn(`[signale] LISTEN: ${e.message} – neuer Versuch in 5 s`);
       neuVerbinden = setTimeout(verbinden, 5000);
     }
@@ -94,12 +101,16 @@ function signalZentrale({ pool, fcm = null, mqtt = null, jeKonto = 10, hoechsten
       sammler = null;
       const liste = [...gesammelt];
       gesammelt.clear();
-      verarbeiten(liste).catch((e) => log.warn(`[signale] ${e.message}`));
+      const p = verarbeiten(liste)
+        .catch((e) => { if (!gestoppt) log.warn(`[signale] ${e.message}`); })
+        .finally(() => laufend.delete(p));
+      laufend.add(p);
     }, SAMMELN_MS);
   }
 
   async function verarbeiten(liste) {
     for (const n of liste) {
+      if (gestoppt) return;
       const [art, id] = [n.slice(0, 1), n.slice(2)];
       if (!/^[0-9a-f-]{36}$/.test(id)) continue;
       if (art === 'e' || art === 't') {
@@ -273,11 +284,17 @@ function signalZentrale({ pool, fcm = null, mqtt = null, jeKonto = 10, hoechsten
       clearTimeout(neuVerbinden);
       clearTimeout(sammler);
       for (const set of [...stroeme.values()]) for (const s of [...set]) s.ende();
+      await Promise.allSettled([...laufend]);
       const c = client;
       client = null;
       if (c) {
-        await c.query(`UNLISTEN ${KANAL}`).catch(() => {});
-        c.release();
+        // nicht in den Pool zurück: die Verbindung schliessen (sonst meldet ein späterer Abbruch
+        // der Datenbank den Fehler am Pool)
+        try {
+          c.release(true);
+        } catch {
+          // schon weg
+        }
       }
     },
     offenEinbinden,
