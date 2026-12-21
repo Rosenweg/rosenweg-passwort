@@ -41,6 +41,17 @@ class EintragZustand {
   final bool kaputt;
 }
 
+/// Ein Eintrag samt Tresor (Ausfüllen in anderen Apps: Einträge aller Tresore).
+class TresorEintrag {
+  const TresorEintrag({required this.tresorId, required this.tresorName, required this.schreibbar, required this.zustand});
+  final String tresorId;
+  final String tresorName;
+
+  /// Darf das eigene Konto in diesem Tresor schreiben (Rolle Bearbeiten/Verwalten)?
+  final bool schreibbar;
+  final EintragZustand zustand;
+}
+
 /// Ergebnis beim Speichern.
 enum Gespeichert { ok, alsKopie }
 
@@ -54,6 +65,7 @@ class TresorDienst extends ChangeNotifier {
     this.appSchluessel,
     this.kontoFrischSekunden = 600,
     this.freigabeSekunden = 600,
+    this.nurAutofill = false,
   }) : geraeteSchluessel = geraeteSchluessel ?? GeraeteSchluessel();
 
   final Krypto krypto;
@@ -73,6 +85,10 @@ class TresorDienst extends ChangeNotifier {
 
   /// So lange gilt eine Freigabe-Anfrage (vom Server, /konfiguration).
   final int freigabeSekunden;
+
+  /// Ausfüllen in anderen Apps (Autofill, Android): nach dem Entsperren nur die Tresore
+  /// öffnen – keine Gruppenpflege, keine Freigaben, keine Fragen zum Gerät.
+  final bool nurAutofill;
 
   AppPhase phase = AppPhase.laden;
   String? fehler;
@@ -890,6 +906,7 @@ class TresorDienst extends ChangeNotifier {
     await synchronisieren();
     kontoMeldung = null;
     _setze(AppPhase.offen);
+    if (nurAutofill) return;
     if (_frisch != null) await _bestaetigungAbschliessen();
     await _huelleSicherstellen();
     unawaited(freigabenLaden().catchError((_) {}));
@@ -1460,18 +1477,17 @@ class TresorDienst extends ChangeNotifier {
     notifyListeners();
   }
 
-  EintragZustand _uebernehmen(Map<String, dynamic> e) {
+  EintragZustand _zustandAus(Map<String, dynamic> e, Tresorschluessel t) {
     final id = e['id'] as String;
     Eintrag? eintrag;
     var kaputt = false;
     try {
-      final t = _tresor!;
       if (e['schluesselVersion'] != t.version) throw KryptoFehler('andere Schlüsselversion');
       eintrag = Eintrag.fromJson(krypto.eintragEntschluesseln(t, id, ausB64(e['umschlag'] as String)));
     } on Exception {
       kaputt = true;
     }
-    final z = EintragZustand(
+    return EintragZustand(
       id: id,
       eintrag: eintrag,
       version: e['version'] as int,
@@ -1479,6 +1495,11 @@ class TresorDienst extends ChangeNotifier {
       geloescht: e['geloescht'] == null ? null : DateTime.parse(e['geloescht'] as String).toLocal(),
       kaputt: kaputt,
     );
+  }
+
+  EintragZustand _uebernehmen(Map<String, dynamic> e) {
+    final z = _zustandAus(e, _tresor!);
+    final id = z.id;
     _eintraege[id] = z;
     final a = e['aenderung'] as int;
     if (a > _stand) _stand = a;
@@ -1538,6 +1559,42 @@ class TresorDienst extends ChangeNotifier {
   Future<void> ausPapierkorb(EintragZustand e) async {
     _uebernehmen(await api.eintragWiederherstellen(tresorId!, e.id, e.version));
     notifyListeners();
+  }
+
+  // ───────────────────────── Ausfüllen in anderen Apps (Autofill) ─────────────────────────
+
+  /// Alle Einträge aller offenen Tresore, frisch vom Server und nur im Speicher
+  /// (für die Auswahl beim Ausfüllen). Der angezeigte Tresor bleibt unverändert.
+  Future<List<TresorEintrag>> eintraegeAllerTresore() async {
+    final alle = <TresorEintrag>[];
+    for (final t in tresore.where((t) => t.aktiv && _schluessel.containsKey(t.id))) {
+      final r = await api.eintraege(t.id);
+      final schl = _schluessel[t.id];
+      if (schl == null) continue;
+      for (final e in (r['eintraege'] as List).cast<Map<String, dynamic>>()) {
+        alle.add(TresorEintrag(tresorId: t.id, tresorName: t.anzeigeName, schreibbar: t.rolle.darfSchreiben, zustand: _zustandAus(e, schl)));
+      }
+    }
+    return alle;
+  }
+
+  /// Tresore, in die das Ausfüllen neue Logins speichern darf (offen, Rolle Bearbeiten
+  /// oder Verwalten); der persönliche zuerst.
+  List<TresorInfo> get schreibbareTresore => [
+    ...tresore.where((t) => t.aktiv && t.persoenlich && _schluessel.containsKey(t.id)),
+    ...tresore.where((t) => t.aktiv && !t.persoenlich && t.rolle.darfSchreiben && _schluessel.containsKey(t.id)),
+  ];
+
+  /// Login aus einer anderen App in [tresorId] speichern: neu ([alt] == null) oder
+  /// [alt] ändern (mit Verlauf und Konflikt-Kopie wie in der App).
+  Future<Gespeichert> inTresorSpeichern(String tresorId, EintragZustand? alt, Eintrag neu) async {
+    if (!schreibbareTresore.any((t) => t.id == tresorId)) throw StateError('In diesen Tresor darfst du nicht schreiben.');
+    if (tresorId != this.tresorId) {
+      await tresorWaehlen(tresorId);
+    } else {
+      await synchronisieren();
+    }
+    return speichern(alt == null ? null : (_eintraege[alt.id] ?? alt), neu);
   }
 
   /// Nach einem 409 auf Löschen: neu laden und nochmals versuchen lassen.

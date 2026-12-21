@@ -8,7 +8,7 @@ import 'package:web/web.dart' as web;
 
 import 'anmeldung.dart';
 
-Anmeldung erstellen(OidcEinstellungen e) => WebAnmeldung(e);
+Anmeldung erstellen(OidcEinstellungen e, {bool nurGespeichert = false}) => WebAnmeldung(e);
 
 String _b64url(List<int> b) => base64Url.encode(b).replaceAll('=', '');
 List<int> _zufall(int n) {

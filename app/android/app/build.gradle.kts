@@ -73,4 +73,8 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.8.0")
     // Zwischenablage nach 30 s leeren, auch wenn die App im Hintergrund schlaeft
     implementation("androidx.work:work-runtime:2.12.0")
+    // Autofill: Vorschlaege in der Tastatur (Android 11+, InlineSuggestionUi)
+    implementation("androidx.autofill:autofill:1.3.0")
+    // Autofill: Felderkennung, Browserliste, Herkunft, Digital Asset Links (eingebundener Build, JVM-Tests)
+    implementation("ch.rosenweg4303.passwort:autofill-logik")
 }

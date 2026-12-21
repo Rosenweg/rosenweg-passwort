@@ -301,3 +301,7 @@ fragt die App in verwalteten Tresoren nicht).
   Feldern neuerer Versionen (bleiben erhalten), `sodium_pad` auf 256 Byte, Umschlag mit `T`,
   AAD `eintrag|<tresorId>|<eintragId>|<version>`.
 - Die Eintrags-ID erzeugt der Client (UUID v4), damit sie vor dem Hochladen in der AAD stehen kann.
+- Apps (Autofill, Etappe 3b): `urls` enthält `androidapp://<paket>`; das zusätzliche Feld
+  `apps` hält je Paket die SHA-256 der Signierzertifikate (Hex, klein), z. B.
+  `{"apps": {"ch.bank.app": ["ab12…"]}}`. Es ist ein «unbekanntes Feld» im Sinn von Version 1
+  (ältere Clients behalten es); `v` bleibt 1.

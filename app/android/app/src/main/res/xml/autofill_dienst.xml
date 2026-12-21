@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Autofill-Dienst: Einstellungen fuehren in die App, Vorschlaege auch in der Tastatur (Android 11+).
+     Kein Kompatibilitaetsmodus: Chrome (ab 135, «Autofill mit einem anderen Dienst»), Firefox,
+     Samsung Internet und Co. unterstuetzen Autofill-Dienste direkt. -->
+<autofill-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="ch.rosenweg4303.passwort.MainActivity"
+    android:supportsInlineSuggestions="true" />

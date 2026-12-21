@@ -2,6 +2,7 @@
 #   krypto/**        → dart analyze + dart test (Testvektoren)
 #   server/**, krypto/test/testvektoren.json → npm test (API gegen PostgreSQL, Vektoren mit libsodium.js)
 #   app/**, krypto/** → Krypto-Revision in app/pubspec.yaml, flutter analyze + flutter test (Dienst-Logik) + Web-Build
+#   app/android/autofill-logik/** → Kotlin-Logik des Autofill-Dienstes (JUnit, JDK 25)
 # Runner: nur von GitHub gehostete.
 name: Prüfen
 
@@ -25,6 +26,7 @@ jobs:
       krypto: ${{ steps.f.outputs.krypto }}
       server: ${{ steps.f.outputs.server }}
       app: ${{ steps.f.outputs.app }}
+      autofill: ${{ steps.f.outputs.autofill }}
     steps:
       - uses: actions/checkout@v7
       - id: f
@@ -41,6 +43,9 @@ jobs:
             app:
               - 'app/**'
               - 'krypto/**'
+              - '.github/workflows/pruefen.yml'
+            autofill:
+              - 'app/android/autofill-logik/**'
               - '.github/workflows/pruefen.yml'
 
   krypto:
@@ -98,3 +103,18 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libgtk-3-dev libx11-dev libxi-dev
       - run: flutter test -j 2
       - run: flutter build web --release --no-web-resources-cdn --no-source-maps
+
+  # Reine Kotlin-Logik des Autofill-Dienstes (Felderkennung, Browserliste, Herkunft,
+  # Digital Asset Links): eigener Gradle-Build ohne Android und Flutter. Den APK-Bau
+  # (mit dieser Logik als eingebundenem Build) macht app.yml.
+  autofill:
+    needs: aenderungen
+    if: needs.aenderungen.outputs.autofill == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 25 }
+      - uses: gradle/actions/setup-gradle@v6
+        with: { gradle-version: 9.9.4 }
+      - run: gradle -p app/android/autofill-logik test --no-daemon

@@ -310,6 +310,20 @@ class FakeApi implements PasswortApi {
   }
 
   @override
+  Future<Map<String, dynamic>> eintragAendern(String t, String id, Map<String, Object?> d) async {
+    _mitglied(t, min: 'bearbeiten');
+    if (d['schluesselVersion'] != s.tresore[t]!['version']) throw _fehler(409, 'schluessel_veraltet');
+    final e = (s.eintraege[t] ?? {})[id];
+    if (e == null) throw _fehler(404, 'nicht_gefunden');
+    if (e['version'] != d['basisVersion']) throw _fehler(409, 'konflikt', {'aktuell': e});
+    e.addAll({
+      'umschlag': d['umschlag'], 'schluesselVersion': d['schluesselVersion'], 'version': (e['version'] as int) + 1,
+      'aenderung': ++s._aenderung, 'geaendert': DateTime.now().toUtc().toIso8601String(),
+    });
+    return e;
+  }
+
+  @override
   Future<Map<String, dynamic>> schluesselwechsel(String t, Map<String, Object?> d) async {
     _mitglied(t, min: 'bearbeiten');
     final tr = s.tresore[t]!;

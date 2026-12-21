@@ -64,6 +64,69 @@ Die authentik-Anmeldung läuft in einem Browser-Tab der App (Custom Tab) mit PKC
 dasselbe Schema anmeldet – sie erhielte nur einen Code, den sie ohne den PKCE-Verifier der App
 nicht einlösen kann.
 
+## Ausfüllen in anderen Apps (Autofill, Etappe 3b)
+
+Rosenweg Passwort kann der Autofill-Dienst des Handys sein. Aufbau: ein eigener `AutofillService`
+in Kotlin (`app/android/app/src/main/kotlin/…/autofill/`), die reine Logik (Felder, Browserliste,
+Herkunft, Digital Asset Links) in `app/android/autofill-logik` mit JVM-Tests, die Auswahl der
+Einträge in Dart (`lib/dienste/autofill_abgleich.dart`). Der Dienst selbst sieht kein Passwort
+aus dem Tresor: Er bietet nur «Rosenweg Passwort» an. Erst wer das antippt, kommt auf eine eigene
+Seite der App (`AutofillActivity`), die mit der **Bildschirmsperre** entsperrt (derselbe
+Keystore-Schlüssel wie in der App, jede Benutzung einzeln bestätigt), die Einträge aller Tresore
+vom Server holt, entschlüsselt, die passenden zeigt und den gewählten füllt. Danach sperrt sie
+sofort.
+
+**Woher die Anfrage kommt (Herkunft):**
+
+- **Webseite:** zählt nur in einem Browser der festen Liste (`Browserliste.kt`: Chrome, Firefox,
+  Samsung Internet, Edge, Brave, Vivaldi, DuckDuckGo, Opera, Vanadium …), und nur wenn die
+  installierte App mit dem Schlüssel des Herstellers signiert ist (SHA-256 aus der Liste
+  privilegierter Browser von Google). Die Domain kommt aus `webDomain` der Felder; Felder aus
+  einem anderen Rahmen (fremdes iframe) als das Passwortfeld bleiben leer.
+- **App:** zählt der Paketname, belegt durch die Signierzertifikate der installierten App.
+- **Abgelehnt** (kein Vorschlag, kein Speichern): die Passwort-App selbst, Webinhalt in Apps,
+  die nicht auf der Liste stehen (auch WebViews in Apps und unbekannte Browser), ein Browser mit
+  fremder Signatur, eine unlesbare Domain.
+
+**Welche Einträge passen** (alles andere wird nicht vorgeschlagen):
+
+| Zuordnung | Regel |
+|---|---|
+| Adresse | Domain der Seite = Adresse des Eintrags (mit oder ohne `www.`) |
+| Unterseite | Seite ist eine Unterseite der Adresse (`login.bank.ch` ↔ `bank.ch`), nie umgekehrt. Nicht bei öffentlichen Endungen (`github.io`, `co.uk` …, kleine feste Liste) und IP-Adressen |
+| App mit Signatur | `androidapp://<paket>` im Eintrag und eine beim Speichern gemerkte Signatur (`apps` im Eintrag), die zur installierten App passt. Passt sie nicht (gleicher Name, anderer Schlüssel): kein Vorschlag |
+| App, von der Webseite bestätigt | Die Webseite des Eintrags nennt die App samt Signatur in `/.well-known/assetlinks.json` (Digital Asset Links, Beziehung `get_login_creds` oder `handle_all_urls`). Gefragt werden nur Seiten, deren Name rückwärts zum Paketnamen passt (`bank.ch` ↔ `ch.bank.…`), höchstens 5, nur HTTPS ohne Weiterleitung |
+| Nur Paketname | `androidapp://<paket>` ohne gemerkte Signatur (z. B. von Hand eingetragen): Vorschlag **mit Warnhinweis** und Rückfrage vor dem Ausfüllen |
+
+| Angreifer / Fall | Was er erreicht | Schutz |
+|---|---|---|
+| Phishing-Seite (`bank.ch.boese.example`, `boesebank.ch`) | nichts vorgeschlagen | nur Adresse oder Unterseite zählt; ähnlich aussehende Namen passen nie. Keine Suche über alle Einträge auf der Auswahlseite |
+| Webseite auf einer fremden Unterseite einer öffentlichen Endung (`boese.github.io`) | nichts von `github.io`-Einträgen | Liste öffentlicher Endungen (unvollständig: Einträge mit einer nicht aufgeführten öffentlichen Endung würden auf deren Unterseiten passen) |
+| Seite mit fremdem iframe | Benutzerfeld des fremden Rahmens bleibt leer | Domain des Passwortfelds zählt, Felder anderer Domains fallen weg |
+| Fremde App gibt eine `webDomain` vor (WebView oder gefälschte Ansicht) | nichts | Webseiten nur aus Browsern der Liste mit Hersteller-Signatur |
+| Nachgebauter Browser mit gleichem Paketnamen (ausserhalb des Stores) | nichts | Signatur muss zur Liste passen |
+| Nachgebaute App mit gleichem Paketnamen | nichts, wenn die Signatur beim Speichern gemerkt wurde; bei «nur Paketname» Warnung und Rückfrage | Signatur im Eintrag; Digital Asset Links; Warnhinweis |
+| Unbekannter neuer Browser | bekommt nichts für Webseiten | gewollt; Browser in `Browserliste.kt` nachtragen |
+| Overlay/Tapjacking (fremdes Fenster über der Auswahl) | Berührungen kommen nicht an | Auswahlseite filtert verdeckte Berührungen (`filterTouchesWhenObscured`); ab Android 12 blenden App und Auswahl fremde Overlays aus (`setHideOverlayWindows`). Die Abfrage der Bildschirmsperre ist ein Systemdialog |
+| Bildschirmfoto, «Zuletzt verwendet» | nichts | Auswahlseite immer mit `FLAG_SECURE`, nicht in «Zuletzt verwendet» |
+| Andere App startet die Auswahlseite | geht nicht | Seite nicht exportiert; Anfragen nur über den eigenen Dienst (Schlüssel im Speicher des Prozesses) |
+| Gefüllte Felder | die ausgefüllte App bzw. Webseite hat das Passwort | gewollt – deshalb die Regeln oben. Android gibt die Werte nur an die Felder der Anfrage weiter |
+| Speicher / Platte | entschlüsselte Einträge nur im Arbeitsspeicher der Auswahlseite, bis gefüllt, gespeichert oder abgebrochen (danach gesperrt, Schlüssel vernichtet); kein Cache. Zum Speichern übergibt der Dienst Benutzer und Passwort nur im Speicher (verfällt nach 10 min). Dart-Zeichenketten lassen sich nicht überschreiben; sie werden nur nicht mehr gehalten | – |
+| Seite verlassen oder 3 min unbedient | Auswahlseite schliesst und sperrt | – |
+| Handy-PIN bekannt | wie in der App: öffnet auch das Ausfüllen | siehe oben |
+
+Gespeichert werden neue Logins nach dem Absenden eines Formulars (Android fragt «In Rosenweg
+Passwort speichern?»): persönlicher Tresor oder ein wählbarer Gruppentresor mit Rolle
+*Bearbeiten*/*Verwalten*, verschlüsselt wie in der App. Gibt es schon einen passenden Eintrag mit
+demselben Benutzernamen, wird sein Passwort aktualisiert (das alte bleibt im Verlauf). Aus Apps
+wird die Signatur mitgespeichert.
+
+Grenzen: Die Erkennung der Felder ist eine Heuristik (Hinweise, Eingabetyp, Namen); sie kann
+Felder übersehen oder ein Suchfeld für ein Benutzerfeld halten (dann einfach nicht antippen).
+Ausfüllen braucht die Entsperrung mit der Bildschirmsperre (persönliches Handy); mit Code oder
+Freigabe geht es nicht. Auf Android 8–11 schützt vor Overlays nur das Filtern verdeckter
+Berührungen; Bildschirmfilter-Apps können dort das Antippen verhindern.
+
 ## Gruppentresore (Etappe 2)
 
 | Angreifer / Fall | Was er erreicht | Schutz |
@@ -166,3 +229,5 @@ Freigabe steht im Tresorprotokoll (`automatisch_freigegeben`, für alle Mitglied
 - Prüfcode auch für den ersten Aussteller eines Zugangs und für Admin-Schlüssel (heute Vertrauen beim ersten Mal).
 - Benachrichtigung per Mail, wenn ein Schlüssel auf Bestätigung wartet (heute nur in der App).
 - Anhänge (Etappe 4) müssen beim Schlüsselwechsel mit umgeschlüsselt werden.
+- Autofill: vollständige Public Suffix List statt der kleinen Liste öffentlicher Endungen; Browserliste
+  nachführen, wenn neue Browser dazukommen.

@@ -1,7 +1,7 @@
 name: rosenweg_passwort
 description: "Rosenweg Passwort – Passwortmanager mit Tresoren, Zero-Knowledge, Anmeldung über authentik."
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.2.0+2
 
 environment:
   sdk: ^3.14.3
@@ -9,7 +9,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  material_ui: ^1.13.0
+  material_ui: ^1.14.0
   # Krypto-Schicht aus diesem Repo, als Git-Abhängigkeit mit fester Revision:
   # die App-Pipeline aus rosenweg-basis nimmt keine path-Einträge in pubspec.lock.
   # Tests, Web-Build (pruefen.yml, Dockerfile) und Entwicklung nehmen ../krypto
@@ -21,7 +21,7 @@ dependencies:
       url: https://github.com/Rosenweg/rosenweg-passwort.git
       path: krypto
       ref: 26656f7e4559d2b3db64fb6270b722724e5552fe
-  sodium: ^4.1.5+1
+  sodium: ^4.1.5+3
   rosenweg_basis:
     git:
       url: https://github.com/Rosenweg/rosenweg-basis.git
@@ -29,7 +29,7 @@ dependencies:
   http: ^1.7.0
   crypto: ^3.0.8
   web: ^1.1.2
-  pdf: ^3.13.1
+  pdf: ^3.14.0
   flutter_secure_storage: ^11.2.0
   url_launcher: ^6.3.3
 

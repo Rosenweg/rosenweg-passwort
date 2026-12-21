@@ -5,9 +5,9 @@ import 'geraet_kanal.dart';
 
 /// Android: eigener PKCE-Ablauf mit Rücksprung in die App. Sonst (Tests,
 /// Desktop bis Etappe 3c): keine Anmeldung.
-Anmeldung erstellen(OidcEinstellungen e) {
+Anmeldung erstellen(OidcEinstellungen e, {bool nurGespeichert = false}) {
   final kanal = GeraetKanal.android;
-  if (kanal != null) return AppAnmeldung(e, rueckweg: KanalRueckweg(kanal), ablage: SichereTokenAblage());
+  if (kanal != null) return AppAnmeldung(e, rueckweg: KanalRueckweg(kanal), ablage: SichereTokenAblage(), nurGespeichert: nurGespeichert);
   return _Fehlt();
 }
 

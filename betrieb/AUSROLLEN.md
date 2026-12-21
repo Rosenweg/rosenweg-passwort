@@ -412,8 +412,8 @@ Etappe 1).
    `ch.rosenweg4303.passwort` anlegen, Datenschutzerklärung (keine Daten an
    Dritte; Tresor Ende-zu-Ende verschlüsselt), Datensicherheits-Formular
    (Konto-Name/E-Mail aus authentik; Passwörter nur verschlüsselt), App-Signatur
-   durch Google mit dem bestehenden Upload-Schlüssel. Es gibt keinen
-   `AutofillService` (kommt in 3b, dann Erklärung für die Berechtigung).
+   durch Google mit dem bestehenden Upload-Schlüssel. Seit 3b mit
+   `AutofillService`: siehe Abschnitt 12.
 6. **PBX-API / Stationen:** nichts nötig (keine Telefonie, keine Station).
 
 Prüfen auf einem Handy mit Bildschirmsperre: APK installieren → anmelden →
@@ -422,6 +422,55 @@ mit dem Wiederherstellungscode entsperren → «Ist das dein persönliches Handy
 Bildschirmsperre → offen. Im Browser *Einstellungen → Geräte und Passkeys* das
 Handy entfernen → in der App sperren und wieder öffnen → «Dieses Handy wurde
 aus deiner Geräteliste entfernt». Bildschirmfoto bei offenem Tresor: schwarz.
+
+## 12. Autofill (Etappe 3b, App 0.2.0)
+
+Am Server und an authentik ändert sich nichts. Die App 0.2.0 bringt einen
+Autofill-Dienst mit; das Release entsteht nach dem Merge wie in Abschnitt 11
+(Version in `app/pubspec.yaml` ist neu).
+
+1. **Einrichten auf dem Handy:** App öffnen und entsperren (Ausfüllen geht nur,
+   wenn das Handy mit der Bildschirmsperre entsperrt, «Das ist mein persönliches
+   Handy» an) → *Einstellungen → Ausfüllen in anderen Apps → Als
+   Autofill-Dienst einrichten* → in der Systemeinstellung «Rosenweg Passwort»
+   wählen und bestätigen. **Chrome** zusätzlich: Chrome → Einstellungen →
+   *Autofill-Dienste* → «Autofill mit einem anderen Dienst» (ab Chrome 135;
+   danach startet Chrome neu). Firefox, Samsung Internet und die übrigen
+   Browser der Liste brauchen nichts.
+2. **Play Console** (wenn die App dorthin kommt): Datenschutzerklärung
+   [`docs/datenschutz.md`](../docs/datenschutz.md) unter einer öffentlichen
+   Adresse verlinken; im Datensicherheits-Formular «Anmeldedaten (Passwörter)
+   werden verarbeitet, nur Ende-zu-Ende verschlüsselt übertragen, nicht
+   geteilt»; Erklärung zur Autofill-Nutzung (Passwortmanager, Kernfunktion).
+   `QUERY_ALL_PACKAGES` wird nicht verwendet (nur `<queries>` für Apps mit
+   Startsymbol, um Name und Signatur der auszufüllenden App zu lesen).
+
+**Handy-Test** (Android 8 und ein aktuelles Android, je mit Bildschirmsperre):
+
+1. Eintrag *Test* mit Adresse `https://passwort.rosenweg4303.ch` anlegen,
+   Eintrag *Bank* mit Adresse einer echten Anmeldeseite.
+2. Chrome → Anmeldeseite öffnen → ins Benutzerfeld tippen → Vorschlag
+   «Rosenweg Passwort» (Android 11+ auch in der Tastaturleiste) → antippen →
+   Fingerabdruck/PIN → Liste zeigt *Bank* → antippen → Benutzer und Passwort
+   stehen in den Feldern. Dasselbe in Firefox.
+3. Phishing-Probe: eine andere Seite (z. B. `https://example.com`) mit
+   Passwortfeld → Vorschlag antippen → «Kein passender Eintrag».
+4. WebView-Probe: eine App mit eingebetteter Anmeldeseite (z. B. ein
+   «In-App-Browser») → kein Vorschlag «Rosenweg Passwort».
+5. App: in einer App mit Anmeldung (z. B. einer Bank-App) anmelden → Android
+   fragt «In Rosenweg Passwort speichern?» → *Speichern* → entsperren →
+   Tresor wählen (persönlich oder Gruppentresor) → *Speichern*. In der App ist
+   der Eintrag da (Adresse `androidapp://…`). Abmelden, wieder anmelden →
+   Vorschlag → der neue Eintrag ohne Warnhinweis.
+6. Von Hand einen Eintrag mit `androidapp://<paket einer App>` anlegen →
+   in der App erscheint er mit Warnhinweis «Nur über den Paketnamen
+   zugeordnet», vor dem Ausfüllen kommt eine Rückfrage.
+7. Speichern mit gleichem Benutzer auf einer bekannten Seite → «Passwort von
+   … aktualisieren»; danach im Eintrag unter *Verlauf* das alte Passwort.
+8. Auswahl offen lassen und 3 min warten bzw. zur Startseite wechseln →
+   schliesst sich. Bildschirmfoto der Auswahl: schwarz.
+9. *Einstellungen → Ausfüllen in anderen Apps → Ausschalten* → keine
+   Vorschläge mehr.
 
 ## Update / Zurückrollen
 

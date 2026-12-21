@@ -24,3 +24,6 @@ plugins {
 }
 
 include(":app")
+
+// Reine Kotlin-Logik des Autofill-Dienstes (JVM-Tests ohne Android): autofill-logik/
+includeBuild("autofill-logik")
