@@ -125,8 +125,11 @@ class AppAnmeldung implements Anmeldung, Abbrechbar, StillFaehig {
   final bool nurGespeichert;
 
   /// Rosenweg-Station: zuerst still mit dem Kerberos-Ticket der Sitzung anmelden,
-  /// nur wenn das nicht geht, im Browser. Nie für eine frische Anmeldung
-  /// (`prompt=login` nach dem automatischen Sperren): die verlangt authentik selbst.
+  /// nur wenn das nicht geht, im Browser. Auch für die frische Anmeldung (Entsperren
+  /// nach dem Sperren, Bestätigen): Die stille Anmeldung beginnt jedes Mal eine neue
+  /// authentik-Sitzung mit dem Kerberos-Ticket, auth_time ist also jetzt. Darum dort
+  /// ohne `prompt=login` (das schickt authentik in den Anmeldeablauf mit Formular),
+  /// sondern mit kurzem `max_age` ([stillFrischSekunden]).
   final StillAnmelden? still;
 
   @override
@@ -137,6 +140,11 @@ class AppAnmeldung implements Anmeldung, Abbrechbar, StillFaehig {
   /// Rücksprung der stillen Anmeldung; passt auf die Regex-URI am Provider. Port 0:
   /// dort lauscht niemand, die App liest den Code aus der Weiterleitung selbst.
   static const stillerRuecksprung = 'http://127.0.0.1:0/anmeldung';
+
+  /// max_age der stillen frischen Anmeldung: Die Kerberos-Anmeldung ist erst
+  /// Sekunden alt. Wäre sie älter, verlangte authentik ein Formular, die stille
+  /// Anmeldung gäbe auf, und es ginge im Browser mit `prompt=login` weiter.
+  static const stillFrischSekunden = 60;
 
   /// Rücksprung-Adresse auf Android; muss beim authentik-Provider «Passwort»
   /// eingetragen sein. Computer: [Rueckweg.vorbereiten] (127.0.0.1 mit Port).
@@ -152,6 +160,10 @@ class AppAnmeldung implements Anmeldung, Abbrechbar, StillFaehig {
 
   /// Die laufende Anmeldung (wartet auf die Rückkehr von authentik).
   Completer<Uri>? _laufend;
+
+  /// Zählt die Anmeldungen: Eine abgebrochene ältere räumt danach nur auf, wenn
+  /// keine neuere begonnen hat (sonst schlösse sie deren Port und löschte deren Auftrag).
+  int _lauf = 0;
 
   @override
   bool get bleibtInApp => true;
@@ -201,12 +213,14 @@ class AppAnmeldung implements Anmeldung, Abbrechbar, StillFaehig {
 
   /// Zu authentik und zurück; kehrt erst nach der Anmeldung (oder dem Abbruch) zurück.
   Future<void> _weiter({String? nonce, String? auftrag, bool frisch = false, int? maxAlter}) async {
+    final nr = ++_lauf;
     final d = await _entdecken();
     final verifier = _b64url(_zufall(32));
     final state = _b64url(_zufall(16));
     final challenge = _b64url(sha256.convert(ascii.encode(verifier)).bytes);
     abbrechen(); // eine ältere, noch wartende Anmeldung
-    if (still != null && !frisch) {
+    if (still != null) {
+      final alter = frisch ? stillFrischSekunden : maxAlter;
       final stillZiel = Uri.parse(d['authorization_endpoint'] as String).replace(queryParameters: {
         'response_type': 'code',
         'client_id': e.clientId,
@@ -216,7 +230,7 @@ class AppAnmeldung implements Anmeldung, Abbrechbar, StillFaehig {
         'code_challenge': challenge,
         'code_challenge_method': 'S256',
         'nonce': ?nonce,
-        if (maxAlter != null) 'max_age': '$maxAlter',
+        if (alter != null) 'max_age': '$alter',
       });
       Uri? antwort;
       try {
@@ -265,8 +279,10 @@ class AppAnmeldung implements Anmeldung, Abbrechbar, StillFaehig {
       await abo.cancel();
       zurueck?.dispose();
       if (identical(_laufend, antwort)) _laufend = null;
-      await rueckweg.beenden();
-      await ablage.loeschen(_auftragSchluessel);
+      if (nr == _lauf) {
+        await rueckweg.beenden();
+        await ablage.loeschen(_auftragSchluessel);
+      }
     }
   }
 

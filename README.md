@@ -186,7 +186,7 @@ Versionen.
   | Windows | `app` (wie Android) | Anmeldeinformationen (DPAPI) | Windows Hello (Gesicht, Finger, PIN) |
   | Linux | `konto` (Konto-Hülle wie im Web) | Secret Service (GNOME Keyring, KDE Wallet, KeePassXC) | frische authentik-Anmeldung + Serverhälfte |
   | macOS/Windows ohne Touch ID/Passwort bzw. Windows Hello | `konto` | wie oben | frische authentik-Anmeldung + Serverhälfte |
-  | Rosenweg-Station | `konto`, **eine** Hülle für alle Stationen | Anmelde-Schlüsselbund der Person (gnome-keyring, reist mit dem Home über den Fileserver) | beim Öffnen still mit dem Kerberos-Ticket der Sitzung; nach dem automatischen Sperren frische authentik-Anmeldung im Browser |
+  | Rosenweg-Station | `konto`, **eine** Hülle für alle Stationen | Anmelde-Schlüsselbund der Person (gnome-keyring, reist mit dem Home über den Fileserver) | beim Öffnen und nach dem automatischen Sperren still mit dem Kerberos-Ticket der Sitzung (gilt als frische Anmeldung); nur ohne Ticket im Browser |
   | Linux ohne Secret Service (auch Station, deren Schlüsselbund gerade nicht bereit ist) | – | nichts (nur Arbeitsspeicher) | Wiederherstellungscode oder Freigabe |
 
   Linux hat keine einheitliche Abfrage wie Touch ID oder Windows Hello; darum dort das Muster
@@ -198,7 +198,8 @@ Versionen.
   eingerichtet (Code oder Freigabe), liegt die Konto-Hülle in diesem Schlüsselbund und gilt **an allen
   Stationen** – kein Verknüpfen je Station, keine Frage nach dem persönlichen Computer. Beim Öffnen
   meldet die App still mit dem Kerberos-Ticket der Sitzung bei authentik an (wie die übrigen
-  Rosenweg-Apps, rosenweg-basis `StilleAnmeldung`) und entsperrt gleich. Das Refresh-Token bleibt nur
+  Rosenweg-Apps, rosenweg-basis `StilleAnmeldung`) und entsperrt gleich. Ebenso nach dem
+  automatischen Sperren und beim Bestätigen (Tresor-Dienst): kein Browser, kein Passwortformular. Das Refresh-Token bleibt nur
   im Arbeitsspeicher; Abmelden von der Station beendet die App, gesperrt ist damit auch.
 - **Schnellsuche** statt Ausfüllen in fremden Programmen: Strg+Umschalt+Leertaste (macOS
   ⌘⇧Leertaste) holt die App nach vorne mit einem Suchfeld über alle Tresore (nach dem Entsperren,

@@ -67,7 +67,8 @@ class _DienstSeiteState extends State<DienstSeite> {
             const SizedBox(height: 12),
             PruefcodeAnzeige(d.fingerabdruckVon(b)),
             const SizedBox(height: 12),
-            const Text('Danach meldest du dich bei authentik nochmals an (Passwort) und entsperrst die App. '
+            const Text('Danach meldest du dich bei authentik nochmals an (Passwort; an einer Rosenweg-Station '
+                'automatisch mit der Anmeldung der Station) und entsperrst die App. '
                 'Die App signiert die Schlüssel dann mit deinem Kontoschlüssel.'),
           ]),
         ),
@@ -86,6 +87,9 @@ class _DienstSeiteState extends State<DienstSeite> {
     } finally {
       if (mounted) setState(() => _arbeitet = false);
     }
+    // App: zurück von authentik. Neu laden, sonst steht die eben bestätigte
+    // Bestätigung weiter als «wartet» mit dem Knopf da.
+    if (mounted && d.anmeldung.bleibtInApp) await _laden();
   }
 
   Future<void> _widerrufen(Bestaetigung b) async {
@@ -138,7 +142,7 @@ class _DienstSeiteState extends State<DienstSeite> {
         if (b.offen && !b.selbst)
           FilledButton(
             key: Key('bestaetigen-${b.kontoId}'),
-            onPressed: _arbeitet ? null : () => _bestaetigen(b),
+            onPressed: _arbeitet || d.anmeldungLaeuft ? null : () => _bestaetigen(b),
             child: const Text('Bestätigen'),
           ),
         if (b.widerrufen == null && !(b.selbst && b.offen))

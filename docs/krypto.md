@@ -121,8 +121,11 @@ Person, der mit ihrem Home über den Fileserver an jede Station mitreist: **eine
 («Rosenweg-Stationen») für alle Stationen, `persoenlich` gilt ohne Frage als «ja». Die frische
 Anmeldung beim Öffnen holt die App still mit dem Kerberos-Ticket der Sitzung (authentik-Quelle
 `ad-kerberos`, `redirect_uri = http://127.0.0.1:0/anmeldung`, dieselbe nonce und `max_age`); der Server
-prüft wie immer `nonce` und `auth_time`. Nach dem automatischen Sperren nie still, sondern
-`prompt=login` im Browser. Das Refresh-Token lebt nur im Arbeitsspeicher.
+prüft wie immer `nonce` und `auth_time`. Auch die frische Anmeldung nach dem automatischen Sperren
+und beim Bestätigen (Tresor-Dienst) geht an der Station still (seit App 0.3.1): Die stille Anmeldung
+beginnt jedes Mal eine neue authentik-Sitzung mit dem Kerberos-Ticket, `auth_time` ist also jetzt.
+Dafür ohne `prompt=login` (das schickt authentik ins Anmeldeformular) und mit `max_age = 60`. Erst wenn
+Kerberos nicht geht, `prompt=login` im Browser. Das Refresh-Token lebt nur im Arbeitsspeicher.
 
 **Linux ohne Secret Service** (auch eine Station, deren Schlüsselbund gerade nicht bereit ist): kein
 `D`, kein Eintrag, nur Code oder Freigabe; das Refresh-Token lebt nur im Arbeitsspeicher.
@@ -174,7 +177,7 @@ weg. Abgelehnte Versuche (nicht frisch, falsche Person …) verbrauchen die nonc
   zu authentik: Ist die authentik-Sitzung jünger, entsperrt die App nach der Rückkehr direkt; sonst
   fragt authentik vorher nochmals nach.
 - **Nach dem automatischen Sperren** führt «Mit Rosenweg-Konto entsperren» mit `prompt=login` und
-  `max_age=0` zu authentik. Wartet noch eine Bestätigung (Tresor-Dienst) von eben, reicht
+  `max_age=0` zu authentik (an der Rosenweg-Station zuerst still mit Kerberos, siehe oben). Wartet noch eine Bestätigung (Tresor-Dienst) von eben, reicht
   `max_age`; deren Auftrag und ID-Token reisen dann im Auftrag dieser Anmeldung mit.
 - **Anlegen:** nach einem erfolgreichen Entsperren (Wiederherstellungscode, PRF-Passkey, Freigabe),
   wenn der Browser noch keine gültige Hülle hat. Beim ersten Mal fragt die App «Ist das dein

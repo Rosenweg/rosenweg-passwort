@@ -1482,6 +1482,12 @@ class TresorDienst extends ChangeNotifier {
     try {
       final a = jsonDecode(f.auftrag) as Map<String, dynamic>;
       final b = (await bestaetigungenLaden()).where((b) => b.kontoId == a['konto'] && b.zweck == a['zweck']).firstOrNull;
+      if (b != null && b.bestaetigt != null && b.widerrufen == null) {
+        // Schon erledigt, z. B. zweimal auf «Bestätigen» (die Liste war noch nicht neu geladen).
+        dienstMeldung = '${b.dienst ? 'Der Tresor-Dienst' : 'Der neue Schlüssel von ${b.name}'} ist schon bestätigt'
+            '${b.vonName == null ? '' : ' (von ${b.vonName})'}.';
+        return notifyListeners();
+      }
       if (b == null || !b.offen) throw StateError('Diese Bestätigung ist nicht mehr offen.');
       if (hex(b.schluessel.box) != a['box'] || hex(b.schluessel.sign) != a['sign']) {
         throw KryptoFehler('Die Schlüssel haben sich seit dem Vergleich geändert. Bitte nochmals vergleichen.');
@@ -1661,6 +1667,7 @@ class TresorDienst extends ChangeNotifier {
     AppSchluesselAbgebrochen() => 'Abgebrochen.',
     GeraeteSchluesselFehler(:final meldung) => meldung,
     AnmeldeFehler(:final meldung) => meldung,
+    StateError(:final message) => message,
     _ => e.toString(),
   };
 

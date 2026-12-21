@@ -525,7 +525,25 @@ sich nichts (Gerätearten `app` und `konto` gibt es schon).
    - Prüfen: an Station A anmelden, App öffnen → still angemeldet → Code →
      offen. Abmelden, an Station B anmelden, App öffnen → **ohne Eingabe**
      offen. Automatisch sperren lassen → *Mit Rosenweg-Konto entsperren*
-     öffnet den Browser mit Passwortabfrage.
+     → **ohne Browser** wieder offen. Als Admin *Tresor-Dienst* →
+     *Bestätigen* → ebenfalls ohne Browser, danach «bestätigt».
+   - **Frische Anmeldung an der Station (ab App 0.3.1, Entscheid
+     21.12.2026):** Die stille Kerberos-Anmeldung gilt auch nach dem
+     automatischen Sperren und beim Bestätigen als frische Anmeldung. Sie
+     beginnt jedes Mal eine neue authentik-Sitzung (Quelle `ad-kerberos`,
+     Ablauf `default-source-authentication`); `auth_time` im ID-Token ist
+     der Zeitpunkt dieser Kerberos-Anmeldung. Die App schickt dafür kein
+     `prompt=login` (authentik 2026.5 leitet damit in den Anmeldeablauf mit
+     Formular, den die stille Anmeldung nicht ausfüllt), sondern
+     `max_age=60`. In authentik ist dafür nichts zu ändern. Geht Kerberos
+     nicht (kein Ticket, Fehler), öffnet die App wie bisher den Browser mit
+     `prompt=login`.
+   - Hinweis zu `prompt=login`/`max_age=0` im Browser (authentik 2026.5,
+     `providers/oauth2/views/authorize.py`): `max_age=0` wirkt nicht (0
+     zählt als «nicht gesetzt»); `prompt=login` verlangt die Anmeldung nur,
+     solange die Sitzung seit der letzten verlangten keine neue hatte. Der
+     Server verlässt sich darum nur auf `auth_time` (höchstens 600 s alt)
+     und die nonce im ID-Token.
 6. **Linux-Rechner:** braucht einen Secret-Service-Dienst (GNOME Keyring,
    KDE Wallet, KeePassXC), sonst merkt sich die App nichts (Code/Freigabe bei
    jedem Start). Das `.deb` empfiehlt `gnome-keyring`.
