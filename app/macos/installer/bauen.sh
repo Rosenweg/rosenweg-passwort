@@ -58,7 +58,8 @@ APP="$AUS/$NAME.app"
 ditto "$QUELLE" "$APP"
 LIZ="$APP/Contents/Resources/Lizenzen"
 mkdir -p "$LIZ"
-cp LICENSE "$LIZ/"
+# Lizenz: im App-Ordner oder (Rosenweg Passwort, App in app/) im Wurzelordner des Repos
+if [ -f LICENSE ]; then cp LICENSE "$LIZ/"; else cp ../LICENSE "$LIZ/"; fi
 PROGRAMM="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")"
 echo "Architektur: $(lipo -archs "$APP/Contents/MacOS/$PROGRAMM")"
 

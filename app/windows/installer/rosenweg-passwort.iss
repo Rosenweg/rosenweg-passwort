@@ -41,7 +41,8 @@ OutputDir=..\..\build\windows-installer
 OutputBaseFilename=Rosenweg-Passwort-{#Version}-Setup
 SetupIconFile=..\runner\resources\app_icon.ico
 UninstallDisplayIcon={app}\rosenweg_passwort.exe
-LicenseFile=..\..\LICENSE
+; Lizenz liegt im Wurzelordner des Repos (die App in app/)
+LicenseFile=..\..\..\LICENSE
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
