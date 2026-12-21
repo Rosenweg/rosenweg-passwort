@@ -50,6 +50,7 @@ class _FreigabeDialogState extends State<_FreigabeDialog> {
   @override
   void dispose() {
     _timer?.cancel();
+    d.freigabeSignal.removeListener(_nachsehen);
     super.dispose();
   }
 
@@ -60,23 +61,34 @@ class _FreigabeDialogState extends State<_FreigabeDialog> {
       if (mounted) setState(() => _fehler = _text(e));
       return;
     }
-    var laeuft = false;
-    _timer = Timer.periodic(const Duration(seconds: 2), (_) async {
-      if (laeuft || _code != null) return;
-      laeuft = true;
-      try {
-        final c = await d.freigabeCode(_id);
-        if (c != null) {
-          _timer?.cancel();
-          if (mounted) setState(() => _code = c);
-        }
-      } catch (e) {
-        _timer?.cancel();
-        if (mounted) setState(() => _fehler = _text(e));
-      } finally {
-        laeuft = false;
-      }
+    // Alle 2 s nachsehen; mit Signal-Strom alle 10 s und sofort bei jedem Signal zur Freigabe.
+    var takt = 0;
+    d.freigabeSignal.addListener(_nachsehen);
+    _timer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (d.signaleLive && ++takt % 5 != 0) return;
+      _nachsehen();
     });
+  }
+
+  bool _laeuft = false;
+
+  void _nachsehen() => unawaited(_nachsehenJetzt());
+
+  Future<void> _nachsehenJetzt() async {
+    if (_laeuft || _code != null || _fehler != null || !mounted) return;
+    _laeuft = true;
+    try {
+      final c = await d.freigabeCode(_id);
+      if (c != null) {
+        _timer?.cancel();
+        if (mounted) setState(() => _code = c);
+      }
+    } catch (e) {
+      _timer?.cancel();
+      if (mounted) setState(() => _fehler = _text(e));
+    } finally {
+      _laeuft = false;
+    }
   }
 
   static String _text(Object e) => switch (e) {

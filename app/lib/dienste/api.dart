@@ -5,6 +5,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'signale.dart' show KeineSignale;
+
 class AntwortFehler implements Exception {
   AntwortFehler(this.status, this.body);
   final int status;
@@ -132,4 +134,22 @@ class PasswortApi {
   Future<void> freigabeSchluessel(String id, String boxPublic) => _anfrage('POST', '/freigaben/$id/schluessel', {'boxPublic': boxPublic});
   Future<void> freigeben(String id, String versiegelt) => _anfrage('POST', '/freigaben/$id/freigeben', {'versiegelt': versiegelt});
   Future<void> freigabeLoeschen(String id) => _anfrage('DELETE', '/freigaben/$id');
+
+  // ───── Signale an die Geräte (Etappe 3d) ─────
+
+  /// Karte für den Signal-Strom (60 s, einmal). Wirft [KeineSignale], wenn der
+  /// Server sie nicht kennt (älterer Server) oder das Konto fehlt.
+  Future<String> signalKarte() async {
+    try {
+      return (await _anfrage('POST', '/signale/karte', const {}))['karte'] as String;
+    } on AntwortFehler catch (e) {
+      if (e.status == 404 || e.status == 409) throw KeineSignale();
+      rethrow;
+    }
+  }
+
+  /// Android: FCM-Token und Zustell-Kennung (MQTT-Thema) an den Geräteeintrag
+  /// (null löscht). Antwort {fcm, mqtt}: kann der Server darüber senden?
+  Future<Map<String, dynamic>> zustellungSetzen(String geraetId, {String? fcmToken, String? thema}) =>
+      _anfrage('PUT', '/geraete/$geraetId/zustellung', {'fcmToken': fcmToken, 'thema': thema});
 }

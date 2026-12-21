@@ -31,7 +31,26 @@ Rosenwegs lesen kann (in der App als «Verwaltet durch Rosenweg» gekennzeichnet
 - **Technisch:** Server-Protokolle (Zeitpunkt, IP-Adresse, aufgerufene Adresse) zur Sicherheit und
   Fehlersuche.
 
-Keine Werbung, keine Analyse- oder Tracking-Dienste, kein Verkauf und keine Weitergabe an Dritte.
+Keine Werbung, keine Analyse- oder Tracking-Dienste, kein Verkauf und keine Weitergabe an Dritte
+(ausser den Benachrichtigungen über Google, siehe unten).
+
+## Benachrichtigungen (Android)
+
+Damit Änderungen sofort auf allen Geräten ankommen, schickt der Server den Geräten ein kurzes
+**Signal ohne Inhalt** («Tresor X hat einen neuen Stand», «Neues Gerät wartet auf Freigabe»). Es
+enthält nur zufällige IDs (Konto, Tresor), eine Zahl und einen Zeitpunkt – keine Namen,
+Passwörter, Titel oder Adressen.
+
+- **Google Firebase Cloud Messaging (FCM):** Auf Handys mit Google-Diensten läuft das Signal über
+  FCM (Google Ireland Ltd. / Google LLC, USA). Dafür speichert der Server das FCM-Token deines
+  Handys am Geräteeintrag. Google sieht Token, Zeitpunkt und den Inhalt des Signals (siehe oben).
+- **Rosenweg-Server:** Ohne Google-Dienste hält die App eine eigene Verbindung zum Rosenweg-Server
+  (MQTT, eine dauerhafte Benachrichtigung zeigt das an). Dafür speichert der Server das Thema
+  (enthält deine Benutzernummer der Rosenweg-Website) am Geräteeintrag.
+- Beim Abmelden löscht die App Token und Thema beim Server (ohne Netz spätestens mit dem
+  Entfernen des Geräts) und beendet die eigene Verbindung; danach zeigt sie keine Meldungen mehr. Die Benachrichtigungen
+  kannst du in den Android-Einstellungen der App ausschalten; die App holt Änderungen dann beim
+  Öffnen.
 
 ## Ausfüllen in anderen Apps (Autofill)
 

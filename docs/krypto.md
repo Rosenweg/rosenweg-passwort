@@ -87,6 +87,15 @@ ohne die Bildschirmsperre des Handys nicht herauskommt; der passende Umschlag li
 - Der Server allein (hat `U`, nicht `D`) und das Handy allein (hat `D`, nicht `U`) öffnen beide
   nichts. Dazu kommt die authentik-Anmeldung, ohne die die API `U` nicht herausgibt.
 
+### Signale an das Handy (Etappe 3d)
+
+Signale (FCM, MQTT, Strom) tragen keine Krypto-Daten und ändern am Format nichts: nur
+Tresor-ID, Änderungszähler, Zahl offener Freigaben, Empfänger-Konto-ID und Zeitstempel. Darum sind
+sie weder verschlüsselt noch signiert; sie lösen nur ein Nachladen über die angemeldete API aus,
+und alles Geladene prüft die App wie oben. Ein gefälschtes Signal bewirkt höchstens unnötiges
+Nachladen oder eine Meldung ohne Grund. FCM-Token und MQTT-Thema stehen im Klartext am
+Geräteeintrag (Art `app`) und gehören nicht zur Gerätesignatur.
+
 ## Desktop-App (Schlüsselbund, Etappe 3c)
 
 Alles, was die App auf einem Computer merkt, steht in **einem** Eintrag im Schlüsselbund des

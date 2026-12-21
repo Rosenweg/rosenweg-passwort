@@ -17,6 +17,8 @@ import 'dienste/autofill_ablauf.dart';
 import 'dienste/desktop_umgebung.dart';
 import 'dienste/geraet_kanal.dart';
 import 'dienste/passkey.dart';
+import 'dienste/push.dart';
+import 'dienste/signale.dart';
 import 'dienste/tresor_dienst.dart';
 import 'seiten/autofill_seite.dart';
 import 'seiten/einstellungen.dart';
@@ -34,9 +36,10 @@ Future<TresorDienst> _dienstBauen(GeraetKanal? kanal, {bool nurAutofill = false,
   final konf = await PasswortApi.konfiguration(basis);
   final anmeldung = Anmeldung(OidcEinstellungen.fromJson(konf['oidc'] as Map<String, dynamic>), nurGespeichert: nurAutofill);
   final geraet = desktop == null ? null : await desktop.geraetWaehlen(krypto);
+  final api = PasswortApi(basis, token: anmeldung.zugangsToken);
   return TresorDienst(
     krypto: krypto,
-    api: PasswortApi(basis, token: anmeldung.zugangsToken),
+    api: api,
     anmeldung: anmeldung,
     passkeys: Passkeys(),
     appSchluessel: kanal != null ? KeystoreSchluessel(kanal) : geraet?.app,
@@ -46,6 +49,9 @@ Future<TresorDienst> _dienstBauen(GeraetKanal? kanal, {bool nurAutofill = false,
     kontoFrischSekunden: ((konf['konto'] as Map<String, dynamic>?)?['frischSekunden'] as num?)?.toInt() ?? 600,
     freigabeSekunden: ((konf['konto'] as Map<String, dynamic>?)?['freigabeSekunden'] as num?)?.toInt() ?? 600,
     nurAutofill: nurAutofill,
+    // Signale (Etappe 3d): Strom, solange die App läuft; Android zusätzlich FCM bzw. MQTT.
+    signale: nurAutofill ? null : SignalVerbindung(basis: basis, karteHolen: api.signalKarte),
+    push: nurAutofill || kanal == null ? null : AndroidPush(api),
   );
 }
 
@@ -60,6 +66,7 @@ Future<void> main() async {
     // Computer: Fenster, Schlüsselbund, Station, Systemabfrage
     final desktop = kanal == null ? await desktopVorbereiten() : null;
     await sperrEinstellungenLaden();
+    if (kanal != null) AndroidPush.vorbereiten();
     final dienst = await _dienstBauen(kanal, desktop: desktop);
     // Computer: Updater aus rosenweg_basis (auf Stationen aus, dort aktualisiert os-stationen)
     final aktualisierung = desktop == null ? null : (RosenwegAktualisierung(passwortApp)..starten());

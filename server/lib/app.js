@@ -13,6 +13,7 @@ const { middleware } = require('./auth');
 const gruppen = require('./gruppen');
 const dienst = require('./dienst');
 const kontoEntsperren = require('./konto');
+const { signalZentrale } = require('./signale');
 
 const b64 = (b) => (b ? Buffer.from(b).toString('base64') : null);
 
@@ -52,8 +53,10 @@ function sicherheitsHeader(csp) {
   };
 }
 
-function erstellen({ pool, config, pruefen, abgleich = null, protokollFehler = console.error }) {
+function erstellen({ pool, config, pruefen, abgleich = null, signale = null, protokollFehler = console.error }) {
   const app = express();
+  // Signale an die Geräte (Etappe 3d); server.js gibt FCM und MQTT mit.
+  app.signale = signale || signalZentrale({ pool });
   app.disable('x-powered-by');
   app.set('trust proxy', config.vertrauteProxies);
   app.use(sicherheitsHeader(cspFuer(config.oidc.issuer)));
@@ -79,8 +82,13 @@ function erstellen({ pool, config, pruefen, abgleich = null, protokollFehler = c
       oidc: { issuer: config.oidc.issuer, clientId: config.oidc.clientId, scopes: config.oidc.scopes },
       // Entsperren mit dem Rosenweg-Konto: so frisch muss die Anmeldung sein; so lange gilt eine Freigabe-Anfrage.
       konto: { frischSekunden: config.kontoFrischSekunden, freigabeSekunden: config.freigabeSekunden },
+      // Signale an die Geräte: Strom (SSE) immer; FCM und MQTT, wenn eingerichtet.
+      signale: app.signale.wege,
     });
   });
+
+  // Signal-Strom (Server-Sent Events): angemeldet über eine Karte statt Bearer.
+  app.signale.offenEinbinden(api);
 
   // ───── ab hier angemeldet ─────
   api.use(middleware(pruefen, { dienstTokenSha256: config.dienstTokenSha256 }));
@@ -143,6 +151,8 @@ function erstellen({ pool, config, pruefen, abgleich = null, protokollFehler = c
       k.name = req.nutzer.name;
     }
     const admin = await istAdmin(req);
+    // Für Signale über offene Bestätigungen merken, wer Admin ist.
+    if (k && k.admin !== admin) await pool.query('UPDATE konto SET admin = $2 WHERE id = $1', [k.id, admin]);
     let offen = 0;
     if (admin) ({ rows: [{ offen }] } = await pool.query('SELECT count(*)::int AS offen FROM bestaetigung WHERE bestaetigt IS NULL AND widerrufen IS NULL'));
     res.json({
@@ -571,6 +581,7 @@ function erstellen({ pool, config, pruefen, abgleich = null, protokollFehler = c
   gruppen.einbinden(api, { pool, asynchron, mussKonto, protokoll, istAdmin, abgleich, b64 });
   dienst.einbinden(api, { pool, asynchron, mussKonto, protokoll, istAdmin, b64, config, pruefen });
   kontoEntsperren.einbinden(api, { pool, asynchron, mussKonto, protokoll, b64, config, pruefen });
+  app.signale.einbinden(api, { asynchron, mussKonto });
 
   api.use((req, res) => res.status(404).json({ fehler: 'unbekannt' }));
 

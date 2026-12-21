@@ -11,10 +11,12 @@ import io.flutter.plugin.common.MethodChannel
 /**
  * FlutterFragmentActivity: die Abfrage der Bildschirmsperre (androidx.biometric) braucht
  * eine FragmentActivity. Kanal "ch.rosenweg4303.passwort/geraet" (GeraetKanalHandler) fuer
- * lib/dienste/geraet_kanal.dart, hier zusaetzlich mit der Rueckkehr von authentik.
+ * lib/dienste/geraet_kanal.dart, hier zusaetzlich mit der Rueckkehr von authentik; Kanal
+ * "ch.rosenweg4303.passwort/zustellung" (ZustellungKanal) fuer lib/dienste/push.dart.
  */
 class MainActivity : FlutterFragmentActivity() {
     private var kanal: MethodChannel? = null
+    private var zustellung: ZustellungKanal? = null
 
     /** Rueckkehr von authentik, die Dart noch nicht abgeholt hat (z. B. nach einem Neustart der App). */
     private var rueckkehr: String? = null
@@ -31,6 +33,26 @@ class MainActivity : FlutterFragmentActivity() {
         val k = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, GeraetKanalHandler.NAME)
         kanal = k
         k.setMethodCallHandler(GeraetKanalHandler(this) { rueckkehr.also { rueckkehr = null } })
+        // Signale im Hintergrund (Etappe 3d): FCM, sonst eigene Verbindung (PasswortZustellung.kt)
+        zustellung = ZustellungKanal(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        zustellung?.abbauen()
+        zustellung = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        PasswortZustellung.vorne = true
+        // App geoeffnet: jetzt darf Android den Dienst der eigenen Verbindung starten
+        PasswortZustellung.pruefen(this)
+    }
+
+    override fun onPause() {
+        PasswortZustellung.vorne = false
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -25,10 +25,18 @@ services:
       # Entsperren mit dem Rosenweg-Konto: Frische der authentik-Anmeldung, Ablauf von Freigabe-Anfragen (Sekunden).
       KONTO_FRISCH_S: ${KONTO_FRISCH_S:-600}
       FREIGABE_ABLAUF_S: ${FREIGABE_ABLAUF_S:-600}
+      # Signale an Android (Etappe 3d): FCM-Dienstkonto (Datei in ./geheim) und Broker-Dienstkonto. Leer = aus.
+      FCM_SCHLUESSEL: ${FCM_SCHLUESSEL:-}
+      ZUSTELLUNG_MQTT_URL: ${ZUSTELLUNG_MQTT_URL:-}
+      ZUSTELLUNG_MQTT_BENUTZER: ${ZUSTELLUNG_MQTT_BENUTZER:-}
+      ZUSTELLUNG_MQTT_PASSWORT: ${ZUSTELLUNG_MQTT_PASSWORT:-}
+      SIGNALE_JE_KONTO: ${SIGNALE_JE_KONTO:-10}
       # edge-traefik (CT 245). 100.64.0.0/10 ist CGNAT, nicht "uniquelocal".
       TRUST_PROXY: ${TRUST_PROXY:-100.64.2.40}
     ports:
       - "3000:3000"
+    volumes:
+      - ./geheim:/run/secrets:ro   # fcm.json (FCM_SCHLUESSEL), darf fehlen bzw. leer sein
     read_only: true
     tmpfs: [/tmp]
     security_opt: ["no-new-privileges:true"]

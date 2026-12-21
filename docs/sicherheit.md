@@ -229,6 +229,36 @@ Freigabe steht im Tresorprotokoll (`automatisch_freigegeben`, für alle Mitglied
   Erstmitglied. Grenze wie beim Rollback oben.
 - **Der Dienst kann lesen** (siehe oben) – das ist der Preis für «ohne Prüfcode».
 
+## Signale (Etappe 3d)
+
+Signale sagen nur, **dass** sich etwas geändert hat, nie **was**: `{art, tresor, stand}` (Tresor-ID,
+Änderungszähler), `{art: freigabe|bestaetigung, offen}` (Zahl), dazu Empfänger-Konto-ID, App-Kennung
+und Zeitstempel. Keine Namen, keine Titel, keine Adressen, keine Schlüssel. Das Gerät holt das Neue
+über die normale, angemeldete API und prüft es wie immer.
+
+| Wer | sieht | kann |
+|---|---|---|
+| **Google (FCM)** | FCM-Token des Handys, Zeitpunkt und Grösse der Signale, Tresor-IDs (Zufalls-UUIDs), Zähler, Konto-ID (Zufalls-UUID) | Signale verzögern, verwerfen oder (mit dem Dienstkonto-Schlüssel) fälschen – dann lädt die App höchstens unnötig nach bzw. zeigt «Neues Gerät wartet» ohne Grund. Öffnen kann es nichts |
+| **Rosenweg-Broker (MQTT)** und wer das Broker-Dienstkonto hat | dasselbe, dazu die Website-Benutzer-ID im Thema (`zustellung/<uid>/…`) | dasselbe. Lesen kann ein Handy nur sein eigenes Thema (`rwzu-…`, von der Website ausgegeben) |
+| **Strom (SSE)** | läuft über den Passwort-Server selbst (TLS), keine Dritten | – |
+| **Passwort-Server** | wie bisher; zusätzlich FCM-Token und MQTT-Thema je Android-Gerät | Signale fälschen oder unterdrücken (konnte er immer: er liefert die Daten). Ein Thema darf nur `zustellung/<Zahl>/ch.rosenweg4303.passwort` sein, sonst 400 |
+
+Schutz und Grenzen:
+
+- **Fremde Signale:** Die App verwirft Signale, deren `konto` nicht das angemeldete ist (falls jemand
+  ein fremdes Token oder Thema an sein Gerät meldet). Das FCM-Token kommt beim Melden von allen
+  anderen Geräten weg; tote Tokens löscht der Server.
+- **Retained auf dem Broker:** Die letzte Meldung je Thema bleibt liegen (die App erkennt Altes an der
+  `version`). Sie enthält nur die Zahl offener Freigaben.
+- **Strom-Karte:** 60 s gültig, einmal einlösbar, beim Server nur als SHA-256. Die Adresse mit der
+  Karte kann in Proxy-Logs stehen, ist danach aber wertlos. Der Strom endet nach höchstens 30 min
+  (danach neue Karte, also neue Prüfung des Tokens) und sofort, wenn der Server neu startet.
+- **Meldungen auf dem Sperrbildschirm:** nur «Neues Gerät wartet auf Freigabe» bzw. «Schlüssel wartet
+  auf Bestätigung», ohne Gerätename. Wer eine Freigabe-Anfrage stellen kann (authentik-Konto), kann
+  damit Meldungen auslösen – wie bisher höchstens 5 offene Anfragen.
+- **Verfügbarkeit:** Fehlen alle Wege, fragt die App wie bisher ab (Freigaben alle 10 s, sonst beim
+  Öffnen); mit Strom seltener (alle 5 min). Ein Server ohne FCM- oder MQTT-Zugang läuft weiter.
+
 ## Web-Oberfläche
 
 - CSP: `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline';
@@ -250,7 +280,8 @@ Freigabe steht im Tresorprotokoll (`automatisch_freigegeben`, für alle Mitglied
 - Desktop: Geräteschlüssel an die Hardware binden (Secure Enclave auf dem Mac, Windows Hello `KeyCredentialManager`/TPM) statt Schlüsselbund mit Abfrage als Tor der App.
 - Schutz vor Rollback (signierter Stand je Tresor, auch Mitgliederliste und Schlüsselversion).
 - Prüfcode auch für den ersten Aussteller eines Zugangs und für Admin-Schlüssel (heute Vertrauen beim ersten Mal).
-- Benachrichtigung per Mail, wenn ein Schlüssel auf Bestätigung wartet (heute nur in der App).
+- Benachrichtigung per Mail, wenn ein Schlüssel auf Bestätigung wartet (heute in der App und als
+  Signal an Android-Handys der Admins).
 - Anhänge (Etappe 4) müssen beim Schlüsselwechsel mit umgeschlüsselt werden.
 - Autofill: Browserliste vor Veröffentlichungen nachführen; die Public Suffix List führt der Workflow
   `psl.yml` monatlich per PR nach (Merge und neue App-Version von Hand).

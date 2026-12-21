@@ -6,6 +6,9 @@ const { pruefer } = require('./lib/auth');
 const { erstellen } = require('./lib/app');
 const authentik = require('./lib/authentik');
 const { abgleicher } = require('./lib/abgleich');
+const { signalZentrale } = require('./lib/signale');
+const { fcmSender } = require('./lib/fcm');
+const { mqttMelder } = require('./lib/zustellung');
 
 async function start() {
   const pool = db.pool(config.datenbank);
@@ -23,9 +26,21 @@ async function start() {
   const klient = apiUrl && apiToken ? authentik.klient({ apiUrl, apiToken }) : null;
   const abgleich = abgleicher({ pool, klient, protokoll: db.protokollieren });
   abgleich.starten(config.abgleichMinuten);
-  const app = erstellen({ pool, config, pruefen: pruefer(config.oidc), abgleich });
+  // Signale an die Geräte: Strom immer, FCM und MQTT nur, wenn eingerichtet (beim Start geloggt).
+  const fcm = fcmSender({ datei: config.fcmSchluessel });
+  const mqtt = mqttMelder(config.zustellung);
+  console.log(`Signale: Strom an, FCM ${fcm.aktiv ? 'an' : 'aus (FCM_SCHLUESSEL)'}, MQTT ${mqtt.aktiv ? 'an' : 'aus (ZUSTELLUNG_MQTT_URL)'}`);
+  const signale = signalZentrale({ pool, fcm, mqtt, jeKonto: config.signaleJeKonto });
+  await signale.starten();
+  const app = erstellen({ pool, config, pruefen: pruefer(config.oidc), abgleich, signale });
   const server = app.listen(config.port, () => console.log(`rosenweg-passwort hört auf :${config.port}`));
-  const ende = () => { abgleich.stoppen(); server.close(() => pool.end().then(() => process.exit(0))); };
+  const ende = async () => {
+    abgleich.stoppen();
+    // Offene Ströme zuerst schliessen, sonst wartet server.close() auf sie.
+    await signale.stoppen();
+    await mqtt.stoppen();
+    server.close(() => pool.end().then(() => process.exit(0)));
+  };
   process.on('SIGTERM', ende);
   process.on('SIGINT', ende);
 }

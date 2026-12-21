@@ -57,8 +57,23 @@ async function umgebung({ authentik = null } = {}) {
   const klient = authentik ? require('../lib/authentik').klient({ apiUrl: 'https://authentik.test', apiToken: 't', holen: authentik }) : null;
   const abgleich = abgleicher({ pool, klient, protokoll: db.protokollieren, log: { warn() {}, error: (m) => process.env.ABGLEICH_LOG && console.error(m), log() {} } });
 
+  // Signale: FCM und MQTT als Attrappen, die aufschreiben, was gesendet würde.
+  const gesendet = { fcm: [], mqtt: [] };
+  const fcm = {
+    aktiv: true,
+    tote: new Set(),
+    async senden(token, daten, opt) {
+      gesendet.fcm.push({ token, daten, dringend: Boolean(opt?.dringend) });
+      return { ok: !fcm.tote.has(token), tot: fcm.tote.has(token) };
+    },
+  };
+  const mqtt = { aktiv: true, melden: (thema, daten) => gesendet.mqtt.push({ thema, daten }) };
+  const { signalZentrale } = require('../lib/signale');
+  const signale = signalZentrale({ pool, fcm, mqtt, log: { warn: (m) => console.error(m), log() {} } });
+  await signale.starten();
+
   const { erstellen } = require('../lib/app');
-  const app = erstellen({ pool, config, pruefen, abgleich, protokollFehler: (e) => console.error(e) });
+  const app = erstellen({ pool, config, pruefen, abgleich, signale, protokollFehler: (e) => console.error(e) });
   const server = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
   const basis = `http://127.0.0.1:${server.address().port}/api/v1`;
 
@@ -83,6 +98,7 @@ async function umgebung({ authentik = null } = {}) {
   }
 
   async function ende() {
+    await signale.stoppen();
     await new Promise((r) => server.close(r));
     await pool.end();
     await pg.stop();
@@ -92,9 +108,9 @@ async function umgebung({ authentik = null } = {}) {
   /** Client des Tresor-Dienstes (eigenes Geheimnis statt authentik). */
   const dienstApi = (geheimnis = DIENST_TOKEN) => require('../lib/tresordienst').apiKlient({ basis, token: geheimnis });
 
-  return { basis, pool, token, idToken, als, dienstApi, ende, config, abgleich };
+  return { basis, pool, token, idToken, als, dienstApi, ende, config, abgleich, signale, gesendet, fcm };
 }
 
 const uuid = () => crypto.randomUUID();
 
-module.exports = { umgebung, uuid, ISSUER };
+module.exports = { umgebung, uuid, ISSUER, DIENST_TOKEN };

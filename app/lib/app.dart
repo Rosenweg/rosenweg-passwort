@@ -39,6 +39,9 @@ class PasswortApp extends StatelessWidget {
   );
 }
 
+/// Mit verbundenem Signal-Strom fragt die App nur noch so selten selbst nach.
+const abfrageMitSignalen = Duration(minutes: 5);
+
 /// Muss die App sperren, wenn sie seit [weg] im Hintergrund ist und
 /// [minuten] erlaubt sind (0 = sofort)?
 bool hintergrundAbgelaufen(DateTime? weg, DateTime jetzt, int minuten) =>
@@ -64,6 +67,7 @@ class Huelle extends StatefulWidget {
 class _HuelleState extends State<Huelle> {
   Timer? _sperre;
   Timer? _freigaben;
+  DateTime _freigabenGeprueft = DateTime.now();
   AppPhase? _vorher;
 
   /// App: seit wann im Hintergrund (null = sichtbar).
@@ -78,9 +82,15 @@ class _HuelleState extends State<Huelle> {
   @override
   void initState() {
     super.initState();
-    // Offen: regelmässig nachsehen, ob ein neues Gerät um Freigabe bittet.
+    // Offen: nachsehen, ob ein neues Gerät um Freigabe bittet – alle 10 s, mit
+    // verbundenem Signal-Strom nur alle 5 min (die Signale melden es sofort).
     _freigaben = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (widget.dienst.phase == AppPhase.offen) widget.dienst.freigabenLaden().catchError((_) {});
+      final d = widget.dienst;
+      if (d.phase != AppPhase.offen) return;
+      final jetzt = DateTime.now();
+      if (d.signaleLive && jetzt.difference(_freigabenGeprueft) < abfrageMitSignalen) return;
+      _freigabenGeprueft = jetzt;
+      d.freigabenLaden().catchError((_) {});
     });
     widget.dienst.addListener(_geaendert);
     HardwareKeyboard.instance.addHandler(_taste);

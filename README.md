@@ -63,7 +63,7 @@ Desktop-App (Linux, Windows, macOS; Flutter, dieselbe Krypto-Schicht)
 
 **Warum Node.js für den Server?** Das bestehende Rosenweg-Backend (`website/api`) ist Node.js mit Express und `pg`; Betrieb, Backup und Know-how sind dafür schon da. Der Server rechnet keine Krypto (nur Plausibilitätsprüfung von Ed25519-Signaturen mit `node:crypto`), darum braucht es hier keine Dart- oder Go-Laufzeit.
 
-## Stand: Etappe 3c «Desktop»
+## Stand: Etappe 3d «Signale»
 
 | Teil | Stand |
 |---|---|
@@ -81,7 +81,9 @@ Desktop-App (Linux, Windows, macOS; Flutter, dieselbe Krypto-Schicht)
 | Autofill-Dienst: Vorschläge in Apps und Browsern, Entsperren mit der Bildschirmsperre, Phishing-Schutz (Domain/App muss passen, Browserliste mit Signatur, Digital Asset Links), neue Logins speichern | fertig (Etappe 3b, App 0.2.0); Handy-Test in `betrieb/AUSROLLEN.md` Abschnitt 12 |
 | Desktop-App für Linux, Windows und macOS: Anmeldung über den Systembrowser (Loopback), Geräteschlüssel im Schlüsselbund, Schnellsuche per Tastenkürzel, Stationen mit Kerberos-Anmeldung und mitreisender Hülle, Paket für die Stationen, Updater | fertig (Etappe 3c, App 0.3.0), **braucht eine zusätzliche Redirect-URI in authentik** (`betrieb/AUSROLLEN.md` Abschnitt 13) |
 
-Noch nicht: FCM/MQTT (3d), geteilte Telefone (3e), Play Store; TOTP, Anhänge, Passkeys speichern, Passwort-Gesundheit (Etappe 4). Das Datenmodell ist dafür vorbereitet (`geraet.art = 'geteilt'`, `anhang`).
+| Signale: Änderungen sofort an alle Geräte (Strom für Web und Desktop, FCM und ohne FCM automatisch MQTT für Android), Freigaben ohne Abfrage alle 10 s | fertig (Etappe 3d, App 0.4.0), **noch nicht ausgerollt** (Migration 005, `betrieb/AUSROLLEN.md` Abschnitt 14) |
+
+Noch nicht: geteilte Telefone (3e), Play Store; TOTP, Anhänge, Passkeys speichern, Passwort-Gesundheit (Etappe 4). Das Datenmodell ist dafür vorbereitet (`geraet.art = 'geteilt'`, `anhang`).
 
 ## Gruppentresore
 
@@ -108,7 +110,7 @@ Noch nicht: FCM/MQTT (3d), geteilte Telefone (3e), Play Store; TOTP, Anhänge, P
 | `TRESOR_DIENST_TOKEN` | – | Anmeldegeheimnis; beim Server steht nur der SHA-256 |
 | `AUTHENTIK_API_URL`, `AUTHENTIK_API_TOKEN` | – | eigenes authentik-Dienstkonto, nur lesend |
 | `ADMIN_GRUPPEN` | `technik,präsident,praesident` | wer Schlüssel bestätigen darf |
-| `DIENST_SEKUNDEN` | `60` | Abstand der Läufe |
+| `DIENST_SEKUNDEN` | `600` | Rückfall: Abstand der Läufe ohne Signal (sonst läuft der Dienst bei jedem Signal des Servers, Etappe 3d; Änderungen der AD-Gruppen in authentik sieht er nur so) |
 | `DIENST_DATEN` | `/daten` | Ordner der Schlüsseldatei `dienst-schluessel.json` (0600) |
 
 Befehle: `node tresor-dienst.js einrichten [--ersetzen]`, `wiederherstellen`, `pruefcode`, `gesund`, ohne Befehl: laufen.
@@ -218,6 +220,26 @@ Versionen.
 - Format: [`docs/krypto.md`](docs/krypto.md#desktop-app-schlüsselbund-etappe-3c); Grenzen:
   [`docs/sicherheit.md`](docs/sicherheit.md#desktop-app-etappe-3c).
 
+## Signale (Etappe 3d)
+
+Ändert sich etwas, das ein Gerät angeht, bekommt es sofort ein **Signal ohne Inhalt** und holt das Neue selbst (verschlüsselt, wie bisher):
+
+| Signal | wann | an |
+|---|---|---|
+| `eintraege` (Tresor, Stand) | Eintrag neu, geändert, gelöscht, wiederhergestellt | aktive Mitglieder des Tresors |
+| `tresor` (Tresor) | Mitgliedschaft, Rolle, Schlüsselwechsel, Name | alle Mitglieder (auch Wartende) |
+| `tresore` | aus einem Tresor entfernt | die entfernte Person |
+| `freigabe` (offen) | Freigabe-Anfrage eines neuen Geräts, Antwort, Ende | alle Geräte des Kontos (dringend) |
+| `dienst` | neues oder zurückgesetztes Konto, neuer verwalteter Tresor | nur der Tresor-Dienst (er hört wie der Desktop auf den Strom und läuft dann sofort; Abfrage nur noch alle 10 min) |
+| `bestaetigung` (offen) | Tresor-Dienst oder geänderter Schlüssel wartet auf Bestätigung | Admins (mit Zähler), das betroffene Konto (ohne) |
+
+Dazu `konto` (Empfänger; die App verwirft fremde) und `version` (Millisekunden, steigt). Quelle sind Trigger in der Datenbank (`NOTIFY passwort_signal`, erst nach dem Commit, gleiche Signale einer Transaktion nur einmal); `server/lib/signale.js` sammelt 150 ms und verteilt:
+
+- **Web und Desktop:** Server-Sent Events, `GET /api/v1/signale?karte=…`. `EventSource` kann keinen `Authorization`-Header; darum holt die App mit dem Token zuerst eine **Karte** (`POST /signale/karte`, 60 s, einmal gültig, beim Server nur als SHA-256). Ping alle 25 s, ein Strom lebt höchstens 30 min, höchstens 10 je Konto (der älteste fliegt) und 1000 insgesamt. Bricht er ab, verbindet die App neu (1 s bis 60 s) und gleicht danach einmal alles ab. Läuft der Strom, fragt die App Freigaben nur noch alle 5 min ab (sonst alle 10 s wie bisher); ein älterer Server ohne Signale (404) wird erst nach 10 min wieder gefragt.
+- **Android:** solange die App offen ist derselbe Strom. Im Hintergrund nach der Rosenweg-Regel «FCM, ohne FCM automatisch MQTT» (rosenweg-basis `docs/push.md`): FCM-Token (`firebase_messaging`, gemeinsames Firebase-Projekt `rosenweg-4303`) und MQTT-Thema `zustellung/<uid>/ch.rosenweg4303.passwort` (Zugang von der Website, `POST /api/me/zustellung`, über die Rosenweg-Anmeldung des Handys) kommen an den Geräteeintrag (`PUT /geraete/:id/zustellung`); der Server sendet immer über beide, das Modul `zustellung` von commons-rosenweg hält die eigene Verbindung nur, wenn FCM nicht geht. Im Hintergrund zeigt die App nur «Neues Gerät wartet auf Freigabe» und «Schlüssel wartet auf Bestätigung»; Tresor-Signale holt sie beim Öffnen ohnehin nach.
+
+Push gibt es nur für Handys mit Geräteschlüssel (Art `app`), nicht auf geteilten Telefonen (kommt mit 3e). Beim Abmelden löscht die App Token und Thema beim Server (Fehler, z. B. ohne Netz, zählen nicht).
+
 ## Krypto in Kürze
 
 Ausführlich: [docs/krypto.md](docs/krypto.md).
@@ -238,7 +260,7 @@ Alle Pfade unter `/api/v1`, JSON, Bytes als Base64. Ausser `gesundheit` und `kon
 
 | Methode | Pfad | Zweck |
 |---|---|---|
-| GET | `/gesundheit`, `/konfiguration` | Betrieb; OIDC-Angaben für den Client |
+| GET | `/gesundheit`, `/konfiguration` | Betrieb; OIDC-Angaben für den Client, `signale` (Strom, FCM, MQTT an?) |
 | GET | `/ich` | Person, Konto (öffentliche Schlüssel, Wiederherstellungs-Umschlag), Geräte |
 | POST | `/konto` | Einrichtung: Konto + persönlicher Tresor (+ Gerät) in einem Schritt |
 | PUT | `/konto/wiederherstellung` | neuer Code (mit Kontosignatur) |
@@ -253,6 +275,9 @@ Alle Pfade unter `/api/v1`, JSON, Bytes als Base64. Ausser `gesundheit` und `kon
 | POST/PUT | `/tresore/:t/eintraege[/:id]` | anlegen / ändern mit `basisVersion` → 409 `konflikt` mit aktuellem Stand |
 | DELETE, POST …/wiederherstellen | `/tresore/:t/eintraege/:id` | Papierkorb hinein/heraus (mit `basisVersion`) |
 | GET | `/protokoll` | eigenes Protokoll (ohne Inhalte) |
+| POST | `/signale/karte` | Karte für den Strom (60 s, einmal gültig) → 409 ohne Konto; auch für den Tresor-Dienst |
+| GET | `/signale?karte=…` | Strom der Signale (Server-Sent Events, ohne `Authorization`, die Karte zählt) |
+| PUT | `/geraete/:id/zustellung` | `{fcmToken, thema}` des eigenen Android-Geräts (Art `app`; `null` löscht) → `{ok, fcm, mqtt}` (welche Wege der Server hat) |
 | POST | `/konto/zuruecksetzen` | Konto zurücksetzen (wie Einrichtung, plus `bestaetigung: "ZURÜCKSETZEN"`) |
 | GET/PUT | `/konto/ablage` | verschlüsselte Ablage (bekannte Schlüssel) mit `basisVersion` → 409 `konflikt` |
 | GET | `/konten?suche=` | Personen mit eingerichtetem Konto suchen (Name, ab 2 Zeichen) |
@@ -277,12 +302,12 @@ Alle Pfade unter `/api/v1`, JSON, Bytes als Base64. Ausser `gesundheit` und `kon
 
 ## Datenbank
 
-`server/migrationen/001_kern.sql`, `002_gruppen.sql`, `003_tresor_dienst.sql` und `004_konto_entsperren.sql`, angewendet beim Start (`schema_version`, nur vorwärts).
+`server/migrationen/001_kern.sql`, `002_gruppen.sql`, `003_tresor_dienst.sql`, `004_konto_entsperren.sql` und `005_signale.sql` (Trigger für die Signale), angewendet beim Start (`schema_version`, nur vorwärts).
 
 | Tabelle | Inhalt | Klartext für den Server |
 |---|---|---|
-| `konto` | authentik-`sub`, öffentliche Schlüssel + Selbstsignatur, Wiederherstellungs-Umschlag mit Salz und Argon2-Parametern, Ablage (bekannte Schlüssel, verschlüsselt) mit Version | ID, Name, öffentliche Schlüssel |
-| `geraet` | Art (app/passkey/geteilt/konto), Umschlag des Kontogeheimnisses, Credential-ID, Serverhälfte (nur `konto`), Freigabe durch, FCM-Token, zuletzt gesehen | ja (ohne Umschlag; die Serverhälfte allein öffnet nichts) |
+| `konto` | authentik-`sub`, Admin (aus dem letzten `/ich`, nur für die Signale), öffentliche Schlüssel + Selbstsignatur, Wiederherstellungs-Umschlag mit Salz und Argon2-Parametern, Ablage (bekannte Schlüssel, verschlüsselt) mit Version | ID, Name, öffentliche Schlüssel |
+| `geraet` | Art (app/passkey/geteilt/konto), Umschlag des Kontogeheimnisses, Credential-ID, Serverhälfte (nur `konto`), Freigabe durch, FCM-Token und MQTT-Thema (nur `app`, Android), zuletzt gesehen | ja (ohne Umschlag; die Serverhälfte allein öffnet nichts) |
 | `tresor` | Name (verschlüsselt), Art (persönlich/AD/eigen), AD-Gruppe, Schlüsselversion | Art, AD-Gruppe |
 | `mitglied` | Rolle, Status (aktiv/ausstehend), Quelle (besitzer/ad/manuell), versiegelter Tresorschlüssel + Signatur + Aussteller | Rolle, Status, Quelle |
 | `tresor_entfernt` | entfernte Mitglieder bis zum Schlüsselwechsel (Grund, Zeit, Schlüsselversion) | ja |
@@ -359,12 +384,16 @@ Im Rosenweg-Betrieb läuft der Dienst in einem eigenen LXC mit dem fertigen Imag
 | `BESTAETIGUNG_FRISCH_S` | `600` | so alt darf die frische authentik-Anmeldung beim Bestätigen höchstens sein |
 | `KONTO_FRISCH_S` | `600` | so alt darf die authentik-Anmeldung beim Entsperren mit dem Rosenweg-Konto höchstens sein (die App verlangt beim Öffnen `max_age` = Wert − 60) |
 | `FREIGABE_ABLAUF_S` | `600` | so lange gilt eine Freigabe-Anfrage eines neuen Geräts |
+| `FCM_SCHLUESSEL` | leer | Pfad zum Schlüssel des Firebase-Dienstkontos (gemeinsames Projekt `rosenweg-4303`). Leer = kein FCM (beim Start geloggt) |
+| `ZUSTELLUNG_MQTT_URL` | leer | Rosenweg-Broker für Android ohne FCM, z. B. `wss://mqtt.rosenweg4303.ch/mqtt`. Leer = kein MQTT |
+| `ZUSTELLUNG_MQTT_BENUTZER`, `ZUSTELLUNG_MQTT_PASSWORT` | leer | Broker-Dienstkonto mit Schreibrecht nur auf `zustellung/+/ch.rosenweg4303.passwort` |
+| `SIGNALE_JE_KONTO` | `10` | so viele offene Ströme je Konto (der älteste fliegt) |
 
 **authentik:** Anwendung + OAuth2-Provider «Passwort» (Slug `passwort`, Blueprint `betrieb/authentik-passwort.yaml`), Client-Typ *public*, Redirect-URIs `https://passwort.rosenweg4303.ch/`, (Android-App) `ch.rosenweg4303.passwort.oidc:/anmeldung` und (Desktop-App, Modus Regex) `^http://127\.0\.0\.1:[0-9]+/anmeldung$`, Scopes `openid email profile offline_access`, Signatur RS256. authentik muss CORS für diese Herkunft am Token-Endpunkt erlauben (macht es für registrierte Redirect-URIs).
 
 **Gruppen (Etappe 2):** Der Server liest die Admin-Gruppen aus dem Claim `groups` im Access-Token. Das Standard-Mapping des Scopes `profile` in authentik liefert ihn; kommt er nicht an (prüfen: `GET /api/v1/ich` → `nutzer.admin`), nimmt der Server die Gruppen aus dem letzten AD-Abgleich (dafür braucht es das API-Token) – oder man ergänzt am Provider ein Scope-Mapping mit `return {"groups": [g.name for g in request.user.ak_groups.all()]}`. Der AD-Abgleich ordnet authentik-Benutzer über `uid` den Konten zu; das passt, solange der Provider `sub_mode: hashed_user_id` hat (nie ändern). Token und Rechte: [`betrieb/AUSROLLEN.md`](betrieb/AUSROLLEN.md#8-gruppentresore-etappe-2).
 
-**Proxy:** `passwort.rosenweg4303.ch` → Container Port 3000. Die Sicherheits-Header (CSP usw.) setzt der Server selbst; der Proxy darf sie nicht überschreiben.
+**Proxy:** `passwort.rosenweg4303.ch` → Container Port 3000. Die Sicherheits-Header (CSP usw.) setzt der Server selbst; der Proxy darf sie nicht überschreiben. Der Strom (`/api/v1/signale`) darf nicht gepuffert werden (der Server sendet `X-Accel-Buffering: no` und alle 25 s einen Ping).
 
 **Backup:** Die Datenbank enthält nur Verschlüsseltes und kann ins normale tägliche Backup.
 
@@ -414,6 +443,12 @@ Im Rosenweg-Betrieb läuft der Dienst in einem eigenen LXC mit dem fertigen Imag
 - **Etappe 3c – Schnellsuche:** Strg+Umschalt+Leertaste bzw. ⌘⇧Leertaste (hotkey_manager); Enter kopiert das Passwort, danach minimiert die App sich wieder. Unter Wayland kein Kürzel (kein verlässlicher Weg über alle Arbeitsumgebungen), Hinweis in den Einstellungen.
 - **Etappe 3c – Stationen (Entscheid Stefan, 21.12.2026: nicht jedes Mal neu verknüpfen):** Konto-Hülle im mitreisenden Anmelde-Schlüsselbund der Person statt einer Hülle je Station oder einer neuen PIN – das passt zu os-stationen (AD-Sitzung je Person, Roaming-Home, gnome-keyring mit dem AD-Passwort entsperrt) und braucht am Server nichts Neues. Selbst gewählt: still per Kerberos nur beim Öffnen (nonce + `max_age`), **nie** nach dem automatischen Sperren (dort `prompt=login` im Browser, sonst wäre das Sperren an einer offenen Sitzung wirkungslos); Refresh-Token nur im Arbeitsspeicher; Gerätename «Rosenweg-Stationen».
 - **Etappe 3c – Content Protection** auf Windows/macOS statt `FLAG_SECURE`, nur solange der Tresor offen ist (window_manager). Linux kennt das nicht.
+- **Etappe 3d – Quelle der Signale in der Datenbank:** Trigger mit `NOTIFY` statt Aufrufen in jeder Route: so kann keine Änderung (auch nicht durch den AD-Abgleich oder den Tresor-Dienst) das Signal vergessen, und es geht erst nach dem Commit hinaus. Die Nutzlast enthält nur IDs, Zähler und Zeitstempel.
+- **Etappe 3d – Server-Sent Events statt WebSocket oder MQTT über WebSocket:** nur eine Richtung nötig, geht durch Traefik ohne Extras, die strenge CSP braucht nur `connect-src 'self'`, und der Passwort-Server bleibt unabhängig vom Broker. Kurzlebige Karte statt Token in der Adresse (Adressen landen in Logs).
+- **Etappe 3d – Android: eigener Weg statt RosenwegPush der Basis:** RosenwegPush meldet sich bei der Website an (`/api/me/push-geraete`, Client `rosenweg-apps`), und die Website kann für den Passwort-Server nicht senden. Darum sendet der Passwort-Server selbst: FCM mit eigenem Dienstkonto-Schlüssel (gleiches Projekt) und MQTT mit eigenem Broker-Dienstkonto; Token und Thema stehen am Geräteeintrag. Die eigene Verbindung (Kotlin) ist dasselbe Modul `zustellung` von commons-rosenweg wie in der Basis, nur mit eigener Anbindung (`PasswortZustellung.kt`).
+- **Etappe 3d – MQTT braucht die Rosenweg-Anmeldung des Handys:** Den Lesezugang zum Broker gibt nur die Website (`POST /api/me/zustellung`), und die nimmt nur Tokens von `rosenweg-apps`. Ohne Rosenweg-Anmeldung (Begleit-App «Rosenweg Anmeldung» bzw. commons-rosenweg) bleibt auf Handys ohne Google-Dienste nur der Strom bei offener App.
+- **Etappe 3d – Tresor-Dienst auf Signalen:** Er holt wie der Desktop eine Karte (`POST /signale/karte`, zusätzlich erlaubt für den Dienst) und hört auf den Strom (`server/lib/dienstsignale.js`). Ein Lauf startet bei `dienst`, `tresor`, `tresore` und `bestaetigung` (nach 2 s Sammeln), nicht bei `eintraege`; nach einem Abbruch verbindet er neu und läuft einmal. Die Abfrage bleibt als Rückfall alle 10 min (`DIENST_SEKUNDEN=600`). Änderungen der AD-Gruppen in authentik (neues oder entferntes Gruppenmitglied) sieht er damit erst beim Rückfall, also nach höchstens 10 min; neue Konten, Tresore und Bestätigungen sofort.
+- **Etappe 3d – Admins für Bestätigungs-Signale:** Der Server merkt sich bei jedem `/ich`, ob das Konto Admin ist (`konto.admin`); wer seit dem Entzug der Gruppe die App nicht geöffnet hat, bekommt noch Zähler (ohne Inhalt).
 - **Etappe 3a – Zwischenablage:** Das Leeren nach 30 s macht WorkManager, damit es auch passiert, wenn Android die App inzwischen beendet hat.
 
 ## Lizenz

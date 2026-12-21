@@ -49,6 +49,7 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
   @override
   void dispose() {
     _freigabeTimer?.cancel();
+    d.freigabeSignal.removeListener(_freigabeNachsehen);
     _leben?.dispose();
     _code.dispose();
     super.dispose();
@@ -69,25 +70,37 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
     _freigabeBeobachten();
   });
 
+  /// Neues Gerät: alle 2 s nachsehen; mit Signal-Strom alle 10 s und sofort bei
+  /// jedem Signal zur Freigabe.
   void _freigabeBeobachten() {
     _freigabeTimer?.cancel();
-    _freigabeTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
-      if (_prueft) return;
-      if (d.neueFreigabe == null) {
-        _freigabeTimer?.cancel();
-        if (mounted) setState(() {});
-        return;
-      }
-      _prueft = true;
-      try {
-        await d.freigabePruefen();
-        if (mounted && _fehler != null) setState(() => _fehler = null);
-      } catch (e) {
-        if (mounted) setState(() => _fehler = TresorDienst.fehlerText(e));
-      } finally {
-        _prueft = false;
-      }
+    d.freigabeSignal.removeListener(_freigabeNachsehen);
+    d.freigabeSignal.addListener(_freigabeNachsehen);
+    var takt = 0;
+    _freigabeTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (d.signaleLive && ++takt % 5 != 0) return;
+      _freigabeNachsehen();
     });
+  }
+
+  void _freigabeNachsehen() => unawaited(_freigabeNachsehenJetzt());
+
+  Future<void> _freigabeNachsehenJetzt() async {
+    if (_prueft) return;
+    if (d.neueFreigabe == null) {
+      _freigabeTimer?.cancel();
+      if (mounted) setState(() {});
+      return;
+    }
+    _prueft = true;
+    try {
+      await d.freigabePruefen();
+      if (mounted && _fehler != null) setState(() => _fehler = null);
+    } catch (e) {
+      if (mounted) setState(() => _fehler = TresorDienst.fehlerText(e));
+    } finally {
+      _prueft = false;
+    }
   }
 
   Future<void> _freigabeAbbrechen() async {
