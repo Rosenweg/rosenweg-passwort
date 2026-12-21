@@ -6,7 +6,7 @@
 | Übernimmt authentik-Konto | kann sich anmelden, aber ohne eines der Geräte nichts öffnen und keine Geräte anmelden (Signatur nötig); kann Geräte entfernen und Freigaben anfragen (wird protokolliert) | Passkey/Gerät/Code nötig; zusammen mit einem Gerät mit Konto-Hülle reicht es (siehe unten) |
 | Server tauscht Umschläge oder Schlüssel | wird erkannt: AAD bindet IDs/Version, Tresorzugänge sind signiert, eigene Schlüssel werden gegen die Selbstsignatur und das entschlüsselte Geheimnis geprüft | Client prüft |
 | Server spielt alten Stand ein (Rollback) | Client sieht ältere Fassung eines Eintrags | **nicht verhindert** (bewusst; spätere Etappe: signierter Tresorstand) |
-| Server liefert manipulierten Web-Code | könnte Schlüssel abgreifen | strenge CSP, keine fremden Skripte; die Android-App ist davon nicht betroffen (Code aus der signierten APK). Web bleibt zweite Wahl |
+| Server liefert manipulierten Web-Code | könnte Schlüssel abgreifen | strenge CSP, keine fremden Skripte; die Apps sind davon nicht betroffen (Code aus dem signierten Paket). Web bleibt zweite Wahl |
 | Schadsoftware im Browser/auf dem Gerät | sieht entsperrte Daten | ausserhalb des Modells; automatisches Sperren, Zwischenablage nach 30 s leer |
 | Verliert Wiederherstellungscode und alle Passkeys | persönlicher Tresor verloren; Gruppentresore nach «Konto zurücksetzen» wieder über Freischalten | Erinnerung beim Einrichten, neuer Code in den Einstellungen |
 
@@ -127,6 +127,29 @@ Ausfüllen braucht die Entsperrung mit der Bildschirmsperre (persönliches Handy
 Freigabe geht es nicht. Auf Android 8–11 schützt vor Overlays nur das Filtern verdeckter
 Berührungen; Bildschirmfilter-Apps können dort das Antippen verhindern.
 
+## Desktop-App (Etappe 3c)
+
+Auf dem Computer liegt der Geräteschlüssel im Schlüsselbund des Systems (Format und Wege je System
+in [krypto.md](krypto.md#desktop-app-schlüsselbund-etappe-3c)). Wichtigster Unterschied zum
+Android-Keystore: **Kein Desktop-Schlüsselbund bindet einen Schlüssel so an die Abfrage, dass ihn
+ein anderes Programm desselben Benutzers nicht lesen könnte.** macOS fragt bei fremden Programmen
+zwar nach (Zugriffsliste des Eintrags), Windows (DPAPI) und Linux (Secret Service, entsperrt mit
+der Sitzung) nicht. Touch ID bzw. Windows Hello sind darum ein Tor **der App** gegen Menschen am
+Gerät, nicht gegen Schadsoftware unter demselben Benutzer.
+
+| Angreifer / Fall | Was er erreicht | Schutz |
+|---|---|---|
+| Computer gestohlen, ausgeschaltet oder abgemeldet | nichts: der Schlüsselbund ist mit dem Benutzerpasswort verschlüsselt (macOS, Windows DPAPI, GNOME Keyring); Festplattenverschlüsselung (FileVault, BitLocker, LUKS) zusätzlich empfohlen | Gerät von einem anderen Gerät aus **entfernen**: Umschlag (macOS/Windows) bzw. Serverhälfte (Linux) gelöscht, der Schlüssel öffnet danach nichts |
+| Jemand sitzt am angemeldeten Computer, App gesperrt | macOS/Windows: braucht Touch ID, Mac-Passwort bzw. Windows-Hello-PIN. Linux: braucht eine frische authentik-Anmeldung (Passwort, Passkey) | Wer das Benutzerpasswort bzw. die PIN kennt, öffnet den Tresor – wie die Handy-PIN auf Android. Wer das ausschliessen will, sagt bei «persönlicher Computer?» Nein |
+| Computer offen, App entsperrt | sieht, was offen ist | sperrt nach Untätigkeit und 5 min minimiert (einstellbar, auch sofort) |
+| Schadsoftware unter demselben Benutzer | kann den Schlüsselbund-Eintrag lesen (Windows, Linux; macOS nach Rückfrage) und die entsperrte App beobachten. Auf macOS/Windows hat sie damit `D`, braucht aber noch die authentik-Anmeldung der App (Refresh-Token liegt im selben Eintrag) | ausserhalb des Modells, wie Schadsoftware im Browser. Auf Linux hilft die Konto-Hülle etwas: ohne frische authentik-Anmeldung keine Serverhälfte |
+| Anderes Programm fängt die Rückkehr von authentik ab (Port auf 127.0.0.1) | höchstens den Autorisierungscode – ohne den PKCE-Verifier der App wertlos; der Port ist zufällig, lauscht nur auf 127.0.0.1 und nur für eine Anmeldung | PKCE (S256), `state` |
+| Zwischenablage (Verlauf, Clipboard-Manager, andere Programme) | kopierte Passwörter, solange sie drin sind | nach 30 s geleert, wenn noch das Kopierte drin ist; Verlaufsprogramme (z. B. Windows Win+V, KDE Klipper) können es trotzdem behalten – dort den Verlauf ausschalten |
+| Bildschirmaufnahme, Bildschirmfreigabe | Windows (ab 10 Version 2004) und macOS: Fenster schwarz, solange der Tresor offen ist (Content Protection). macOS 15 und neuer: manche Aufnahmeprogramme halten sich nicht mehr daran. Linux: keine Möglichkeit | Nicht während einer Freigabe entsperren |
+| Rosenweg-Station, jemand anderes setzt sich an eine offene Sitzung | sieht, was offen ist; nach dem automatischen Sperren braucht es eine frische authentik-Anmeldung im Browser (`prompt=login`), Kerberos reicht dort nicht | Bildschirmsperre und Zwangsabmeldung der Station (os-stationen); die App sperrt nach Untätigkeit |
+| Rosenweg-Station: AD-Passwort einer Person bekannt | Das AD-Passwort öffnet authentik (LDAP) **und** den mitreisenden Schlüsselbund auf dem Fileserver – wer beides hat, also an eine Station oder an die Freigabe im internen Netz kommt, öffnet den Tresor. Von aussen (nur authentik) nicht: ohne den Schlüsselbund keine Gerätehälfte | Grenze dieses Wegs (Entscheid 21.12.2026, bequemer als eine Stations-PIN). Wer das nicht will, schaltet in den Einstellungen «persönlich» aus oder entfernt «Rosenweg-Stationen» in der Geräteliste. Passwortwechsel legt den Schlüsselbund beiseite (os-stationen): danach einmal Code oder Freigabe |
+| Tastenkürzel der Schnellsuche | holt nur die App nach vorne; gesperrt verlangt sie zuerst das Entsperren | – |
+
 ## Gruppentresore (Etappe 2)
 
 | Angreifer / Fall | Was er erreicht | Schutz |
@@ -224,7 +247,7 @@ Freigabe steht im Tresorprotokoll (`automatisch_freigegeben`, für alle Mitglied
 - Externe Prüfung der Krypto-Schicht (Konzept: «externe Prüfung vor dem breiten Einsatz»).
 - Rate-Limit am Proxy für `/api/v1` (der Server selbst hat keins); wichtig auch für
   `/geraete/:id/entsperren` und `/freigaben`.
-- Geräteschlüssel für die Desktop-Apps (Etappe 3c: Schlüsselbund).
+- Desktop: Geräteschlüssel an die Hardware binden (Secure Enclave auf dem Mac, Windows Hello `KeyCredentialManager`/TPM) statt Schlüsselbund mit Abfrage als Tor der App.
 - Schutz vor Rollback (signierter Stand je Tresor, auch Mitgliederliste und Schlüsselversion).
 - Prüfcode auch für den ersten Aussteller eines Zugangs und für Admin-Schlüssel (heute Vertrauen beim ersten Mal).
 - Benachrichtigung per Mail, wenn ein Schlüssel auf Bestätigung wartet (heute nur in der App).

@@ -157,9 +157,11 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
     final konto = d.kontoEntsperrenMoeglich;
     final app = d.appEntsperrenMoeglich;
     final code = _mitCode || (!passkey && !konto && !app);
+    final w = d.worte;
     return Karte(titel: 'Tresor gesperrt', kinder: [
       Text('Angemeldet als ${d.nutzerName}.', textAlign: TextAlign.center),
       const SizedBox(height: 24),
+      if (d.geraetHinweis != null) ...[Hinweis(d.geraetHinweis!), const SizedBox(height: 16)],
       if (d.kontoMeldung != null) ...[Hinweis(d.kontoMeldung!, art: HinweisArt.warnung), const SizedBox(height: 16)],
       if (d.freigabeMeldung != null) ...[Hinweis(d.freigabeMeldung!, art: HinweisArt.warnung), const SizedBox(height: 16)],
       if (app && !code) ...[
@@ -167,11 +169,11 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
           key: const Key('mit-bildschirmsperre'),
           onPressed: _arbeitet ? null : () => _los(d.mitAppEntsperren),
           icon: const Icon(Icons.fingerprint),
-          label: const Text('Mit Bildschirmsperre entsperren'),
+          label: Text(w.knopf),
         ),
-        const Padding(
-          padding: EdgeInsets.only(top: 8, bottom: 8),
-          child: Text('Mit Fingerabdruck, Gesicht oder der PIN deines Handys.', textAlign: TextAlign.center),
+        Padding(
+          padding: const EdgeInsets.only(top: 8, bottom: 8),
+          child: Text(w.hinweis, textAlign: TextAlign.center),
         ),
         TextButton(onPressed: () => setState(() => _mitCode = true), child: const Text('Wiederherstellungscode verwenden')),
       ],
@@ -180,12 +182,18 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
           key: const Key('mit-konto'),
           onPressed: _arbeitet ? null : () => _los(d.mitKontoEntsperren),
           icon: const Icon(Icons.account_circle_outlined),
-          label: const Text('Mit Rosenweg-Konto entsperren'),
+          label: Text(w.knopf),
         ),
-        const Padding(
-          padding: EdgeInsets.only(top: 8, bottom: 8),
-          child: Text('Du meldest dich dazu nochmals bei authentik an, z. B. mit deinem Passkey.', textAlign: TextAlign.center),
+        Padding(
+          padding: const EdgeInsets.only(top: 8, bottom: 8),
+          child: Text(w.hinweis, textAlign: TextAlign.center),
         ),
+        if (d.anmeldungLaeuft && d.anmeldung.bleibtInApp)
+          TextButton(
+            key: const Key('anmeldung-abbrechen'),
+            onPressed: d.anmeldungAbbrechen,
+            child: const Text('Anmeldung im Browser abbrechen'),
+          ),
         if (passkey)
           OutlinedButton.icon(
             key: const Key('mit-passkey'),
@@ -209,9 +217,12 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: Text('Neues Gerät? Gib deinen Wiederherstellungscode ein oder lass es von einem Gerät freigeben, '
-                'auf dem dein Tresor offen ist. ${d.appSchluessel != null ? (d.appSperreVorhanden ? 'Danach entsperrst du '
-                    'hier mit der Bildschirmsperre deines Handys.' : 'Mit einer Bildschirmsperre am Handy entsperrst du '
-                    'danach mit Fingerabdruck oder PIN.') : 'Danach entsperrst du hier mit deinem Rosenweg-Konto.'}'),
+                'auf dem dein Tresor offen ist. ${d.geraetHinweis != null ? '' : d.appSchluessel != null ? (d.appSperreVorhanden
+                    ? 'Danach entsperrst du hier ${w.mitSperre}.'
+                    : w.computer
+                        ? 'Mit ${w.sperre} entsperrst du danach ohne Code.'
+                        : 'Mit einer Bildschirmsperre am Handy entsperrst du danach mit Fingerabdruck oder PIN.')
+                    : 'Danach entsperrst du hier mit deinem Rosenweg-Konto.'}'),
           ),
         TextField(
           key: const Key('code-eingabe'),
@@ -230,7 +241,7 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
           child: Text(_arbeitet ? 'Wird geprüft …' : 'Entsperren'),
         ),
         if (app)
-          TextButton(onPressed: () => setState(() => _mitCode = false), child: const Text('Doch mit Bildschirmsperre'))
+          TextButton(onPressed: () => setState(() => _mitCode = false), child: Text('Doch ${w.mitSperre}'))
         else if (konto)
           TextButton(onPressed: () => setState(() => _mitCode = false), child: const Text('Doch mit Rosenweg-Konto'))
         else if (passkey)

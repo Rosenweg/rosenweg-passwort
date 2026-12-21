@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:rosenweg_passwort/dienste/anmeldung.dart';
 import 'package:rosenweg_passwort/dienste/anmeldung_app.dart';
 import 'package:rosenweg_passwort/dienste/app_schluessel.dart';
+import 'package:rosenweg_passwort/dienste/geraet_worte.dart';
 import 'package:rosenweg_passwort/dienste/geraeteschluessel.dart';
 
 /// Keystore im Speicher: hält den Geräteschlüssel nur «eingeschlossen» und gibt
@@ -33,6 +34,8 @@ class TestAppSchluessel implements AppSchluessel {
 
   @override
   String get geraetName => 'Testhandy';
+  @override
+  GeraetWorte get worte => GeraetWorte.handy;
   @override
   Future<bool> verfuegbar() async => sperre;
   @override
@@ -94,6 +97,9 @@ class AppTestAnmeldung implements Anmeldung {
     _frisch = (auftrag: auftrag, idToken: 'id-token-$nonce');
   }
 
+  /// Wie nach einer Anmeldung mit nonce (Station: still per Kerberos).
+  void frischSetzen(String auftrag, String idToken) => _frisch = (auftrag: auftrag, idToken: idToken);
+
   @override
   ({String auftrag, String idToken})? frischeAnmeldungAbholen() {
     final f = _frisch;
@@ -114,6 +120,10 @@ class TestRueckweg implements Rueckweg {
   void zurueck(String uri) => _c.add(uri);
   @override
   Stream<String> get rueckkehr => _c.stream;
+  @override
+  Future<String> vorbereiten() async => AppAnmeldung.ruecksprung;
+  @override
+  Future<void> beenden() async {}
   @override
   Future<String?> abholen() async {
     final r = beimNeustart;

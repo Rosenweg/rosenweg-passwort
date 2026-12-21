@@ -17,6 +17,7 @@ import 'app_schluessel.dart';
 import 'geraeteschluessel.dart';
 import 'gruppen.dart';
 import 'konto.dart';
+import 'geraet_worte.dart';
 import 'passkey.dart';
 
 enum AppPhase { laden, abgemeldet, einrichten, gesperrt, offen, fehler }
@@ -66,7 +67,10 @@ class TresorDienst extends ChangeNotifier {
     this.kontoFrischSekunden = 600,
     this.freigabeSekunden = 600,
     this.nurAutofill = false,
-  }) : geraeteSchluessel = geraeteSchluessel ?? GeraeteSchluessel();
+    GeraetWorte? worte,
+    this.geraetHinweis,
+  }) : geraeteSchluessel = geraeteSchluessel ?? GeraeteSchluessel(),
+       _worte = worte; // ignore: prefer_initializing_formals
 
   final Krypto krypto;
   final PasswortApi api;
@@ -76,9 +80,39 @@ class TresorDienst extends ChangeNotifier {
   /// Nicht exportierbarer Schlüssel dieses Browsers für die Konto-Hülle.
   final GeraeteSchluessel geraeteSchluessel;
 
-  /// App (Android): Geräteschlüssel im Keystore, entsperrt mit der
-  /// Bildschirmsperre. Im Browser null.
+  /// App: Geräteschlüssel, entsperrt mit der Abfrage des Systems (Android:
+  /// Keystore und Bildschirmsperre; macOS/Windows: Schlüsselbund und Touch ID
+  /// bzw. Windows Hello). Im Browser und unter Linux null (Konto-Hülle).
   final AppSchluessel? appSchluessel;
+
+  final GeraetWorte? _worte;
+
+  /// Wie die Oberfläche dieses Gerät und seine Abfrage nennt.
+  GeraetWorte get worte => _worte ?? appSchluessel?.worte ?? GeraetWorte.browser;
+
+  /// Warum sich dieses Gerät nichts merken kann (Rosenweg-Station, kein
+  /// Schlüsselbund); null = es kann. Zeigen Entsperren und Einstellungen.
+  final String? geraetHinweis;
+
+  /// Wartet die App gerade auf die Anmeldung im Browser (Computer: mit
+  /// «Abbrechen», falls die Person den Browser geschlossen hat)?
+  bool anmeldungLaeuft = false;
+
+  /// Die wartende Anmeldung abbrechen.
+  void anmeldungAbbrechen() {
+    if (anmeldung case final Abbrechbar a) a.abbrechen();
+  }
+
+  Future<void> _mitAnmeldung(Future<void> Function() f) async {
+    anmeldungLaeuft = true;
+    notifyListeners();
+    try {
+      await f();
+    } finally {
+      anmeldungLaeuft = false;
+      notifyListeners();
+    }
+  }
 
   /// So frisch muss die authentik-Anmeldung zum Entsperren sein (vom Server, /konfiguration).
   final int kontoFrischSekunden;
@@ -235,7 +269,21 @@ class TresorDienst extends ChangeNotifier {
   Future<void> starten() async {
     try {
       final angemeldet = await anmeldung.beimStart();
-      if (!angemeldet) return _setze(AppPhase.abgemeldet);
+      if (!angemeldet) {
+        _setze(AppPhase.abgemeldet);
+        // Rosenweg-Station: still mit dem Kerberos-Ticket (geht das nicht, bleibt der Knopf).
+        if (anmeldung case final StillFaehig s when s.stillMoeglich) {
+          s.nurStill = true;
+          try {
+            await anmelden();
+          } finally {
+            s.nurStill = false;
+          }
+          // Ging es nicht still, bleibt einfach der Knopf (ohne Fehlermeldung).
+          if (phase == AppPhase.abgemeldet) _setze(AppPhase.abgemeldet);
+        }
+        return;
+      }
       await _angemeldet();
     } on AnmeldeFehler catch (e) {
       _setze(AppPhase.abgemeldet, f: e.meldung);
@@ -269,13 +317,15 @@ class TresorDienst extends ChangeNotifier {
   Future<void> anmelden() async {
     try {
       final h = geraeteSchluessel.verfuegbar ? await geraeteSchluessel.laden() : null;
-      if (h == null) {
-        await anmeldung.anmelden();
-      } else {
-        final a = KontoAuftrag(geraetId: h.geraetId, zufall: _zufallText());
-        await anmeldung.anmelden(
-            nonce: entsperrenNonce(a.geraetId, a.zufall), auftrag: a.toJson(), maxAlter: (kontoFrischSekunden - 60).clamp(0, kontoFrischSekunden));
-      }
+      await _mitAnmeldung(() async {
+        if (h == null) {
+          await anmeldung.anmelden();
+        } else {
+          final a = KontoAuftrag(geraetId: h.geraetId, zufall: _zufallText());
+          await anmeldung.anmelden(
+              nonce: entsperrenNonce(a.geraetId, a.zufall), auftrag: a.toJson(), maxAlter: (kontoFrischSekunden - 60).clamp(0, kontoFrischSekunden));
+        }
+      });
       if (anmeldung.bleibtInApp) await _angemeldet();
     } on AnmeldeFehler catch (e) {
       _setze(AppPhase.abgemeldet, f: e.meldung);
@@ -305,8 +355,8 @@ class TresorDienst extends ChangeNotifier {
     if (appSchluessel == null || h == null || h.kontoId != kontoId) return true;
     if (geraete.any((g) => g['id'] == h.geraetId && g['art'] == 'app')) return true;
     await _appHuelleVergessen();
-    kontoMeldung = 'Dieses Handy wurde aus deiner Geräteliste entfernt. Entsperre mit dem Wiederherstellungscode '
-        'oder lass es von einem anderen Gerät freigeben; danach richtet die App es neu ein.';
+    kontoMeldung = '${worte.dieses} wurde aus deiner Geräteliste entfernt. Entsperre mit dem Wiederherstellungscode '
+        'oder lass ${worte.es} von einem anderen Gerät freigeben; danach richtet die App ${worte.es} neu ein.';
     return false;
   }
 
@@ -445,7 +495,8 @@ class TresorDienst extends ChangeNotifier {
 
   String _zufallText() => base64Url.encode(krypto.zufall(24)).replaceAll('=', '');
 
-  /// Mit dem Rosenweg-Konto entsperren: zu authentik (verlässt die Seite).
+  /// Mit dem Rosenweg-Konto entsperren: zu authentik (verlässt im Browser die
+  /// Seite; die App unter Linux wartet auf die Rückkehr und entsperrt gleich).
   /// Normalerweise mit prompt=login (frisch anmelden). Wartet noch eine
   /// Bestätigung von eben, reicht max_age – die Anmeldung ist ja frisch.
   Future<void> mitKontoEntsperren() async {
@@ -453,11 +504,14 @@ class TresorDienst extends ChangeNotifier {
     if (g == null) throw StateError('Dieses Gerät ist nicht eingerichtet.');
     final a = KontoAuftrag(geraetId: g, zufall: _zufallText(), bestaetigung: _frisch);
     final nonce = entsperrenNonce(g, a.zufall);
-    if (_frisch != null) {
-      await anmeldung.anmelden(nonce: nonce, auftrag: a.toJson(), maxAlter: (kontoFrischSekunden - 60).clamp(0, kontoFrischSekunden));
-    } else {
-      await anmeldung.frischAnmelden(nonce: nonce, auftrag: a.toJson());
-    }
+    await _mitAnmeldung(() async {
+      if (_frisch != null) {
+        await anmeldung.anmelden(nonce: nonce, auftrag: a.toJson(), maxAlter: (kontoFrischSekunden - 60).clamp(0, kontoFrischSekunden));
+      } else {
+        await anmeldung.frischAnmelden(nonce: nonce, auftrag: a.toJson());
+      }
+    });
+    if (anmeldung.bleibtInApp) await _angemeldet();
   }
 
   /// Nach der Rückkehr von authentik: Serverhälfte holen, beide Schichten öffnen.
@@ -535,8 +589,8 @@ class TresorDienst extends ChangeNotifier {
         // Android hat den Schlüssel gelöscht (Bildschirmsperre geändert): Gerät neu einrichten.
         await _appHuelleVergessen();
         unawaited(api.geraetEntfernen(g).catchError((_) {}));
-        kontoMeldung = '${e.meldung} Entsperre mit dem Wiederherstellungscode oder lass dieses Handy von einem anderen '
-            'Gerät freigeben; danach richtet die App es neu ein.';
+        kontoMeldung = '${e.meldung} Entsperre mit dem Wiederherstellungscode oder lass ${worte.diesesAkk} '
+            'von einem anderen Gerät freigeben; danach richtet die App ${worte.es} neu ein.';
         notifyListeners();
         return;
       }
@@ -1410,7 +1464,7 @@ class TresorDienst extends ChangeNotifier {
     final o = b.schluessel;
     krypto.oeffentlichePruefen(o);
     final auftrag = jsonEncode({'konto': b.kontoId, 'zweck': b.zweck, 'name': b.name, 'box': hex(o.box), 'sign': hex(o.sign)});
-    await anmeldung.frischAnmelden(nonce: bestaetigungNonce(b.kontoId, o.box, o.sign), auftrag: auftrag);
+    await _mitAnmeldung(() => anmeldung.frischAnmelden(nonce: bestaetigungNonce(b.kontoId, o.box, o.sign), auftrag: auftrag));
     // App: zurück von authentik, ohne Neuladen. Ist der Tresor noch offen, gleich
     // signieren; sonst nach dem Entsperren (wie im Browser).
     if (anmeldung.bleibtInApp) {

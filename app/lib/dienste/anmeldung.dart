@@ -3,8 +3,8 @@
 // Anmeldung über authentik (OIDC). Im Browser ein eigener PKCE-Ablauf mit dem
 // Client «passwort» (eigene Adresse passwort.rosenweg4303.ch, strenge CSP –
 // darum nicht die Website-Sitzung wie in den anderen Web-Apps). Die Tokens
-// liegen nur im Arbeitsspeicher. Android: derselbe Client mit Rücksprung auf
-// die App (anmeldung_app.dart). Desktop folgt in Etappe 3c.
+// liegen nur im Arbeitsspeicher. Android und Computer: derselbe Client mit
+// Rücksprung auf die App bzw. auf 127.0.0.1 (anmeldung_app.dart, loopback.dart).
 import 'anmeldung_stub.dart' if (dart.library.js_interop) 'anmeldung_web.dart' as plattform;
 
 class OidcEinstellungen {
@@ -22,6 +22,21 @@ class AnmeldeFehler implements Exception {
   final String meldung;
   @override
   String toString() => meldung;
+}
+
+/// Eine Anmeldung, die auf die Rückkehr von authentik wartet und sich abbrechen
+/// lässt (App: die Person hat den Browser geschlossen).
+abstract class Abbrechbar {
+  void abbrechen();
+}
+
+/// Eine Anmeldung, die ohne Browser und ohne Eingabe gehen kann (Rosenweg-Station:
+/// Kerberos-Ticket der Sitzung). Dann meldet sich die App beim Start von selbst an.
+abstract class StillFaehig {
+  bool get stillMoeglich;
+
+  /// Nur still versuchen, keinen Browser öffnen (beim Start der App).
+  bool nurStill = false;
 }
 
 abstract class Anmeldung {

@@ -5,10 +5,14 @@
 // 'flutter create' template.
 
 // The application's name. By default this is also the title of the Flutter window.
-PRODUCT_NAME = rosenweg_passwort
+PRODUCT_NAME = Rosenweg Passwort
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = ch.rosenweg4303.rosenwegPasswort
+PRODUCT_BUNDLE_IDENTIFIER = ch.rosenweg4303.passwort
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright © 2026 ch.rosenweg4303. All rights reserved.
+PRODUCT_COPYRIGHT = Rosenweg
+
+// Programmdatei wie das Dart-Paket, ohne Leerzeichen und Umlaute: codesign
+// scheitert an "ü" im Namen der Programmdatei (Rosenweg Waschküche).
+EXECUTABLE_NAME = rosenweg_passwort

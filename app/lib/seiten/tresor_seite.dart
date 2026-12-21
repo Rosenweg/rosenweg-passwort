@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
 
 import '../app_info.dart';
+import '../dienste/desktop_umgebung.dart';
 import '../dienste/gruppen.dart';
 import '../dienste/tresor_dienst.dart';
 import '../werkzeuge.dart';
@@ -12,6 +13,7 @@ import 'freigabe_dialog.dart';
 import 'gruppen_dialoge.dart';
 import 'dienst_seite.dart';
 import 'mitglieder_seite.dart';
+import 'schnellsuche_dialog.dart';
 
 class TresorSeite extends StatefulWidget {
   const TresorSeite({super.key, required this.dienst});
@@ -85,9 +87,7 @@ class _TresorSeiteState extends State<TresorSeite> {
           context,
           ja
               ? (d.diesesGeraet != null
-                  ? (d.appSchluessel != null
-                      ? 'Dieses Handy ist eingerichtet: Ab jetzt entsperrst du mit der Bildschirmsperre.'
-                      : 'Dieses Gerät ist eingerichtet: Ab jetzt entsperrst du hier mit deinem Rosenweg-Konto.')
+                  ? '${d.worte.dieses} ist eingerichtet: Ab jetzt entsperrst du hier ${d.worte.mitSperre}.'
                   : 'Dieses Gerät liess sich nicht einrichten. Versuch es später in den Einstellungen nochmals.')
               : 'Gut, auf diesem Gerät legt die App nichts ab. Ändern kannst du das in den Einstellungen.');
     } catch (e) {
@@ -202,12 +202,15 @@ class _TresorSeiteState extends State<TresorSeite> {
       if (d.geraetFrage)
         abstand(WarnKarte(
           art: HinweisArt.info,
-          symbol: d.appSchluessel != null ? Icons.smartphone : Icons.computer,
-          titel: d.appSchluessel != null ? 'Ist das dein persönliches Handy?' : 'Ist das dein persönliches Gerät?',
-          text: d.appSchluessel != null
+          symbol: d.worte.computer ? Icons.computer : Icons.smartphone,
+          titel: 'Ist das dein ${d.worte.persoenlich}?',
+          text: d.appSchluessel != null && !d.worte.computer
               ? 'Auf deinem eigenen Handy entsperrst du künftig mit der Bildschirmsperre (Fingerabdruck, Gesicht oder PIN). '
                   'Auf einem geteilten Handy, dessen PIN andere kennen, wähle «Nein»: Dann legt die App hier nichts ab.'
-              : 'Auf deinem eigenen Gerät entsperrst du künftig einfach mit deinem Rosenweg-Konto (frische Anmeldung '
+              : d.appSchluessel != null
+              ? 'Auf deinem eigenen Computer entsperrst du künftig ${d.worte.mitSperre}. Auf einem geteilten Computer '
+                  '(Familie, Büro), an dem andere mit deinem Benutzerkonto arbeiten, wähle «Nein»: Dann legt die App hier nichts ab.'
+              : 'Auf deinem eigenen ${d.worte.persoenlich.split(' ').last} entsperrst du künftig einfach mit deinem Rosenweg-Konto (frische Anmeldung '
                   'bei authentik). Auf einem geteilten oder fremden Gerät wähle «Nein»: Dann legt die App hier nichts ab.',
           aktion: Wrap(spacing: 8, children: [
             TextButton(
@@ -326,6 +329,8 @@ class _TresorSeiteState extends State<TresorSeite> {
             key: const Key('menue'),
             onSelected: (w) async {
               switch (w) {
+                case 'schnellsuche':
+                  await schnellsucheZeigen(context, d);
                 case 'einstellungen':
                   await zeigePasswortEinstellungen(context, d);
                 case 'ueber':
@@ -336,6 +341,11 @@ class _TresorSeiteState extends State<TresorSeite> {
             },
             itemBuilder: (_) => [
               if (d.nutzerName.isNotEmpty) PopupMenuItem(enabled: false, child: Text(d.nutzerName)),
+              if (DesktopUmgebung.aktuell != null)
+                PopupMenuItem(
+                  value: 'schnellsuche',
+                  child: Text('Schnellsuche (${DesktopUmgebung.aktuell!.system == DesktopSystem.macos ? '⌘K' : 'Strg+K'})'),
+                ),
               const PopupMenuItem(value: 'einstellungen', child: Text('Einstellungen')),
               const PopupMenuItem(value: 'ueber', child: Text('Über Rosenweg Passwort')),
               const PopupMenuItem(value: 'abmelden', child: Text('Abmelden')),

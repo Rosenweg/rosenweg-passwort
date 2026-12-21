@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Geräteschlüssel der App (Android): 32 Byte Zufall, die beim Server den
+// Geräteschlüssel der App (Android; Computer: desktop_schluessel.dart): 32 Byte Zufall, die beim Server den
 // Umschlag des Kontogeheimnisses öffnen (geraet.art = 'app', AAD
 // geraet|<kontoId>|<geraetId>, wie Passkeys). Auf dem Handy liegt er nur
 // eingeschlossen von einem Schlüssel im Android-Keystore, der sich erst nach der
@@ -14,6 +14,7 @@
 import 'package:flutter/services.dart';
 
 import 'geraet_kanal.dart';
+import 'geraet_worte.dart';
 import 'geraeteschluessel.dart';
 
 /// Die Person hat die Abfrage der Bildschirmsperre abgebrochen.
@@ -25,6 +26,9 @@ class AppSchluesselAbgebrochen implements Exception {
 abstract class AppSchluessel {
   /// Name für die Geräteliste, z. B. «Google Pixel 8».
   String get geraetName;
+
+  /// Wie die Oberfläche das Gerät und seine Abfrage nennt (Handy, Mac, Windows).
+  GeraetWorte get worte;
 
   /// Hat das Handy eine Bildschirmsperre, mit der sich der Schlüssel schützen lässt?
   Future<bool> verfuegbar();
@@ -58,6 +62,9 @@ class KeystoreSchluessel implements AppSchluessel {
 
   @override
   String get geraetName => kanal.name;
+
+  @override
+  GeraetWorte get worte => GeraetWorte.handy;
 
   @override
   Future<bool> verfuegbar() async {

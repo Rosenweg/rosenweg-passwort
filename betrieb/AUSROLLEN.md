@@ -472,6 +472,85 @@ Autofill-Dienst mit; das Release entsteht nach dem Merge wie in Abschnitt 11
 9. *Einstellungen → Ausfüllen in anderen Apps → Ausschalten* → keine
    Vorschläge mehr.
 
+## 13. Desktop-App (Etappe 3c, App 0.3.0)
+
+Linux, Windows und macOS aus derselben Codebasis (`app/`). Am Server ändert
+sich nichts (Gerätearten `app` und `konto` gibt es schon).
+
+1. **authentik: zusätzliche Redirect-URI** am Provider «Passwort» (CT 114),
+   sonst lehnt authentik die Anmeldung der Desktop-App mit «Redirect URI
+   Error» ab. Die App kehrt nach RFC 8252 über einen Port auf 127.0.0.1
+   zurück, den das System bei jeder Anmeldung neu wählt – darum Modus
+   **Regex**:
+
+   | Matching | URL |
+   |---|---|
+   | regex | `^http://127\.0\.0\.1:[0-9]+/anmeldung$` |
+
+   **Erledigt am 21.12.2026** (eingetragen, Modus regex).
+
+   In der Oberfläche (*Anwendungen → Provider → Passwort → Bearbeiten →
+   Redirect-URIs → Hinzufügen*, Matching «Regex»; die bestehenden URIs
+   bleiben) oder den Blueprint `betrieb/authentik-passwort.yaml` neu
+   einspielen (Befehle im Kopf; er enthält alle drei URIs). Genau so
+   übernehmen: nur `127.0.0.1` (nicht `localhost`), nur `http`, nur der Pfad
+   `/anmeldung`. Gleiches Muster wie der Client `rosenweg-apps` aus
+   rosenweg-basis (dort mit `localhost`). Prüfen: Desktop-App →
+   *Anmelden* → Browser öffnet authentik → «Angemeldet – du kannst dieses
+   Fenster schliessen» → App angemeldet.
+2. **Org-Secrets** wie Abschnitt 11, dazu optional `MACOS_ZERTIFIKAT_P12`,
+   `MACOS_ZERTIFIKAT_PASSWORT`, `NOTAR_KEY_P8`, `NOTAR_KEY_ID`,
+   `NOTAR_ISSUER` (Developer ID und Notarisierung; ohne: ad hoc signiert,
+   Gatekeeper fragt beim ersten Start) und `WINDOWS_ZERTIFIKAT_PFX`,
+   `WINDOWS_ZERTIFIKAT_PASSWORT` (ohne: SmartScreen-Warnung) für das Repo
+   freigeben.
+3. **App-Register:** Text aus `apps-eintrag.json` in `Rosenweg/Website` →
+   `apps-register.json` nachführen (nennt jetzt auch Mac, Windows, Linux).
+   `/apps` bekommt mit dem Release `.deb`, Windows-Installer und DMG.
+4. **Release:** wie Abschnitt 11 (Version 0.3.0 in `app/pubspec.yaml` ist
+   neu). Linux und Android sofort, Windows und macOS werden nachgereicht.
+5. **Stationen:**
+   - **Website** (`Rosenweg/Website`, `api/lib/stationapps.js`,
+     `FESTE_SEITEN`): Eintrag für die Seite `rosenweg-passwort`, sonst bleibt
+     die App auf den Stationen unsichtbar («Seite nicht in der Programmliste»):
+     `{ id: 'rosenweg-passwort', name: 'Passwort', url: 'https://passwort.rosenweg4303.ch/', gruppe: 'Rosenweg' }`
+     (ohne `rechte`: für alle Angemeldeten).
+   - **os-stationen:** Nach dem Release legt der Job `stationen` einen PR mit
+     `pakete/rosenweg-passwort/paket.conf` an (VERSION, SHA256, SEITE,
+     STARTER); von Hand prüfen und mergen, dann lädt os-stationen das `.deb`
+     auf den PXE-Server.
+   - **authentik:** die Kerberos-Quelle `ad-kerberos` (wie für die übrigen
+     Apps) und die Regex-URI aus Schritt 1 (die stille Anmeldung nutzt
+     `http://127.0.0.1:0/anmeldung`).
+   - Prüfen: an Station A anmelden, App öffnen → still angemeldet → Code →
+     offen. Abmelden, an Station B anmelden, App öffnen → **ohne Eingabe**
+     offen. Automatisch sperren lassen → *Mit Rosenweg-Konto entsperren*
+     öffnet den Browser mit Passwortabfrage.
+6. **Linux-Rechner:** braucht einen Secret-Service-Dienst (GNOME Keyring,
+   KDE Wallet, KeePassXC), sonst merkt sich die App nichts (Code/Freigabe bei
+   jedem Start). Das `.deb` empfiehlt `gnome-keyring`.
+
+Prüfen je System:
+
+1. Installieren → *Anmelden* (Browser, zurück in die App) → mit dem
+   Wiederherstellungscode entsperren → «Ist das dein persönlicher Computer?»
+   *Ja* → macOS Touch ID/Mac-Passwort, Windows Hello; Linux nichts.
+2. App schliessen, neu öffnen → macOS/Windows: fragt sofort Touch ID bzw.
+   Windows Hello → offen. Linux: *Mit Rosenweg-Konto entsperren* bzw. beim
+   Öffnen direkt, wenn die authentik-Anmeldung jünger als 9 min ist.
+3. Im Web *Einstellungen → Geräte und Passkeys*: der Computer steht als
+   «App auf <Rechner> (Mac/Windows/Linux)», Art «App (Gerätesperre)» bzw.
+   «Rosenweg-Konto». Entfernen → in der App sperren und öffnen → «… wurde aus
+   deiner Geräteliste entfernt».
+4. Schnellsuche: in einem anderen Programm Strg+Umschalt+Leertaste
+   (macOS ⌘⇧Leertaste) → App vorne mit Suchfeld → Eintrag suchen → Enter →
+   App weg, Passwort in der Zwischenablage → nach 30 s leer. Unter Wayland
+   (Linux): Einstellungen → *Schnellsuche* zeigt den Hinweis, Strg+K in der
+   App geht.
+5. Windows/macOS: Bildschirmfreigabe (Teams, Zoom) bei offenem Tresor →
+   Fenster schwarz.
+6. Minimieren, 5 min warten → gesperrt.
+
 ## Update / Zurückrollen
 
 ```bash

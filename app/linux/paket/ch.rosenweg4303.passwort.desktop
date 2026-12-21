@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Rosenweg Passwort
+Comment=Passwörter und Zugänge sicher aufbewahren. Nur du kannst sie lesen – auch der Server nicht.
+Exec=rosenweg-passwort
+# Name im Symbol-Thema (hicolor), kein Pfad.
+Icon=rosenweg-passwort
+Terminal=false
+# Dateiname = GTK-Anwendungskennung (APPLICATION_ID in linux/CMakeLists.txt).
+StartupWMClass=ch.rosenweg4303.passwort
+# Kategorie "Rosenweg" im Startmenue der Stationen (os-stationen 60-programme.sh)
+Categories=Office;Utility;
+Keywords=Rosenweg;

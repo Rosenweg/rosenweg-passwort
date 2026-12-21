@@ -1,13 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import 'anmeldung.dart';
 import 'anmeldung_app.dart';
+import 'desktop_schluessel.dart';
+import 'desktop_umgebung.dart';
+import 'fenster.dart';
 import 'geraet_kanal.dart';
+import 'loopback.dart';
 
-/// Android: eigener PKCE-Ablauf mit Rücksprung in die App. Sonst (Tests,
-/// Desktop bis Etappe 3c): keine Anmeldung.
+/// Android: eigener PKCE-Ablauf mit Rücksprung in die App. Computer: derselbe
+/// Ablauf mit Rücksprung auf 127.0.0.1 (RFC 8252) und Tokens im Schlüsselbund
+/// des Systems (Station: nur im Arbeitsspeicher, dafür still per Kerberos). Sonst (Tests): keine Anmeldung.
 Anmeldung erstellen(OidcEinstellungen e, {bool nurGespeichert = false}) {
   final kanal = GeraetKanal.android;
   if (kanal != null) return AppAnmeldung(e, rueckweg: KanalRueckweg(kanal), ablage: SichereTokenAblage(), nurGespeichert: nurGespeichert);
+  final d = DesktopUmgebung.aktuell;
+  if (d != null) {
+    return AppAnmeldung(
+      e,
+      rueckweg: LoopbackRueckweg(angekommen: () => Fenster.nachVorne?.call()),
+      ablage: GeheimTokenAblage(d.tokenAblage),
+      oeffnen: standardBrowser,
+      abbruchErkennen: false,
+      still: d.still,
+    );
+  }
   return _Fehlt();
 }
 
@@ -18,7 +34,7 @@ class _Fehlt implements Anmeldung {
   Future<bool> beimStart() async => false;
   @override
   Future<void> anmelden({String? nonce, String? auftrag, int? maxAlter}) async =>
-      throw AnmeldeFehler('Die App für Computer folgt in Etappe 3c. Bitte im Browser öffnen.');
+      throw AnmeldeFehler('Auf diesem System gibt es keine Anmeldung. Bitte im Browser öffnen.');
   @override
   Future<String?> zugangsToken() async => null;
   @override

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Startet Rosenweg Passwort aus /opt/rosenweg-passwort (Flutter-Buendel sucht data/
+# und lib/ neben der echten Programmdatei; wie rosenweg-profil, rosenweg-vm).
+exec /opt/rosenweg-passwort/rosenweg_passwort "$@"
