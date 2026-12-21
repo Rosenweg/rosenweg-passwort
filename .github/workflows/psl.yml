@@ -1,0 +1,82 @@
+# Public Suffix List monatlich nachführen: führt app/tool/psl_aktualisieren.py aus
+# und öffnet bei Änderungen einen Pull Request (Zweig psl/aktualisieren). Die
+# App-Version bleibt unverändert; die neue Liste kommt mit der nächsten Version.
+#
+# Ein PR, den GITHUB_TOKEN öffnet, startet keine Workflows von selbst. Darum
+# startet dieser Workflow danach «Prüfen» (pruefen.yml) für den Zweig von Hand
+# (workflow_dispatch, dafür actions: write).
+#
+# Voraussetzung: Einstellungen → Actions → General → «Allow GitHub Actions to
+# create and approve pull requests». Fehlt sie, liegt der Zweig trotzdem bereit,
+# und der Lauf meldet einen Link zum Anlegen des PRs.
+#
+# Runner: nur von GitHub gehostete (öffentliches Repo).
+name: Public Suffix List
+
+on:
+  schedule:
+    - cron: '17 4 3 * *'   # am 3. jedes Monats, 04:17 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: psl
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  aktualisieren:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write        # Zweig psl/aktualisieren pushen
+      pull-requests: write   # PR öffnen
+      actions: write         # pruefen.yml für den Zweig starten
+    env:
+      ZWEIG: psl/aktualisieren
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with: { python-version: '3.x' }
+
+      - name: Liste holen
+        working-directory: app
+        run: python3 tool/psl_aktualisieren.py
+
+      - name: Geändert? (Datum im Kopf allein zählt nicht)
+        id: diff
+        run: |
+          set -euo pipefail
+          if git diff --quiet -I '^// Abgerufen: ' -I '^const pslStand = ' -- app/lib/dienste/psl_daten.dart; then
+            echo "Keine Änderung an den Regeln."
+            echo "geaendert=false" >> "$GITHUB_OUTPUT"
+          else
+            git diff --stat
+            echo "geaendert=true" >> "$GITHUB_OUTPUT"
+            echo "version=$(sed -n 's|^// Version der Liste: ||p' app/lib/dienste/psl_daten.dart)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Zweig pushen und PR öffnen
+        if: steps.diff.outputs.geaendert == 'true'
+        env:
+          VERSION: ${{ steps.diff.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -C "$ZWEIG"
+          git add app/lib/dienste/psl_daten.dart
+          git commit -q -m "Public Suffix List aktualisiert ($VERSION)"
+          git push -f origin "$ZWEIG"
+
+          titel="Public Suffix List aktualisieren ($VERSION)"
+          text="Monatliche Aktualisierung der eingebauten Public Suffix List (\`app/tool/psl_aktualisieren.py\`, Workflow \`psl.yml\`). Stand der Liste: $VERSION. Die App-Version bleibt; die Liste kommt mit der nächsten Version mit."
+          nummer=$(gh pr list --head "$ZWEIG" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$nummer" ]; then
+            gh pr edit "$nummer" --title "$titel" --body "$text"
+            echo "PR #$nummer nachgeführt."
+          elif ! gh pr create --base "${{ github.event.repository.default_branch }}" --head "$ZWEIG" --title "$titel" --body "$text"; then
+            echo "::warning::PR konnte nicht geöffnet werden (Einstellung «Allow GitHub Actions to create and approve pull requests»?). Von Hand: ${{ github.server_url }}/${{ github.repository }}/compare/$ZWEIG?expand=1"
+          fi
+          gh workflow run pruefen.yml --ref "$ZWEIG"
