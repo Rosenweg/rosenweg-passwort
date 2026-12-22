@@ -199,6 +199,63 @@ weg. Abgelehnte Versuche (nicht frisch, falsche Person …) verbrauchen die nonc
   der eigene Browser ist, und merkt sich dann «nicht persönlich» (sonst legte sie die Hülle beim
   nächsten Entsperren gleich wieder an). Danach lässt sich die Hülle nie mehr öffnen.
 
+## Geteilte Telefone (Etappe 3e)
+
+Auf geteilten Rosenweg-Telefonen entsperrt die persönliche PIN aus Rosenweg Gerät. Je Person und
+Telefon eine dreifach eingepackte Hülle des Kontogeheimnisses `G`, `geraet.art = 'geteilt'`:
+
+```
+P      = Argon2id(PIN utf8, Salz 16, ops, mem)                       (crypto_pwhash, 32 Byte)
+N      = crypto_kdf(P, 1, "rwpwpin1")                                 PIN-Nachweis (an den Server)
+T      = crypto_kdf(P, 2, "rwpwpin1")                                 PIN-Teil (verlässt das Telefon nie)
+K      = BLAKE2b-256(Schlüssel S, 'rwpw1|geteilt-schluessel|<kontoId>|<geraetId>' ‖ T)
+innen  = Umschlag(K, G, AAD 'geteilt-huelle|<kontoId>|<geraetId>')    (XChaCha20-Poly1305, libsodium)
+aussen = 1 ‖ IV (12) ‖ AES-256-GCM(D, innen, AAD 'rwpw1|geteilt-geraet|<kontoId>|<geraetId>')   (Android-Keystore)
+```
+
+- `S` (Serverhälfte): 32 Byte Zufall, beim Anmelden des Geräts an den Server, dort in
+  `geraet.server_haelfte`. Der Server gibt sie nur gegen `N` heraus (`POST /geraete/:id/pin`);
+  er speichert `SHA-256(N)` (`pin_nachweis`), dazu Salz und Argon2-Parameter (`pin_salz`,
+  `pin_ops`, `pin_mem`; neu ops 3, 64 MiB wie der Wiederherstellungscode).
+- `D` (Telefon): AES-256-GCM-Schlüssel im Android-Keystore, Alias
+  `rosenweg-passwort-geteilt-<geraetId>`, wenn möglich StrongBox, **ohne** Abfrage der
+  Bildschirmsperre (die ist auf dem geteilten Telefon die PIN der gerade angemeldeten Person und
+  wechselt mit ihr). Er verlässt das Telefon nie.
+- `N` und `T` sind unabhängig (KDF mit verschiedenen IDs): Der Server lernt aus `N` nichts über `T`.
+  Öffnen braucht alle drei: PIN, `S` vom Server, `D` vom Telefon.
+- Anmelden wie jedes Gerät mit der Kontosignatur über
+  `geraet-anmelden|<kontoId>|<geraetId>|geteilt` ‖ `aussen`, dazu `serverHaelfte` und
+  `pin {salz, ops, mem, nachweis}`; nur mit dem Token der Anlage. Je Person und Telefon
+  (Nebenstelle aus dem Token) gibt es eine Hülle. Eine neue PIN ersetzt sie nur mit einer frischen
+  authentik-Anmeldung derselben Person:
+
+```
+nonce = base64url(SHA-256('rwpw1|geteilt-<zweck>|<geraetId>|<zufall>'))   (ohne «=»)
+zweck = ersetzen  (neue Hülle, geraetId der neuen)   |   freigeben  (gesperrte PIN, geraetId der bestehenden)
+```
+
+  Geprüft wie beim Entsperren mit dem Konto (`auth_time`, `KONTO_FRISCH_S`, jede nonce einmal über
+  `konto_nonce`), zusätzlich muss `sub` des ID-Tokens die Person des Tokens der Anlage sein.
+- **Fehlversuche** zählt der Server (`pin_fehler`); bei `PIN_VERSUCHE` (Standard 5) setzt er
+  `pin_gesperrt`. Dann gibt er `S` auch für die richtige PIN nicht mehr heraus (423), bis
+  `POST /geraete/:id/pin/freigeben` mit frischer Anmeldung (Zweck `freigeben`). Richtig → Zähler 0.
+
+**Testvektor** (libsodium.js unabhängig geprüft; `server/test/geteilt.test.js`,
+`app/test/geteilt_test.dart`): PIN `4711`, Salz `01 02 … 10`, ops 2, mem 8 MiB,
+kontoId `11111111-1111-4111-8111-111111111111`, geraetId `22222222-2222-4222-8222-222222222222`,
+`S` = 32 × `33`, `G` = 32 × `44`, nonce = 24 × `55`:
+
+```
+P      = fe69d91ba2587e27c1f1ea60742fcf5e2175aeffb02b7ff8b20939130108b4a7
+N      = c8731e77342a754254cf6b2165a67e504183d6af7c1debd80b039cb8bb7d556c
+K      = deda9953d2e4e48d8da8df6521ee198b45fb74fb9a1287fc7d5e709e0a89220b
+innen  = 01555555555555555555555555555555555555555555555555ce549a3b5d48c769a469d32a98918b9f17f6caa93d69899a76d02274564dceb64717deee3dbbb12f9bea1d5aea819e7e
+```
+
+Die Schicht liegt in der App (`app/lib/dienste/geteilt.dart`, Keystore in
+`GeteiltTresor.kt`), nicht in `krypto/`: nur Android braucht sie, und das Paket `passwort_krypto`
+ist in der App auf einen Stand gepinnt.
+
 ## Freigabe neuer Geräte
 
 Ein neues Gerät bekommt `G` entweder über den Wiederherstellungscode oder von einem offenen Gerät

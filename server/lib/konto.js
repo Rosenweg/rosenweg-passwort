@@ -36,6 +36,21 @@ const MAX_OFFENE_FREIGABEN = 5;
 
 const antwort = (status, body) => ({ status, body });
 
+/**
+ * Wiederholungsschutz: jede nonce (und damit jedes ID-Token) nur einmal.
+ * Merken bis auth_time + Frische (+ Uhren-Spielraum), danach wäre das Token
+ * ohnehin abgelehnt. false = schon verwendet.
+ */
+async function nonceVerbrauchen(db, nonce, authTime, frischSekunden) {
+  await db.query('DELETE FROM konto_nonce WHERE ablauf <= now()');
+  const { rowCount: neu } = await db.query(
+    `INSERT INTO konto_nonce (nonce_hash, ablauf)
+     VALUES ($1, to_timestamp($2) + make_interval(secs => $3))
+     ON CONFLICT (nonce_hash) DO NOTHING`,
+    [crypto.createHash('sha256').update(nonce).digest(), authTime, frischSekunden + NONCE_SPIELRAUM_S]);
+  return neu === 1;
+}
+
 function einbinden(api, h) {
   const { pool, asynchron, mussKonto, protokoll, b64, config, pruefen } = h;
 
@@ -66,16 +81,9 @@ function einbinden(api, h) {
       if (!(e instanceof AnmeldeFehler)) throw e;
       return antwort(403, { fehler: 'frische_anmeldung', grund: e.message });
     }
-    // Wiederholungsschutz: jede nonce (und damit jedes ID-Token) nur einmal.
-    // Merken bis auth_time + Frische (+ Uhren-Spielraum), danach wäre das
-    // Token ohnehin abgelehnt.
-    await db.query('DELETE FROM konto_nonce WHERE ablauf <= now()');
-    const { rowCount: neu } = await db.query(
-      `INSERT INTO konto_nonce (nonce_hash, ablauf)
-       VALUES ($1, to_timestamp($2) + make_interval(secs => $3))
-       ON CONFLICT (nonce_hash) DO NOTHING`,
-      [crypto.createHash('sha256').update(nonce).digest(), authTime, config.kontoFrischSekunden + NONCE_SPIELRAUM_S]);
-    if (!neu) return antwort(403, { fehler: 'frische_anmeldung', grund: 'schon_verwendet' });
+    if (!await nonceVerbrauchen(db, nonce, authTime, config.kontoFrischSekunden)) {
+      return antwort(403, { fehler: 'frische_anmeldung', grund: 'schon_verwendet' });
+    }
     await db.query('UPDATE geraet SET zuletzt_gesehen = now() WHERE id = $1', [id]);
     await protokoll(db, k.id, 'konto_entsperrt', { geraet: id }, { anmeldung: new Date(authTime * 1000).toISOString() });
     return antwort(200, { serverHaelfte: b64(g.server_haelfte) });
@@ -189,4 +197,4 @@ function einbinden(api, h) {
   }));
 }
 
-module.exports = { einbinden, entsperrenNonce, MAX_OFFENE_FREIGABEN };
+module.exports = { einbinden, entsperrenNonce, nonceVerbrauchen, MAX_OFFENE_FREIGABEN };

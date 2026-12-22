@@ -13,6 +13,8 @@ const { middleware } = require('./auth');
 const gruppen = require('./gruppen');
 const dienst = require('./dienst');
 const kontoEntsperren = require('./konto');
+const geteilt = require('./geteilt');
+const { erlaubtAmTelefon } = require('./anlage');
 const { signalZentrale } = require('./signale');
 
 const b64 = (b) => (b ? Buffer.from(b).toString('base64') : null);
@@ -53,7 +55,7 @@ function sicherheitsHeader(csp) {
   };
 }
 
-function erstellen({ pool, config, pruefen, abgleich = null, signale = null, protokollFehler = console.error }) {
+function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, signale = null, protokollFehler = console.error }) {
   const app = express();
   // Signale an die Geräte (Etappe 3d); server.js gibt FCM und MQTT mit.
   app.signale = signale || signalZentrale({ pool });
@@ -91,11 +93,16 @@ function erstellen({ pool, config, pruefen, abgleich = null, signale = null, pro
   app.signale.offenEinbinden(api);
 
   // ───── ab hier angemeldet ─────
-  api.use(middleware(pruefen, { dienstTokenSha256: config.dienstTokenSha256 }));
+  api.use(middleware(pruefen, { dienstTokenSha256: config.dienstTokenSha256, anlage }));
   // Der Tresor-Dienst darf nur wenige Endpunkte benutzen (kein eigener Tresor, keine Einträge schreiben).
   api.use((req, res, next) => {
     if (!req.nutzer.dienst || dienst.erlaubtFuerDienst(req.method, req.path)) return next();
     res.status(403).json({ fehler: 'nicht_fuer_dienst' });
+  });
+  // Geteilte Telefone (Anlage-Token): einiges nur mit authentik (lib/anlage.js).
+  api.use((req, res, next) => {
+    if (!req.nutzer.geteilt || erlaubtAmTelefon(req.method, req.path)) return next();
+    res.status(403).json({ fehler: 'nicht_am_geteilten_telefon' });
   });
 
   const asynchron = (fn) => (req, res, next) => fn(req, res, next).catch(next);
@@ -116,6 +123,8 @@ function erstellen({ pool, config, pruefen, abgleich = null, signale = null, pro
 
   /** Admin des Passwortmanagers: authentik-Gruppe aus dem Token, sonst aus dem letzten AD-Abgleich. */
   async function istAdmin(req) {
+    // Am geteilten Telefon (nur Karte/Sitzung der Anlage) nie Admin.
+    if (req.nutzer.geteilt) return false;
     let g = req.nutzer.gruppen;
     if (!g.length && abgleich?.an) g = abgleich.gruppenVon(req.nutzer.sub) || [];
     return g.some((x) => config.adminGruppen.includes(String(x).toLowerCase()));
@@ -130,7 +139,7 @@ function erstellen({ pool, config, pruefen, abgleich = null, signale = null, pro
     wiederherstellung: { salz: b64(k.wh_salz), ops: k.wh_ops, mem: Number(k.wh_mem), umschlag: b64(k.wh_umschlag) },
   });
 
-  const geraetJson = (g) => ({
+  const geraetJson = (g, req) => ({
     id: g.id,
     name: g.name,
     art: g.art,
@@ -139,6 +148,8 @@ function erstellen({ pool, config, pruefen, abgleich = null, signale = null, pro
     freigegebenVon: g.freigegeben_von,
     erstellt: g.erstellt,
     zuletztGesehen: g.zuletzt_gesehen,
+    // Geteiltes Telefon: Telefon, PIN-Parameter und Sperre (lib/geteilt.js)
+    ...geteilt.geraetZusatz(g, req?.nutzer),
   });
 
   api.get('/ich', asynchron(async (req, res) => {
@@ -158,7 +169,7 @@ function erstellen({ pool, config, pruefen, abgleich = null, signale = null, pro
     res.json({
       nutzer: { name: req.nutzer.name, email: req.nutzer.email, admin, ...(admin ? { offeneBestaetigungen: offen } : {}) },
       konto: k ? kontoJson(k) : null,
-      geraete: geraete.map(geraetJson),
+      geraete: geraete.map((g) => geraetJson(g, req)),
     });
   }));
 
@@ -168,18 +179,21 @@ function erstellen({ pool, config, pruefen, abgleich = null, signale = null, pro
    * Hülle (Formatbyte 1, AES-GCM mit dem Geräteschlüssel des Browsers), dazu die
    * Serverhälfte (32 Byte), die der Server nur bei frischer Anmeldung herausgibt.
    */
-  function geraetLesen(g, kontoId, signPublic, { konto = false } = {}) {
+  function geraetLesen(g, kontoId, signPublic, { konto = false, amTelefon = false } = {}) {
     const id = P.uuid(g.id, 'geraet.id');
     const art = g.art;
-    if (art !== 'app' && art !== 'passkey' && !(konto && art === 'konto')) throw new P.EingabeFehler('geraet.art');
-    const umschlag = art === 'konto' ? P.bytes(g.umschlag, 'geraet.umschlag', { min: 1 + 12 + 16, max: 1024 }) : P.umschlag(g.umschlag, 'geraet.umschlag', 1024);
+    // Am geteilten Telefon (Anlage-Token) nur die Art «geteilt», und die nur dort.
+    if (amTelefon ? art !== 'geteilt' : (art !== 'app' && art !== 'passkey' && !(konto && art === 'konto'))) throw new P.EingabeFehler('geraet.art');
+    const huelle = art === 'konto' || art === 'geteilt';
+    const umschlag = huelle ? P.bytes(g.umschlag, 'geraet.umschlag', { min: 1 + 12 + 16, max: 1024 }) : P.umschlag(g.umschlag, 'geraet.umschlag', 1024);
     if (umschlag[0] !== 1) throw new P.EingabeFehler('geraet.umschlag', 'formatversion');
     const credentialId = art === 'passkey' ? P.bytes(g.credentialId, 'geraet.credentialId', { max: 1023 }) : null;
-    const serverHaelfte = art === 'konto' ? P.bytes(g.serverHaelfte, 'geraet.serverHaelfte', { genau: 32 }) : null;
+    const serverHaelfte = huelle ? P.bytes(g.serverHaelfte, 'geraet.serverHaelfte', { genau: 32 }) : null;
     const signatur = P.bytes(g.signatur, 'geraet.signatur', { genau: 64 });
     const nachricht = P.signText('geraet-anmelden', [kontoId, id, art], umschlag, credentialId || Buffer.alloc(0));
     if (!P.signaturOk(signPublic, nachricht, signatur)) throw new P.EingabeFehler('geraet.signatur', 'signatur');
-    return { id, art, umschlag, credentialId, serverHaelfte, name: P.text(g.name ?? '', 'geraet.name', { max: 100 }) };
+    const pin = art === 'geteilt' ? geteilt.pinLesen(g.pin) : null;
+    return { id, art, umschlag, credentialId, serverHaelfte, pin, name: P.text(g.name ?? '', 'geraet.name', { max: 100 }) };
   }
 
   async function geraetSpeichern(db, kontoId, g) {
@@ -351,13 +365,18 @@ function erstellen({ pool, config, pruefen, abgleich = null, signale = null, pro
     const k = await mussKonto(req, res);
     if (!k) return;
     const { rows } = await pool.query('SELECT * FROM geraet WHERE konto_id = $1 ORDER BY erstellt', [k.id]);
-    res.json({ geraete: rows.map(geraetJson) });
+    res.json({ geraete: rows.map((g) => geraetJson(g, req)) });
   }));
 
   api.post('/geraete', asynchron(async (req, res) => {
     const k = await mussKonto(req, res);
     if (!k) return;
-    const g = geraetLesen(req.body || {}, k.id, k.sign_public, { konto: true });
+    const amTelefon = Boolean(req.nutzer.geteilt);
+    const g = geraetLesen(req.body || {}, k.id, k.sign_public, { konto: !amTelefon, amTelefon });
+    if (amTelefon) {
+      const a = await geteiltApi.anmelden(req, k, g);
+      return res.status(a.status).json(a.body);
+    }
     await transaktion(pool, (db) => geraetSpeichern(db, k.id, g));
     res.status(201).json({ id: g.id });
   }));
@@ -376,7 +395,9 @@ function erstellen({ pool, config, pruefen, abgleich = null, signale = null, pro
     const id = P.uuid(req.params.id, 'id');
     const geloescht = await transaktion(pool, async (db) => {
       await db.query('UPDATE geraet SET freigegeben_von = NULL WHERE freigegeben_von = $1', [id]);
-      const r = await db.query('DELETE FROM geraet WHERE id = $1 AND konto_id = $2 RETURNING art, name', [id, k.id]);
+      // Am geteilten Telefon nur Geräte «geteilt» (andere Geräte entfernt man dort, wo authentik gilt).
+      const r = await db.query(
+        `DELETE FROM geraet WHERE id = $1 AND konto_id = $2${req.nutzer.geteilt ? " AND art = 'geteilt'" : ''} RETURNING art, name`, [id, k.id]);
       if (r.rowCount) await protokoll(db, k.id, 'geraet_entfernt', { geraet: id }, { art: r.rows[0].art, name: r.rows[0].name });
       return r.rowCount;
     });
@@ -581,6 +602,7 @@ function erstellen({ pool, config, pruefen, abgleich = null, signale = null, pro
   gruppen.einbinden(api, { pool, asynchron, mussKonto, protokoll, istAdmin, abgleich, b64 });
   dienst.einbinden(api, { pool, asynchron, mussKonto, protokoll, istAdmin, b64, config, pruefen });
   kontoEntsperren.einbinden(api, { pool, asynchron, mussKonto, protokoll, b64, config, pruefen });
+  const geteiltApi = geteilt.einbinden(api, { pool, asynchron, mussKonto, protokoll, b64, config, pruefen });
   app.signale.einbinden(api, { asynchron, mussKonto });
 
   api.use((req, res) => res.status(404).json({ fehler: 'unbekannt' }));

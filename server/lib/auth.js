@@ -98,8 +98,12 @@ function dienstPruefen(sha256hex, geheimnis) {
   return crypto.timingSafeEqual(ist, Buffer.from(sha256hex, 'hex'));
 }
 
-/** Express-Middleware: setzt req.nutzer oder antwortet 401. */
-function middleware(pruefen, { dienstTokenSha256 = '' } = {}) {
+/**
+ * Express-Middleware: setzt req.nutzer oder antwortet 401.
+ * [anlage] (lib/anlage.js, anlagePruefer): Anlage-Token geteilter Telefone; ohne
+ * ihn gilt nur authentik.
+ */
+function middleware(pruefen, { dienstTokenSha256 = '', anlage = null } = {}) {
   return async (req, res, next) => {
     const h = req.get('authorization') || '';
     const d = /^Dienst ([A-Za-z0-9._~+/=-]{32,200})$/.exec(h);
@@ -111,7 +115,7 @@ function middleware(pruefen, { dienstTokenSha256 = '' } = {}) {
     const m = /^Bearer ([A-Za-z0-9._~+/=-]+)$/.exec(h);
     if (!m) return res.status(401).json({ fehler: 'nicht_angemeldet' });
     try {
-      req.nutzer = await pruefen(m[1]);
+      req.nutzer = anlage && anlage.ist(m[1]) ? await anlage(m[1]) : await pruefen(m[1]);
       next();
     } catch (e) {
       if (e instanceof AnmeldeFehler) return res.status(401).json({ fehler: 'nicht_angemeldet', grund: e.message });

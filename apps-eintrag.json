@@ -6,6 +6,6 @@
   "paket": "ch.rosenweg4303.passwort",
   "logo": "/img/apps/rosenweg-passwort.png",
   "reihenfolge": 100,
-  "text": "Passwortmanager mit persönlichen und gemeinsamen Tresoren (Zero-Knowledge). Auf dem Handy mit Fingerabdruck, Gesicht oder Handy-PIN entsperren, auf dem Mac mit Touch ID, unter Windows mit Windows Hello; Schnellsuche per Tastenkürzel.",
+  "text": "Passwortmanager mit persönlichen und gemeinsamen Tresoren (Zero-Knowledge). Auf dem Handy mit Fingerabdruck, Gesicht oder Handy-PIN entsperren, auf dem Mac mit Touch ID, unter Windows mit Windows Hello; auf den geteilten Rosenweg-Telefonen mit der persönlichen PIN aus Rosenweg Gerät; Schnellsuche per Tastenkürzel.",
   "fuer": "Für alle Bewohnerinnen und Bewohner."
 }

@@ -9,6 +9,7 @@ const { abgleicher } = require('./lib/abgleich');
 const { signalZentrale } = require('./lib/signale');
 const { fcmSender } = require('./lib/fcm');
 const { mqttMelder } = require('./lib/zustellung');
+const { anlagePruefer, personSucher } = require('./lib/anlage');
 
 async function start() {
   const pool = db.pool(config.datenbank);
@@ -32,7 +33,11 @@ async function start() {
   console.log(`Signale: Strom an, FCM ${fcm.aktiv ? 'an' : 'aus (FCM_SCHLUESSEL)'}, MQTT ${mqtt.aktiv ? 'an' : 'aus (ZUSTELLUNG_MQTT_URL)'}`);
   const signale = signalZentrale({ pool, fcm, mqtt, jeKonto: config.signaleJeKonto });
   await signale.starten();
-  const app = erstellen({ pool, config, pruefen: pruefer(config.oidc), abgleich, signale });
+  // Geteilte Telefone (Etappe 3e): Anlage-Token der PBX-API; braucht den authentik-Klienten
+  // (E-Mail → sub). Ohne PASSWORT_ANLAGE_SECRET aus.
+  const anlage = config.anlageGeheimnis ? anlagePruefer({ geheimnis: config.anlageGeheimnis, personFinden: personSucher(abgleich) }) : null;
+  console.log(`Geteilte Telefone: ${anlage ? (abgleich.an ? 'an' : 'an, aber ohne authentik-API (AUTHENTIK_API_TOKEN) geht keine Anmeldung') : 'aus (PASSWORT_ANLAGE_SECRET)'}`);
+  const app = erstellen({ pool, config, pruefen: pruefer(config.oidc), anlage, abgleich, signale });
   const server = app.listen(config.port, () => console.log(`rosenweg-passwort hört auf :${config.port}`));
   const ende = async () => {
     abgleich.stoppen();

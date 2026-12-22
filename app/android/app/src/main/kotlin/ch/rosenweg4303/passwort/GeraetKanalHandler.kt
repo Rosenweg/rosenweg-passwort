@@ -28,6 +28,7 @@ class GeraetKanalHandler(
     }
 
     private val tresor = GeraeteTresor(activity)
+    private val geteilt by lazy { GeteiltTresor(activity.applicationContext) }
     private val werte by lazy { activity.getSharedPreferences("rosenweg-passwort-werte", Context.MODE_PRIVATE) }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -105,7 +106,34 @@ class GeraetKanalHandler(
                 activity.getSystemService(AutofillManager::class.java)?.disableAutofillServices()
                 result.success(null)
             }
+            // Geteilte Rosenweg-Telefone (GeteiltTresor): PIN-Huelle im Keystore, ohne Abfrage
+            "geteiltPin" -> result.success(geteilt.pinGesetzt())
+            "geteiltVorhanden" -> geteiltAusfuehren(result) { geteilt.vorhanden(call.argument<String>("geraetId")!!) }
+            "geteiltEinpacken" -> geteiltAusfuehren(result) {
+                geteilt.einpacken(call.argument<String>("geraetId")!!, call.argument<ByteArray>("innen")!!, call.argument<ByteArray>("aad")!!)
+            }
+            "geteiltAuspacken" -> geteiltAusfuehren(result) {
+                geteilt.auspacken(call.argument<String>("geraetId")!!, call.argument<ByteArray>("aussen")!!, call.argument<ByteArray>("aad")!!)
+            }
+            "geteiltVergessen" -> geteiltAusfuehren(result) { geteilt.vergessen(call.argument<String>("geraetId")!!) }
             else -> result.notImplemented()
         }
+    }
+
+    /** Keystore-Arbeit ausserhalb des UI-Threads (StrongBox braucht ein paar hundert ms). */
+    private fun geteiltAusfuehren(result: MethodChannel.Result, arbeit: () -> Any?) {
+        Thread {
+            val antwort = try {
+                Result.success(arbeit().takeUnless { it is Unit })
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+            activity.runOnUiThread {
+                antwort.fold(
+                    { result.success(it) },
+                    { e -> result.error(if (e is javax.crypto.AEADBadTagException) "ungueltig" else "fehler", "${e.javaClass.simpleName} ${e.message ?: ""}".trim(), null) },
+                )
+            }
+        }.start()
     }
 }
