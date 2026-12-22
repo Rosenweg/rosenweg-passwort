@@ -13,6 +13,7 @@
 //   node tresor-dienst.js gruppe-bestaetigen <tresor-id>
 //                                                   AD-Gruppe eines gemerkten Tresors festlegen (nach «Gruppe nicht eindeutig»)
 //   node tresor-dienst.js zweifel-bestaetigen       in authentik fehlende gemerkte Personen als ausgetreten bestätigen
+//   node tresor-dienst.js ersatz-quittieren         ersetzte Schlüssel (Konto zurückgesetzt) nach Prüfung quittieren
 //   node tresor-dienst.js gesund                    für den Healthcheck
 //   node tresor-dienst.js                           laufen (Standard)
 //
@@ -23,6 +24,7 @@ const path = require('node:path');
 const readline = require('node:readline/promises');
 const K = require('./lib/krypto');
 const authentik = require('./lib/authentik');
+const { bindungPruefer } = require('./lib/bindung');
 const { dienst, apiKlient, ApiFehler, lokalerStand, alarmZustand } = require('./lib/tresordienst');
 const { signalWecker } = require('./lib/dienstsignale');
 
@@ -141,13 +143,27 @@ function gesund() {
   }
 }
 
+/**
+ * Bindung Konto → Person (sechste Prüfung): ID-Tokens selbst prüfen. Aussteller und Client sind
+ * fest im Dienst (wie in der App), nicht vom Server. Die Schlüssel (JWKS) holt der Dienst auf
+ * demselben Weg wie die authentik-API (AUTHENTIK_API_URL, intern), sonst OIDC_JWKS_URL.
+ */
+function bindungBauen(apiUrl) {
+  const issuer = (env.OIDC_ISSUER || 'https://authentik.rosenweg4303.ch/application/o/passwort/').replace(/\/?$/, '/');
+  const clientId = env.OIDC_CLIENT_ID || 'passwort';
+  const jwksUrl = env.OIDC_JWKS_URL || new URL(`${new URL(issuer).pathname}jwks/`, apiUrl).toString();
+  return bindungPruefer({ issuer, clientId, jwksUrl });
+}
+
 function dienstBauen() {
   const { kontoId, konto } = schluesselLesen();
   const a = api();
   const { apiUrl, apiToken } = { apiUrl: env.AUTHENTIK_API_URL || '', apiToken: env.AUTHENTIK_API_TOKEN || '' };
   if (!apiUrl || !apiToken) throw new Error('AUTHENTIK_API_URL und AUTHENTIK_API_TOKEN fehlen (nur lesendes Token, siehe AUSROLLEN.md).');
   const adminGruppen = (env.ADMIN_GRUPPEN || 'technik,präsident,praesident').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
-  const d = dienst({ api: a, authentik: authentik.klient({ apiUrl, apiToken }), konto, kontoId, adminGruppen, lokal: lokalerStand(ABLAGE_STAND) });
+  const d = dienst({
+    api: a, authentik: authentik.klient({ apiUrl, apiToken }), bindung: bindungBauen(apiUrl), konto, kontoId, adminGruppen, lokal: lokalerStand(ABLAGE_STAND),
+  });
   return { d, a, kontoId };
 }
 
@@ -174,7 +190,9 @@ async function adminVerankern(wer, ersetzen) {
   if (!wer) throw new Error('admin-verankern <konto-id|sub> [--ersetzen]');
   const { d } = dienstBauen();
   const r = await d.adminManuellVerankern(wer, async (a) => {
-    console.log(`\n${a.ersetzt ? 'ERSETZEN – ' : ''}Admin ${a.name} (${a.sub}, Konto ${a.kontoId})\n  eigener Prüfcode des Admins laut Server: ${a.pruefcode}\n`);
+    console.log(`\n${a.ersetzt ? 'ERSETZEN – ' : ''}Admin ${a.name}${a.benutzername ? ` (${a.benutzername})` : ''}${a.email ? ` <${a.email}>` : ''}`);
+    console.log(`  ${a.ausToken ? 'laut authentik (Bindung geprüft)' : 'laut Ablage des Dienstes'}: sub ${a.sub}, Konto ${a.kontoId}`);
+    console.log(`  eigener Prüfcode des Admins laut Server: ${a.pruefcode}\n`);
     console.log('Vergleiche ihn mit dem eigenen Prüfcode dieser Person: in ihrer App unter Einstellungen → «Mein Prüfcode»');
     console.log('(persönlich oder am Telefon). NICHT mit dem Prüfcode des Tresor-Dienstes (39069 …) vergleichen.');
     return (await frage('Stimmt er genau überein? (ja/nein) ')) === 'ja';
@@ -213,7 +231,15 @@ async function gruppeBestaetigen(tresorId) {
     console.log(`\nTresor ${x.tresorId} (Version ${x.version})`);
     console.log(`  gemerkt:                  ${x.gemerkt ?? '(keine)'}`);
     console.log(`  verschlüsselter Name:     ${x.name ?? '(nicht lesbar)'}`);
-    console.log(`  laut Server (unsicher):   ${x.server ?? '(fehlt)'}\n`);
+    console.log(`  laut Server (unsicher):   ${x.server ?? '(fehlt)'}`);
+    if (x.uebernommen) console.log(`  aus dem Namen übernommen: «${x.uebernommen.gruppe}» am ${x.uebernommen.zeit} (ALARM bis hier bestätigt)`);
+    console.log(`\nGemerkte Personen dieses Tresors (Gruppen laut authentik):`);
+    if (!x.personen.length) console.log('  (keine)');
+    for (const p of x.personen) {
+      console.log(`  ${p.name ?? '(fehlt in authentik)'}  sub ${p.sub}  Konto ${p.kontoId}${p.aktiv ? '' : '  (nicht aktiv)'}`
+        + `  Gruppen: ${p.gruppen ? p.gruppen.join(', ') || '–' : '–'}`);
+    }
+    console.log('');
     console.log('Welche AD-Gruppe gehört zu diesem Tresor? Nur eintippen, wenn das sicher ist (z. B. mit den');
     console.log('Mitgliedern oder der Einrichtung abgeklärt). Leer = abbrechen.');
     return (await frage('AD-Gruppe: ')) || null;
@@ -233,6 +259,19 @@ async function zweifelBestaetigen() {
   if ((await frage('Alle als ausgetreten bestätigen? (ja/nein) ')) !== 'ja') return console.log('Nichts geändert.');
   const r = await d.zweifelBestaetigen(z.fehlen.map((x) => x.sub));
   console.log(`Bestätigt: ${r.bestaetigt}.`);
+}
+
+async function ersatzQuittieren() {
+  const { d } = dienstBauen();
+  const liste = await d.ersatzListe();
+  if (!liste.length) return console.log('Keine ersetzten Schlüssel offen.');
+  console.log('Ersetzte Schlüssel (Konto zurückgesetzt, von einem Admin mit Bindung bestätigt):\n');
+  for (const x of liste) console.log(`  ${x.sub}  Konto ${x.alt} → ${x.neu}  am ${x.zeit}`);
+  console.log('\nNur quittieren, wenn die Person ihr Konto wirklich selbst zurückgesetzt hat (bei ihr nachfragen).');
+  console.log('Sonst: das neue Konto in der App ablehnen und die authentik-Anmeldung der Person prüfen (Passwort, Sitzungen).');
+  if ((await frage('Alle quittieren? (ja/nein) ')) !== 'ja') return console.log('Nichts geändert.');
+  const r = await d.ersatzQuittieren(liste.map((x) => x.sub));
+  console.log(`Quittiert: ${r.quittiert}.`);
 }
 
 async function laufen() {
@@ -265,9 +304,10 @@ async function laufen() {
       // Bei jedem ALARM nicht «gesund» melden: der Healthcheck schlägt an (README, «ALARM-Meldungen»).
       if (!alarmZustand(e)) fs.writeFileSync(LEBT, new Date().toISOString());
       else if (e.alarme?.length) console.error(`Tresor-Dienst: ${e.alarme.length} ALARM-Zustände in diesem Lauf: ${[...new Set(e.alarme.map((x) => x.split(':')[0]))].join(', ')}`);
-      if (e.eingerichtet || e.freigegeben || e.entfernt || e.gewechselt || e.wartet.length) {
+      if (e.eingerichtet || e.freigegeben || e.entfernt || e.gewechselt || e.wartet.length || e.ohneBindung?.length) {
         console.log(`Tresor-Dienst: ${e.tresore} Tresore, ${e.eingerichtet} eingerichtet, ${e.freigegeben} freigegeben, `
-          + `${e.entfernt} entfernt, ${e.gewechselt} Schlüsselwechsel${e.wartet.length ? `, warten auf Admin: ${e.wartet.join(', ')}` : ''}`);
+          + `${e.entfernt} entfernt, ${e.gewechselt} Schlüsselwechsel${e.wartet.length ? `, warten auf Admin: ${e.wartet.join(', ')}` : ''}`
+          + `${e.ohneBindung?.length ? `, warten auf neue App/Anmeldung: ${e.ohneBindung.join(', ')}` : ''}`);
       }
     } catch (f) {
       console.error(`Tresor-Dienst: Lauf fehlgeschlagen: ${f.message}`);
@@ -298,6 +338,7 @@ async function main() {
     case 'gruppen': return gruppen();
     case 'gruppe-bestaetigen': return gruppeBestaetigen(rest[0]);
     case 'zweifel-bestaetigen': return zweifelBestaetigen();
+    case 'ersatz-quittieren': return ersatzQuittieren();
     case 'gesund': return gesund();
     case 'laufen': return laufen();
     default: throw new Error(`Unbekannter Befehl «${befehl}»`);

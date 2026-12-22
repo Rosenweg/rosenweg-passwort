@@ -66,7 +66,7 @@ async function dienstEinrichten(h) {
   });
   const log = { log() {}, warn() {}, error: (m) => process.env.DIENST_LOG && console.error(m) };
   const d = dienst({ api, konto, kontoId, adminGruppen: ['technik'], log, lokal: speicherStand(),
-    authentik: authentikLib.klient({ apiUrl: 'https://authentik.test', apiToken: 't', holen }) });
+    bindung: u.bindung, authentik: authentikLib.klient({ apiUrl: 'https://authentik.test', apiToken: 't', holen }) });
   return { d, kontoId, o, konto };
 }
 async function bestaetigen(admin, kontoId, zweck) {

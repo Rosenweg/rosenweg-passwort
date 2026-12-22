@@ -74,7 +74,7 @@ async function dienstEinrichten(h) {
   });
   const log = { log: (m) => logs.push(['log', m]), warn: (m) => logs.push(['warn', m]), error: (m) => logs.push(['error', m]) };
   const d = dienst({ api, konto, kontoId, adminGruppen: ['technik'], log, lokal: speicherStand(),
-    authentik: authentikLib.klient({ apiUrl: 'https://authentik.test', apiToken: 't', holen }) });
+    bindung: u.bindung, authentik: authentikLib.klient({ apiUrl: 'https://authentik.test', apiToken: 't', holen }) });
   return { d, kontoId, o, konto, echt };
 }
 async function bestaetigen(admin, kontoId, zweck) {
@@ -312,7 +312,8 @@ test('Übergang: Gruppe einmalig aus dem verschlüsselten Tresornamen; nicht ein
   await ablageAendern(x, (j) => { delete j.tresore[x.t].gruppe; });
   logs.length = 0;
   let e = await x.d.lauf();
-  assert.deepEqual(e.alarme, []);
+  // Sechste Prüfung: Übernahme nur mit allen gemerkten Konten in der Gruppe, danach ALARM bis quittiert.
+  assert.deepEqual(e.alarme, [`gruppe_uebernommen:${x.t}`]);
   assert.equal(x.d.ablage().tresore[x.t].gruppe, 'r7');
   assert.ok(logs.some(([, m]) => m.includes('aus dem verschlüsselten Tresornamen übernommen')), JSON.stringify(logs));
   // Nochmals ohne Gruppe, und der Server meldet eine andere: nicht übernehmen.
@@ -370,7 +371,8 @@ test('Erstzuordnung: Bestätigung bindet den sub – der Server kann ein bestät
   const e = await x.d.lauf();
   assert.notEqual((await zugangVon(x.t, neu.id))?.status, 'aktiv');
   assert.equal(x.d.ablage().freigegeben['z-anna'].kontoId, x.anna.id, 'Pin von anna unverändert');
-  assert.ok(hatAlarm(e, 'pin_ohne_sub'), JSON.stringify(e.alarme));
+  // Sechste Prüfung: Die Bindung durch authentik nennt z-neu – der Server-sub zählt gar nicht.
+  assert.ok(hatAlarm(e, 'sub_abweichend'), JSON.stringify(e.alarme));
   // Einer Person ohne Pin (in der Gruppe) zugeordnet: ebenfalls nichts.
   benutzer('z-frei', ['r10']);
   h.get = (p, j) => {

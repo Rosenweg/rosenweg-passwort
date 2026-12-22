@@ -65,7 +65,7 @@ async function dienstEinrichten(api = u.dienstApi()) {
   const log = { log() {}, warn() {}, error: (m) => process.env.DIENST_LOG && console.error(m) };
   const d = dienst({
     api, konto, kontoId, adminGruppen: ['technik', 'präsident'], log,
-    authentik: authentikLib.klient({ apiUrl: 'https://authentik.test', apiToken: 't', holen }),
+    bindung: u.bindung, authentik: authentikLib.klient({ apiUrl: 'https://authentik.test', apiToken: 't', holen }),
   });
   return { d, kontoId, konto, o, code: KR.codeAus(codeBytes), r };
 }
@@ -496,7 +496,8 @@ test('PoC H2: Server schiebt dem Dienst ein Konto für ein AD-Mitglied ohne Kont
     (await u.pool.query('SELECT zugang_versiegelt FROM mitglied WHERE tresor_id = $1 AND konto_id = $2', [tId, kontoId])).rows[0];
   e = await d.lauf();
   assert.ok(!(await zugangVon(f.id))?.zugang_versiegelt, 'Dienst darf einem untergeschobenen Konto keinen Zugang geben');
-  assert.deepEqual(e.wartet, ['Dora']);
+  // Sechste Prüfung: ohne Bindung durch authentik wartet es (sub vom Server zählt nicht).
+  assert.deepEqual([e.wartet, e.ohneBindung], [[], ['Dora']]);
   // Der Server «bestätigt» selbst (gefälschte Signatur des Admins): der Dienst prüft die Kette selbst.
   await u.pool.query(
     'UPDATE bestaetigung SET bestaetigt = now(), bestaetigt_von = $2, signatur = $3 WHERE konto_id = $1',
