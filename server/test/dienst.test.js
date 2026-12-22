@@ -384,9 +384,17 @@ test('Wiederherstellen mit dem Code vom Papier ergibt dieselben Schlüssel', asy
   });
   const d = await api.get('/dienst/konto');
   const wh = d.wiederherstellung;
-  const zurueck = KR.wiederherstellen({ salz: B(wh.salz), ops: wh.ops, mem: wh.mem, umschlag: B(wh.umschlag) }, d.kontoId, KR.codeAus(codeBytes));
-  assert.equal(b64(zurueck.box.publicKey), d.boxPublic);
-  assert.throws(() => KR.wiederherstellen({ salz: B(wh.salz), ops: wh.ops, mem: wh.mem, umschlag: B(wh.umschlag) }, d.kontoId, KR.codeAus(Buffer.alloc(16, 1))));
+  // schnelle Parameter (ops 1, 8 MiB): Untergrenze der achten Prüfung nur hier absenken
+  KR.argon2MindestFuerTests({ ops: 1, mem: 8 * 1024 * 1024 });
+  try {
+    const zurueck = KR.wiederherstellen({ salz: B(wh.salz), ops: wh.ops, mem: wh.mem, umschlag: B(wh.umschlag) }, d.kontoId, KR.codeAus(codeBytes));
+    assert.equal(b64(zurueck.box.publicKey), d.boxPublic);
+    assert.throws(() => KR.wiederherstellen({ salz: B(wh.salz), ops: wh.ops, mem: wh.mem, umschlag: B(wh.umschlag) }, d.kontoId, KR.codeAus(Buffer.alloc(16, 1))));
+  } finally {
+    KR.argon2MindestFuerTests(null);
+  }
+  // ohne Absenken: der Dienst rechnet nicht mit den schwachen Werten vom Server
+  assert.throws(() => KR.wiederherstellen({ salz: B(wh.salz), ops: wh.ops, mem: wh.mem, umschlag: B(wh.umschlag) }, d.kontoId, KR.codeAus(codeBytes)), /zu schwach/);
   // gleiche ID, andere Schlüssel → abgelehnt; gleiche Schlüssel → nichts Neues
   const r = await api.post('/dienst/konto', {
     id: kontoId, boxPublic: b64(o.box), signPublic: b64(o.sign), signatur: b64(o.signatur),

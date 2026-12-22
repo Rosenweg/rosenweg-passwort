@@ -383,6 +383,8 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
             const Hinweis('Dein persönlicher Tresor lässt sich danach nicht mehr öffnen – niemand kann ihn wiederherstellen. '
                 'Gruppentresore bekommst du zurück, sobald ein anderes Mitglied dich neu freischaltet.', art: HinweisArt.warnung),
             const SizedBox(height: 12),
+            const Hinweis(TresorDienst.zuruecksetzenHinweisVerwaltet),
+            const SizedBox(height: 12),
             TextField(
               controller: eingabe,
               decoration: const InputDecoration(labelText: 'Zum Bestätigen ZURÜCKSETZEN eintippen'),

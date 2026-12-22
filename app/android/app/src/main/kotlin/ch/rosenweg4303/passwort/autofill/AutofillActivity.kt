@@ -3,7 +3,6 @@ package ch.rosenweg4303.passwort.autofill
 
 import android.app.Activity
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -12,6 +11,7 @@ import android.view.WindowManager
 import android.view.autofill.AutofillManager
 import android.view.autofill.AutofillValue
 import android.widget.Toast
+import ch.rosenweg4303.passwort.Fensterschutz
 import ch.rosenweg4303.passwort.GeraetKanalHandler
 import ch.rosenweg4303.passwort.R
 import ch.rosenweg4303.passwort.Zwischenablage
@@ -42,8 +42,7 @@ class AutofillActivity : FlutterFragmentActivity() {
         anfrage = Zwischenspeicher.holen(intent.getStringExtra(PasswortAutofillService.EXTRA_SCHLUESSEL))
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        window.decorView.filterTouchesWhenObscured = true
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) window.setHideOverlayWindows(true)
+        Fensterschutz.anwenden(window)
         setResult(Activity.RESULT_CANCELED)
     }
 

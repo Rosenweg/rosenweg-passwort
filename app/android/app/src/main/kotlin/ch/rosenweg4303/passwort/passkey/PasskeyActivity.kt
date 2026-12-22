@@ -23,6 +23,7 @@ import androidx.credentials.provider.CallingAppInfo
 import androidx.credentials.provider.PendingIntentHandler
 import androidx.credentials.provider.ProviderCreateCredentialRequest
 import androidx.credentials.provider.ProviderGetCredentialRequest
+import ch.rosenweg4303.passwort.Fensterschutz
 import ch.rosenweg4303.passwort.GeraetKanalHandler
 import ch.rosenweg4303.passwort.autofill.AssetLinksPruefer
 import ch.rosenweg4303.passwort.autofill.Zertifikate
@@ -75,8 +76,7 @@ class PasskeyActivity : FlutterFragmentActivity() {
         }
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        window.decorView.filterTouchesWhenObscured = true
-        window.setHideOverlayWindows(true)
+        Fensterschutz.anwenden(window)
         setResult(Activity.RESULT_CANCELED)
     }
 
@@ -156,7 +156,9 @@ class PasskeyActivity : FlutterFragmentActivity() {
                 PasskeyAufrufer.Grund.EIGENE_APP -> "Rosenweg Passwort kann sich nicht selbst einen Passkey geben."
             })
             is PasskeyAufrufer.Browser -> m += mapOf("art" to "web", "browser" to a.name, "domain" to a.host)
-            is PasskeyAufrufer.App -> m += mapOf("art" to "app", "paket" to a.paket, "appName" to Zertifikate.appName(this, a.paket))
+            // zertifikate: SHA-256 des Signierzertifikats; Dart merkt es im Eintrag und ordnet
+            // Eintraege mit gemerkter Signatur nur dieser App zu (achte Pruefung B-4).
+            is PasskeyAufrufer.App -> m += mapOf("art" to "app", "paket" to a.paket, "appName" to Zertifikate.appName(this, a.paket), "zertifikate" to a.zertifikate)
         }
         val rp: String
         when (modus) {
@@ -224,7 +226,7 @@ class PasskeyActivity : FlutterFragmentActivity() {
         val a = aufrufer ?: return abbrechen()
         val (id, paar) = erzeugt ?: return abbrechen()
         val req = erstellen?.callingRequest as? CreatePublicKeyCredentialRequest ?: return abbrechen()
-        val client = WebAuthn.clientDaten("webauthn.create", e.challenge, a.origin, (a as? PasskeyAufrufer.App)?.paket, req.clientDataHash)
+        val client = WebAuthn.clientDaten("webauthn.create", e.challenge, a, req.clientDataHash)
         val auth = WebAuthn.authenticatorData(e.rpId, WebAuthn.FLAGS_ERSTELLEN, 0, WebAuthn.attestierteDaten(id, paar.cose))
         val antwort = Intent()
         PendingIntentHandler.setCreateCredentialResponse(antwort, CreatePublicKeyCredentialResponse(WebAuthn.registrierungJson(id, client, auth, paar)))
@@ -243,7 +245,7 @@ class PasskeyActivity : FlutterFragmentActivity() {
         // Dart waehlt nur aus erlaubten; hier nochmals, damit nie ein fremder Passkey signiert.
         if (g.erlaubt.isNotEmpty() && B64.url(id) !in g.erlaubt) return abbrechen()
         val pkcs8 = B64.lesen(schluessel) ?: return abbrechen()
-        val client = WebAuthn.clientDaten("webauthn.get", g.challenge, a.origin, (a as? PasskeyAufrufer.App)?.paket, opt.clientDataHash)
+        val client = WebAuthn.clientDaten("webauthn.get", g.challenge, a, opt.clientDataHash)
         val (auth, sig) = WebAuthn.anmelden(rp, signCount, client, alg, pkcs8)
         pkcs8.fill(0)
         val antwort = Intent()

@@ -19,6 +19,7 @@ import 'anhang_dateien.dart';
 import 'anmeldung.dart';
 import 'api.dart';
 import 'app_schluessel.dart';
+import 'argon2_grenzen.dart';
 import 'bindung.dart';
 import 'dienst_pin.dart';
 import 'geraeteschluessel.dart';
@@ -751,6 +752,14 @@ class TresorDienst extends ChangeNotifier {
     }
   }
 
+  /// Hinweis zu «Konto zurücksetzen» (achte Prüfung P8-H1): Verwaltete AD-Tresore nimmt der
+  /// Tresor-Dienst dem alten Schlüssel erst weg, wenn ein Admin den neuen bestätigt hat. Wer
+  /// zurücksetzt, weil Code oder Gerät in fremde Hände geraten sein könnten, muss also einen
+  /// Admin anstossen – sonst bleiben diese Tresore für den alten Schlüssel offen.
+  static const zuruecksetzenHinweisVerwaltet = 'Verwaltete Tresore (AD-Tresore des Tresor-Dienstes) bleiben für deinen '
+      'alten Schlüssel offen, bis ein Admin deinen neuen Schlüssel bestätigt hat. Melde dich deshalb gleich bei einem Admin '
+      '(technik) – besonders, wenn Code, Passkey oder ein Gerät in fremde Hände geraten sein könnten.';
+
   /// Code und alle Passkeys verloren: neu einrichten. Der alte persönliche
   /// Tresor ist danach nicht mehr zu öffnen; Gruppentresore warten auf Freischaltung.
   /// Zuerst eine frische Anmeldung bei authentik (verlässt im Browser die
@@ -798,7 +807,8 @@ class TresorDienst extends ChangeNotifier {
     final w = _kontoDaten!['wiederherstellung'] as Map<String, dynamic>;
     final wh = Wiederherstellung(
       salz: ausB64(w['salz'] as String),
-      parameter: Argon2Parameter(ops: w['ops'] as int, mem: w['mem'] as int),
+      // Achte Prüfung P1: nur mit Mindestwerten (ops 3, 64 MiB), nie was der Server will.
+      parameter: Argon2Grenzen.ausServer(w, wofuer: 'den Wiederherstellungscode'),
       umschlag: ausB64(w['umschlag'] as String),
     );
     final k = krypto.wiederherstellen(wh, kontoId!, code);
@@ -1111,7 +1121,9 @@ class TresorDienst extends ChangeNotifier {
       return notifyListeners();
     }
     final p = g['pin'] as Map<String, dynamic>;
-    final ps = _gk.pinSchluessel(pin, ausB64(p['salz'] as String), Argon2Parameter(ops: p['ops'] as int, mem: p['mem'] as int));
+    // Achte Prüfung P1: der PIN-Nachweis geht an den Server – mit schwachen Parametern
+    // könnte er die PIN offline erraten. Darunter gar nicht erst rechnen.
+    final ps = _gk.pinSchluessel(pin, ausB64(p['salz'] as String), Argon2Grenzen.ausServer(p, wofuer: 'die PIN'));
     try {
       final Map<String, dynamic> r;
       try {

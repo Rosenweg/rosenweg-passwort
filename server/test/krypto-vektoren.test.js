@@ -152,9 +152,15 @@ test('lib/krypto.js: Konto, Prüfcode, Code, Wiederherstellung', async () => {
   assert.equal(hex(KR.codeLesen(w.code.toLowerCase().replace(/-/g, ' '))), w.codeBytes);
   assert.throws(() => KR.codeLesen(w.code.replace(/.$/, (c) => (c === '0' ? '1' : '0'))), KR.KryptoFehler);
   assert.equal(hex(KR.codeSchluessel(h(w.codeBytes), h(w.salz), w)), w.schluessel);
-  const zurueck = KR.wiederherstellen({ salz: h(w.salz), ops: w.ops, mem: w.mem, umschlag: h(w.umschlag) }, v.konto.kontoId, w.code);
-  assert.equal(hex(zurueck.geheimnis), v.konto.geheimnis);
-  assert.throws(() => KR.wiederherstellen({ salz: h(w.salz), ops: w.ops, mem: w.mem, umschlag: h(w.umschlag) }, v.tresor.tresorId, w.code), /passt nicht/);
+  // Testvektor mit schnellen Parametern (ops 2, 16 MiB): Untergrenze nur hier absenken.
+  KR.argon2MindestFuerTests({ ops: 1, mem: 8 * 1024 * 1024 });
+  try {
+    const zurueck = KR.wiederherstellen({ salz: h(w.salz), ops: w.ops, mem: w.mem, umschlag: h(w.umschlag) }, v.konto.kontoId, w.code);
+    assert.equal(hex(zurueck.geheimnis), v.konto.geheimnis);
+    assert.throws(() => KR.wiederherstellen({ salz: h(w.salz), ops: w.ops, mem: w.mem, umschlag: h(w.umschlag) }, v.tresor.tresorId, w.code), /passt nicht/);
+  } finally {
+    KR.argon2MindestFuerTests(null);
+  }
 });
 
 test('lib/krypto.js: Zugang, Name, Umschlüsseln, Ablage, Dienst-Bestätigung', async () => {

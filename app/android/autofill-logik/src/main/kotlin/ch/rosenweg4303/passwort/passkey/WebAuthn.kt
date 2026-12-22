@@ -68,14 +68,20 @@ object WebAuthn {
     }
 
     /**
-     * Zu signieren bzw. in die Antwort: Hat der Browser den Hash von clientDataJSON mitgegeben
-     * (privilegierte Aufrufer), zaehlt der; sonst bilden wir clientDataJSON selbst.
+     * Zu signieren bzw. in die Antwort: Hat ein **geprüfter Browser** ([PasskeyAufrufer.Browser],
+     * Allowlist mit Paket und Signatur) den Hash von clientDataJSON mitgegeben, zaehlt der – der
+     * Browser bildet clientDataJSON selbst. Jede andere App kann einen clientDataHash ohne
+     * Berechtigung setzen; uebernommen wuerde damit ein clientDataJSON mit beliebigem Origin
+     * signiert (z. B. https://bank.ch statt des apk-Origins, achte Pruefung B-1). Fuer Apps bilden
+     * wir clientDataJSON darum immer selbst (Origin `android:apk-key-hash:…`) und signieren dessen Hash.
      */
     class ClientDaten(val json: ByteArray, val hash: ByteArray)
 
-    fun clientDaten(typ: String, challenge: String, origin: String, androidPaket: String?, mitgegebenerHash: ByteArray?): ClientDaten {
-        val j = clientDataJson(typ, challenge, origin, androidPaket)
-        return ClientDaten(j, mitgegebenerHash?.takeIf { it.size == 32 } ?: sha256(j))
+    fun clientDaten(typ: String, challenge: String, aufrufer: PasskeyAufrufer, mitgegebenerHash: ByteArray?): ClientDaten {
+        require(aufrufer !is PasskeyAufrufer.Abgelehnt) { "Abgelehnter Aufrufer" }
+        val j = clientDataJson(typ, challenge, aufrufer.origin, (aufrufer as? PasskeyAufrufer.App)?.paket)
+        val hash = if (aufrufer is PasskeyAufrufer.Browser) mitgegebenerHash?.takeIf { it.size == 32 } else null
+        return ClientDaten(j, hash ?: sha256(j))
     }
 
     /** RegistrationResponseJSON fuer CreatePublicKeyCredentialResponse. */

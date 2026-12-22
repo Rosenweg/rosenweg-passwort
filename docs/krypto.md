@@ -216,7 +216,19 @@ aussen = 1 ‖ IV (12) ‖ AES-256-GCM(D, innen, AAD 'rwpw1|geteilt-geraet|<kont
 - `S` (Serverhälfte): 32 Byte Zufall, beim Anmelden des Geräts an den Server, dort in
   `geraet.server_haelfte`. Der Server gibt sie nur gegen `N` heraus (`POST /geraete/:id/pin`);
   er speichert `SHA-256(N)` (`pin_nachweis`), dazu Salz und Argon2-Parameter (`pin_salz`,
-  `pin_ops`, `pin_mem`; neu ops 3, 64 MiB wie der Wiederherstellungscode).
+  `pin_ops`, `pin_mem`; neu ops 3, 64 MiB wie der Wiederherstellungscode). **Mindestwerte (seit
+  der achten Prüfung, P1):** Die App rechnet `P` nur mit ops ≥ 3 und mem ≥ 64 MiB (höchstens
+  ops 20, 1 GiB) – liefert der Server weniger, bricht sie mit einem Fehler ab, bevor ein Nachweis
+  entsteht. Sonst könnte ein böswilliger Server schwache Parameter schicken und die PIN aus dem
+  zurückgeschickten `N` offline in Sekunden erraten. Dasselbe gilt für die Parameter des
+  Wiederherstellungscodes (App und Tresor-Dienst). Tests senken die Grenze nur im Code
+  (`test/flutter_test_config.dart`, `argon2MindestFuerTests`).
+- **Wer ist Rosenweg Gerät (seit der achten Prüfung, B-2):** Als geteiltes Telefon gilt das Handy
+  nur, wenn die Authority `ch.rosenweg4303.telefon.anlage` zum Paket `ch.rosenweg4303.telefon`
+  gehört und dessen aktuelle Signierzertifikate genau die von Rosenweg Passwort sind (Android 9+
+  `GET_SIGNING_CERTIFICATES`, darunter `GET_SIGNATURES`, zusätzlich
+  `PackageManager.checkSignatures`); geprüft vor jedem Token-Abruf. Vorher genügte, dass irgendeine
+  App die Authority anbot.
 - `D` (Telefon): AES-256-GCM-Schlüssel im Android-Keystore, Alias
   `rosenweg-passwort-geteilt-<geraetId>`, wenn möglich StrongBox, **ohne** Abfrage der
   Bildschirmsperre (die ist auf dem geteilten Telefon die PIN der gerade angemeldeten Person und
@@ -860,11 +872,22 @@ Das Paket `passwort_krypto` ändert sich nicht; Format 1 bleibt, der Server sieh
   keine Attestierung, wie bei allen synchronisierten Passkeys.
 - **COSE-Schlüssel:** ES256 `{1: 2, 3: -7, -1: 1, -2: x, -3: y}` (x, y je 32 Byte), EdDSA
   `{1: 1, 3: -8, -1: 6, -2: x}`.
-- **clientDataJSON:** Gibt ein privilegierter Browser den Hash mit (`clientDataHash`), wird über
-  diesen signiert. Sonst bildet die App
+- **clientDataJSON:** Gibt ein privilegierter Browser (Allowlist mit Paket und Signatur, siehe
+  `docs/sicherheit.md`) den Hash mit (`clientDataHash`), wird über diesen signiert – der Browser
+  bildet clientDataJSON selbst. Von jeder anderen App wird ein mitgegebener Hash **nicht**
+  übernommen (seit der achten Prüfung, B-1: vorher konnte eine App so über ein selbst gebautes
+  clientDataJSON mit Web-Origin signieren lassen). Dann bildet die App
   `{"type":"webauthn.get|create","challenge":…,"origin":…,"crossOrigin":false}` (für Apps dazu
-  `androidPackageName`). Origin eines Browsers: `https://<host>[:port]` von Credential Manager;
-  einer App: `android:apk-key-hash:<base64url(SHA-256 des Signierzertifikats)>`.
+  `androidPackageName`) und signiert dessen Hash. Origin eines Browsers: `https://<host>[:port]`
+  von Credential Manager; einer App: `android:apk-key-hash:<base64url(SHA-256 des
+  Signierzertifikats)>`.
+- **App vermerken (seit der achten Prüfung, B-4):** Entsteht ein Passkey aus einer App, trägt
+  die App im Eintrag `androidapp://<paket>` in `urls` und das SHA-256 des aktuellen
+  Signierzertifikats unter `apps` ein (dasselbe Feld wie beim Autofill:
+  `{"apps": {"<paket>": ["<hex>"]}}`; eine schon gemerkte Signatur bleibt). Fragt später eine App
+  dieses Pakets, zählen Einträge mit gemerkter Signatur nur, wenn sie passt (Passkeys und
+  Autofill); Einträge ohne gemerkte Signatur wie bisher. Vorher stand nur der Paketname im
+  Eintrag.
 - **Signatur:** über `authenticatorData ‖ SHA-256(clientDataJSON)`; ES256 DER-kodiert, EdDSA 64 Byte.
 - **signCount** bleibt 0 und wird nicht hochgezählt (wie bei Google und Apple): Ein Zähler über
   mehrere Geräte liefe ohne Abgleich rückwärts, und eine Seite würde den Passkey dann für geklont

@@ -156,6 +156,15 @@ Zuordnung? appZuordnung(String paket, List<String> zertifikate, Eintrag e) {
   return gemerkt.any(eigene.contains) ? Zuordnung.appSignatur : null;
 }
 
+/// Widerspricht keine gemerkte Signatur? true, wenn der Eintrag für [paket] keine
+/// Signatur gemerkt hat oder eine der [zertifikate] dazu passt (Passkeys, B-4).
+bool appSignaturPasst(String paket, List<String> zertifikate, Eintrag e) {
+  final gemerkt = appSignaturen(e)[paket] ?? const [];
+  if (gemerkt.isEmpty) return true;
+  final eigene = zertifikate.map(_hex).toSet();
+  return gemerkt.any(eigene.contains);
+}
+
 /// Webseiten aus den Einträgen, die zur App [paket] gehören könnten (Name der Seite
 /// rückwärts = Anfang des Paketnamens, z. B. postfinance.ch ↔ ch.postfinance.android).
 /// Nur diese fragt die App nach Digital Asset Links (höchstens [hoechstens]).

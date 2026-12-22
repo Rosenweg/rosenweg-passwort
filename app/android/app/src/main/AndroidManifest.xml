@@ -133,6 +133,9 @@
             android:value="2" />
     </application>
     <queries>
+        <!-- Geteilte Telefone: Paket und Signatur von Rosenweg Geraet pruefen, bevor die App dem
+             Anlage-Provider glaubt (AnlagePruefung.kt, achte Pruefung B-2). -->
+        <package android:name="ch.rosenweg4303.telefon" />
         <!-- Autofill: Signatur und Name der App lesen, die ausgefuellt werden soll (Android 11+
              sieht sonst keine anderen Apps). Nur Apps mit Startsymbol, kein QUERY_ALL_PACKAGES. -->
         <intent>

@@ -63,7 +63,8 @@ class PasskeyAnfrage {
     List<String> liste(String k) => [for (final x in (m[k] as List? ?? const [])) if (x is String) x];
     final herkunft = switch (m['art']) {
       'web' => AutofillHerkunft.web(m['domain'] as String, browser: m['browser'] as String?),
-      'app' => AutofillHerkunft.app(m['paket'] as String, appName: m['appName'] as String?),
+      // zertifikate: SHA-256 des aktuellen Signierzertifikats (vom Kotlin-Teil gelesen, B-4)
+      'app' => AutofillHerkunft.app(m['paket'] as String, appName: m['appName'] as String?, zertifikate: liste('zertifikate')),
       _ => null,
     };
     final rpId = m['rpId'];
@@ -266,7 +267,7 @@ class PasskeyAblauf extends ChangeNotifier {
     // Frisch geladen: Verzeichnis gleich nachführen (z. B. am Computer entfernte Passkeys).
     await _verzeichnisSchreiben(alle);
     if (a.modus == PasskeyModus.anmelden) {
-      treffer = passkeysFuer(a.rpId, alle, erlaubt: a.erlaubt);
+      treffer = passkeysFuer(a.rpId, alle, erlaubt: a.erlaubt, herkunft: a.herkunft);
       // Im Auswahlblatt von Android schon gewählt: nur dieser (falls es ihn im Tresor gibt).
       if (a.gewaehlt case final g?) {
         final nur = [for (final t in treffer) if (t.passkey.credentialId == g) t];
@@ -327,6 +328,9 @@ class PasskeyAblauf extends ChangeNotifier {
         neu = ziel.zustand.eintrag!.kopie();
         passkeyHinzufuegen(neu, p);
         if (!neu.urls.any((u) => hostVon(u) != null)) neu.urls.add('https://${a.rpId}');
+        // Aus einer App: Paket und Signatur vermerken (fehlende Signatur nachtragen, eine
+        // andere gemerkte bleibt – dann passt der Eintrag dieser App nicht, B-4).
+        if (!a.herkunft.web) herkunftErgaenzen(neu, a.herkunft);
         tId = ziel.tresorId;
         await dienst.inTresorSpeichern(tId, ziel.zustand, neu);
       } else {
@@ -419,13 +423,16 @@ PasskeyTreffer? ohneAuswahl(List<PasskeyTreffer> treffer) =>
 bool ausGemeinsamemTresor(List<PasskeyTreffer> treffer) => treffer.any((t) => !t.quelle.persoenlich);
 
 /// Neuer Eintrag für einen Passkey (ohne Passwort): Titel, Benutzer und Adresse der Seite.
-/// Kommt die Anfrage aus einer App, wird sie wie beim Autofill mit Paketname vermerkt.
+/// Kommt die Anfrage aus einer App, wird sie wie beim Autofill mit Paketname **und**
+/// Signatur vermerkt (`androidapp://<paket>`, `apps` im Eintrag). Achte Prüfung B-4: vorher
+/// nur der Paketname – Autofill hätte den Eintrag dann jeder App dieses Namens (mit
+/// Warnhinweis) vorgeschlagen.
 Eintrag neuerPasskeyEintrag(PasskeyAnfrage a, {String titel = ''}) {
   final e = Eintrag(
     titel: titel.trim().isNotEmpty ? titel.trim() : (a.rpName.isNotEmpty ? a.rpName : ohneWww(a.rpId)),
     benutzer: a.benutzerName,
     urls: ['https://${a.rpId}'],
   );
-  if (!a.herkunft.web) e.urls.add('androidapp://${a.herkunft.paket}');
+  if (!a.herkunft.web) herkunftErgaenzen(e, a.herkunft);
   return e;
 }
