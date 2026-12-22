@@ -118,17 +118,29 @@ class PasswortApi {
       _anfrage('GET', '/tresore/$tresor/anhaenge${eintrag == null ? '' : '?eintrag=$eintrag'}');
 
   /// Hochladen: Body = Kopflänge (u32 BE) ‖ Kopf ‖ Inhalt.
-  Future<Map<String, dynamic>> anhangHochladen(String tresor, String eintrag, String id, int schluesselVersion, Uint8List kopf, Uint8List inhalt) async {
+  Future<Map<String, dynamic>> anhangHochladen(String tresor, String eintrag, String id, int schluesselVersion, Uint8List kopf, Uint8List inhalt) =>
+      _anhangSenden('/tresore/$tresor/eintraege/$eintrag/anhaenge/$id?schluesselVersion=$schluesselVersion', kopf, inhalt);
+
+  /// Neu verschlüsselt hochladen: [id] ersetzt [alt] (gleicher Eintrag, gleicher Stand im Papierkorb).
+  Future<Map<String, dynamic>> anhangErsetzen(String tresor, String alt, String id, int schluesselVersion, Uint8List kopf, Uint8List inhalt) =>
+      _anhangSenden('/tresore/$tresor/anhaenge/$alt/ersetzen/$id?schluesselVersion=$schluesselVersion', kopf, inhalt);
+
+  Future<Map<String, dynamic>> _anhangSenden(String pfad, Uint8List kopf, Uint8List inhalt) async {
     final body = Uint8List(4 + kopf.length + inhalt.length);
     ByteData.sublistView(body).setUint32(0, kopf.length);
     body.setRange(4, 4 + kopf.length, kopf);
     body.setRange(4 + kopf.length, body.length, inhalt);
-    final r = await _roh('POST', '/tresore/$tresor/eintraege/$eintrag/anhaenge/$id?schluesselVersion=$schluesselVersion', body);
+    final r = await _roh('POST', pfad, body);
     return jsonDecode(utf8.decode(r)) as Map<String, dynamic>;
   }
 
   Future<Uint8List> anhangHerunterladen(String tresor, String id) => _roh('GET', '/tresore/$tresor/anhaenge/$id');
-  Future<void> anhangLoeschen(String tresor, String id) => _anfrage('DELETE', '/tresore/$tresor/anhaenge/$id');
+
+  /// In den Papierkorb bzw. ([endgueltig]) aus dem Papierkorb endgültig löschen.
+  Future<Map<String, dynamic>> anhangLoeschen(String tresor, String id, {bool endgueltig = false}) =>
+      _anfrage('DELETE', '/tresore/$tresor/anhaenge/$id${endgueltig ? '?endgueltig=1' : ''}');
+  Future<Map<String, dynamic>> anhangWiederherstellen(String tresor, String id) =>
+      _anfrage('POST', '/tresore/$tresor/anhaenge/$id/wiederherstellen', const {});
 
   Future<List<Map<String, dynamic>>> protokoll() async =>
       ((await _anfrage('GET', '/protokoll'))['protokoll'] as List).cast<Map<String, dynamic>>();

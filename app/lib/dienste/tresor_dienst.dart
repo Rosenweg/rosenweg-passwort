@@ -1627,6 +1627,8 @@ class TresorDienst extends ChangeNotifier {
           .toList()) {
         await schluesselWechseln(t.id);
       }
+      // Nach dem Entfernen (auch unterbrochen): Anhänge neu verschlüsseln, im Hintergrund.
+      anhaengeNeuVerschluesselnStarten();
       await wartendePruefen();
       await hinweiseLaden();
     } catch (e) {
@@ -1811,6 +1813,8 @@ class TresorDienst extends ChangeNotifier {
         ausgelassen: [for (final m in ausgelassen) m.name],
       );
       if (ergebnis.zuAendern.isNotEmpty || entfernte.isNotEmpty || ausgelassen.isNotEmpty) wechsel.add(ergebnis);
+      // Anhänge, die ein Entfernter kannte: gleich im Hintergrund neu verschlüsseln.
+      if ((r['anhaengeNeuVerschluesseln'] as int? ?? 0) > 0) anhaengeNeuVerschluesselnStarten();
       notifyListeners();
       return ergebnis;
     }
@@ -2113,7 +2117,17 @@ class TresorDienst extends ChangeNotifier {
   /// Höchstens so viele Anhänge an einem Eintrag (wie der Server).
   static const anhaengeJeEintrag = 20;
 
-  List<AnhangKopf> anhaengeVon(String eintragId) => List.unmodifiable(_anhaenge[eintragId] ?? const <AnhangKopf>[]);
+  /// So lange bleiben gelöschte Anhänge im Papierkorb (vom Server).
+  int anhangPapierkorbTage = 30;
+
+  /// Anhänge an [eintragId] ohne Papierkorb.
+  List<AnhangKopf> anhaengeVon(String eintragId) =>
+      List.unmodifiable((_anhaenge[eintragId] ?? const <AnhangKopf>[]).where((a) => a.geloescht == null));
+
+  /// Anhänge an [eintragId] im Papierkorb (zuletzt gelöschte zuerst).
+  List<AnhangKopf> anhaengeImPapierkorb(String eintragId) =>
+      List.unmodifiable((_anhaenge[eintragId] ?? const <AnhangKopf>[]).where((a) => a.geloescht != null).toList()
+        ..sort((a, b) => b.geloescht!.compareTo(a.geloescht!)));
 
   void _anhaengeVergessen() {
     for (final l in _anhaenge.values) {
@@ -2156,6 +2170,7 @@ class TresorDienst extends ChangeNotifier {
     anhangMax = r['max'] as int? ?? anhangMax;
     anhangQuote = r['quote'] as int? ?? anhangQuote;
     anhangBelegt = r['belegt'] as int? ?? 0;
+    anhangPapierkorbTage = r['papierkorbTage'] as int? ?? anhangPapierkorbTage;
     _anhaengeGeladen = true;
   }
 
@@ -2214,18 +2229,143 @@ class TresorDienst extends ChangeNotifier {
     return _ak.inhaltOeffnen(tId, a, inhalt);
   }
 
+  /// In den Papierkorb ([anhangPapierkorbTage] Tage, zählt weiter für die Quote).
   Future<void> anhangLoeschen(AnhangKopf a) async {
     try {
-      await api.anhangLoeschen(tresorId!, a.id);
+      final r = await api.anhangLoeschen(tresorId!, a.id);
+      a.geloescht = DateTime.tryParse(r['geloescht'] as String? ?? '')?.toLocal() ?? DateTime.now();
+    } on AntwortFehler catch (f) {
+      if (f.status != 404) rethrow; // schon endgültig weg
+      _anhangVergessen(a);
+    }
+    notifyListeners();
+  }
+
+  /// Aus dem Papierkorb zurückholen.
+  Future<void> anhangWiederherstellen(AnhangKopf a) async {
+    try {
+      await api.anhangWiederherstellen(tresorId!, a.id);
+    } on AntwortFehler catch (f) {
+      switch ((f.status, f.fehler)) {
+        case (409, 'zu_viele'):
+          throw StateError('Ein Eintrag hat höchstens $anhaengeJeEintrag Anhänge. Lösche zuerst einen anderen.');
+        case (409, 'geloescht'):
+          throw StateError('Der Eintrag liegt im Papierkorb. Hol zuerst den Eintrag zurück.');
+        case (404, _):
+          _anhangVergessen(a);
+          notifyListeners();
+          throw StateError('Diesen Anhang gibt es nicht mehr.');
+        default:
+          rethrow;
+      }
+    }
+    a.geloescht = null;
+    notifyListeners();
+  }
+
+  /// Aus dem Papierkorb endgültig löschen (gibt Platz frei).
+  Future<void> anhangEndgueltigLoeschen(AnhangKopf a) async {
+    try {
+      await api.anhangLoeschen(tresorId!, a.id, endgueltig: true);
     } on AntwortFehler catch (f) {
       if (f.status != 404) rethrow; // schon weg
     }
+    _anhangVergessen(a);
+    notifyListeners();
+  }
+
+  void _anhangVergessen(AnhangKopf a) {
     final l = _anhaenge[a.eintragId];
     if (l != null && l.remove(a)) {
       anhangBelegt = (anhangBelegt - a.chiffrat).clamp(0, anhangQuote);
       a.vernichten();
     }
+  }
+
+  // ───── Nach dem Entfernen eines Mitglieds: Anhänge neu verschlüsseln ─────
+  //
+  // Der Schlüsselwechsel nach dem Entfernen lässt die Dateien, wie sie sind; das
+  // frühere Mitglied kannte ihre Dateischlüssel. Der Server markiert sie
+  // (neuVerschluesseln, je Tresor gezählt in /tresore). Das Gerät, das gewechselt
+  // hat, ersetzt sie gleich danach im Hintergrund durch neu verschlüsselte
+  // (neuer Dateischlüssel, auch im Papierkorb); wird das unterbrochen, setzt
+  // jedes Gerät mit Schreibrecht beim nächsten Entsperren fort. Verwaltete
+  // Tresore macht der Tresor-Dienst selbst.
+
+  /// Stand des Neu-Verschlüsselns für die Anzeige (null = nichts offen).
+  AnhangUmschluesselung? umschluesselung;
+  Future<void>? _umschluesseln;
+
+  /// Fertig, wenn das laufende Neu-Verschlüsseln durch ist (für Tests).
+  Future<void> get anhaengeUmschluesselnFertig => _umschluesseln ?? Future<void>.value();
+
+  bool _umschluesselnNoetig(TresorInfo t) =>
+      t.aktiv && !t.verwaltet && t.rolle.darfSchreiben && t.anhaengeNeuVerschluesseln > 0 && _schluessel[t.id] != null;
+
+  /// Offene Anhänge aller Tresore im Hintergrund neu verschlüsseln (nicht doppelt,
+  /// nicht am geteilten Telefon). Auch der Knopf «Erneut versuchen».
+  void anhaengeNeuVerschluesselnStarten() {
+    if (_umschluesseln != null || geteiltesTelefon || _konto == null) return;
+    final offen = tresore.where(_umschluesselnNoetig).toList();
+    if (offen.isEmpty) return;
+    _umschluesseln = () async {
+      try {
+        for (final t in offen) {
+          await _neuVerschluesselnIn(t);
+        }
+        umschluesselung = null;
+      } catch (e) {
+        if (_konto != null) umschluesselung = umschluesselung?.mitFehler(_text(e));
+      } finally {
+        _umschluesseln = null;
+        if (_konto != null) {
+          try {
+            await tresoreLaden();
+          } catch (_) {}
+        }
+        notifyListeners();
+      }
+    }();
+  }
+
+  Future<void> _neuVerschluesselnIn(TresorInfo info) async {
+    final tId = info.id;
+    final t = _schluessel[tId];
+    if (t == null) return;
+    final liste = [
+      for (final j in ((await api.anhaenge(tId))['anhaenge'] as List).cast<Map<String, dynamic>>())
+        if (j['neuVerschluesseln'] == true && j['schluesselVersion'] == t.version) AnhangRoh.ausJson(j),
+    ];
+    var fertig = 0;
+    umschluesselung = AnhangUmschluesselung(tresorName: info.anzeigeName, fertig: 0, alle: liste.length);
     notifyListeners();
+    for (final roh in liste) {
+      if (_konto == null || _schluessel[tId] != t) return; // gesperrt oder inzwischen neuer Schlüssel
+      final AnhangKopf alt;
+      try {
+        alt = _ak.kopfOeffnen(t, roh);
+      } on Exception {
+        continue; // unlesbar: bleibt markiert, löschen kann man ihn von Hand
+      }
+      try {
+        final datei = _ak.inhaltOeffnen(tId, alt, await api.anhangHerunterladen(tId, roh.id));
+        final AnhangNeu neu;
+        try {
+          neu = _ak.erstellen(t, roh.eintragId, krypto.neueId(), name: alt.name, typ: alt.typ, datei: datei);
+        } finally {
+          datei.fillRange(0, datei.length, 0);
+        }
+        await api.anhangErsetzen(tId, roh.id, neu.id, t.version, neu.kopf, neu.inhalt);
+      } on AntwortFehler catch (f) {
+        if (f.status != 404) rethrow; // 404: inzwischen gelöscht oder von einem anderen Gerät ersetzt
+      } finally {
+        alt.vernichten();
+      }
+      fertig++;
+      umschluesselung = AnhangUmschluesselung(tresorName: info.anzeigeName, fertig: fertig, alle: liste.length);
+      notifyListeners();
+    }
+    if (tId == tresorId && _konto != null) await _anhaengeLaden();
   }
 
   /// Köpfe aller Anhänge eines Tresors für den Schlüsselwechsel (älterer Server: null).

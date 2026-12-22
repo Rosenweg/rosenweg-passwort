@@ -70,6 +70,8 @@ function lesen(env = process.env) {
     // Anhänge (Etappe 4b): höchstens so gross je Datei und so viel je Tresor (MB, ganze Zahl).
     anhangMaxBytes: (env.ANHANG_MAX_MB === undefined ? 10 : Number(env.ANHANG_MAX_MB)) * 1024 * 1024,
     anhangQuoteBytes: (env.ANHANG_QUOTE_MB === undefined ? 100 : Number(env.ANHANG_QUOTE_MB)) * 1024 * 1024,
+    // So lange liegen gelöschte Anhänge im Papierkorb, dann löscht der Server sie endgültig.
+    anhangPapierkorbTage: env.ANHANG_PAPIERKORB_TAGE === undefined ? 30 : Number(env.ANHANG_PAPIERKORB_TAGE),
   };
 }
 

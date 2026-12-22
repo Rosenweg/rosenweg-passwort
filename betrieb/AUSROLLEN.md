@@ -743,8 +743,9 @@ eigener Autofill-Vorschlag. Keine neuen Geheimnisse, nichts an authentik.
    `anhang` aus 001 und bricht ab, falls sie wider Erwarten Zeilen hat):
    `pct exec 152 -- sh -c 'cd /opt/rosenweg-passwort && docker compose exec -T db pg_dump -U passwort -Fc passwort > sicherung/vor-008-$(date +%F).dump'`
 2. **Optional** in `/opt/rosenweg-passwort/.env`: `ANHANG_MAX_MB` (Standard 10,
-   je Datei) und `ANHANG_QUOTE_MB` (Standard 100, je Tresor). Gezählt wird die
-   verschlüsselte Grösse.
+   je Datei), `ANHANG_QUOTE_MB` (Standard 100, je Tresor; gezählt wird die
+   verschlüsselte Grösse, Papierkorb inklusive) und `ANHANG_PAPIERKORB_TAGE`
+   (Standard 30; der Server räumt stündlich auf).
 3. **Update** wie unten; **Migration 008** (`008_anhaenge.sql`) läuft beim
    Start. Prüfen: `SELECT max(version) FROM schema_version;` → 8.
 4. **Proxy (edge-traefik, CT 245):** Uploads sind bis gut 10 MiB gross. Eine
@@ -764,8 +765,14 @@ Prüfen:
 2. Datenbank: `SELECT eintrag_id, schluessel_version, groesse FROM anhang;`
    (Grösse in 4-KiB-Schritten, kein Name) und im Protokoll `anhang_angelegt`,
    `anhang_geloescht`.
-3. Gruppentresor mit Anhang: Mitglied entfernen → Schlüsselwechsel → der
-   Anhang öffnet weiter (`schluessel_version` gestiegen).
+3. Gruppentresor mit Anhang: Mitglied entfernen → Schlüsselwechsel → oben in
+   der Tresorliste «Anhänge … werden neu verschlüsselt», danach weg; der Anhang
+   öffnet weiter, in der Datenbank hat er eine neue ID
+   (`SELECT count(*) FROM anhang WHERE neu_verschluesseln;` → 0). Verwalteter
+   Tresor: nach dem Entfernen über AD erledigt das der Tresor-Dienst (Log
+   «Anhänge in «…» neu verschlüsselt»); dafür den Dienst mit demselben Image
+   neu starten.
+3a. Anhang löschen → Papierkorb im Eintrag → zurückholen; endgültig löschen.
 4. Rolle *Lesen*: Anhänge öffnen geht, Hinzufügen und Löschen fehlen.
 5. **Einmalcode auf dem Handy** (noch nicht auf einem Gerät getestet): Eintrag
    mit Einmalcode; in Chrome eine Seite mit `autocomplete="one-time-code"`

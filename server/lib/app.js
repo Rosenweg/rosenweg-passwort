@@ -446,6 +446,7 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
               (SELECT count(*)::int FROM mitglied v WHERE v.tresor_id = t.id AND v.status = 'aktiv' AND v.rolle = 'verwalten') AS verwalter,
               (SELECT count(*)::int FROM mitglied a WHERE a.tresor_id = t.id) AS mitglieder,
               EXISTS (SELECT 1 FROM tresor_entfernt e WHERE e.tresor_id = t.id) AS wechsel_noetig,
+              (SELECT count(*)::int FROM anhang x WHERE x.tresor_id = t.id AND x.neu_verschluesseln) AS anhaenge_offen,
               EXISTS (SELECT 1 FROM bestaetigung b WHERE b.konto_id = m.konto_id AND b.zweck = 'konto' AND b.bestaetigt IS NULL) AS wartet_auf_admin
          FROM mitglied m JOIN tresor t ON t.id = m.tresor_id
         WHERE m.konto_id = $1 ORDER BY t.art <> 'persoenlich', t.erstellt`,
@@ -463,7 +464,11 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
         // Verwaltete Tresore: wartet die Person auf den Dienst oder auf die Bestätigung eines Admins?
         ...(r.art === 'verwaltet' && r.status !== 'aktiv' ? { wartetAuf: r.wartet_auf_admin ? 'admin' : 'dienst' } : {}),
         // Nur für aktive Mitglieder: wer wartet, wie viele verwalten, Schlüsselwechsel offen?
-        ...(r.status === 'aktiv' ? { wartend: r.wartend, verwalter: r.verwalter, mitglieder: r.mitglieder, wechselNoetig: r.wechsel_noetig } : {}),
+        // anhaengeNeuVerschluesseln: Anhänge, die nach dem Entfernen eines Mitglieds noch neu zu verschlüsseln sind.
+        ...(r.status === 'aktiv' ? {
+          wartend: r.wartend, verwalter: r.verwalter, mitglieder: r.mitglieder, wechselNoetig: r.wechsel_noetig,
+          anhaengeNeuVerschluesseln: r.anhaenge_offen,
+        } : {}),
         zugang: r.status === 'aktiv'
           ? { versiegelt: b64(r.zugang_versiegelt), signatur: b64(r.zugang_signatur), vonKonto: r.zugang_von, version: r.zugang_version }
           : null,

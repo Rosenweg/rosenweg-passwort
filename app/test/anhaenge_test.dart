@@ -2,8 +2,8 @@
 //
 // Anhänge (Etappe 4b): Testvektor (gleich wie server/test/anhaenge.test.js),
 // Krypto-Rundlauf, Bindung an Eintrag/Anhang/Version, Schlüsselwechsel nur der
-// Köpfe, Ablauf im TresorDienst gegen den Server im Speicher und die Liste in
-// der Eintragsseite.
+// Köpfe, Ablauf im TresorDienst gegen den Server im Speicher (Papierkorb, neu
+// verschlüsseln nach dem Entfernen) und die Liste in der Eintragsseite.
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -15,6 +15,7 @@ import 'package:rosenweg_passwort/dienste/gruppen.dart';
 import 'package:rosenweg_passwort/dienste/passkey.dart';
 import 'package:rosenweg_passwort/dienste/tresor_dienst.dart';
 import 'package:rosenweg_passwort/seiten/eintrag_seite.dart';
+import 'package:rosenweg_passwort/seiten/tresor_seite.dart';
 import 'package:sodium/sodium_sumo.dart';
 
 import 'app_helfer.dart';
@@ -142,7 +143,129 @@ void main() {
 
       await d.anhangLoeschen(d.anhaengeVon(z.id).single);
       expect(d.anhaengeVon(z.id), isEmpty);
+      expect(d.anhaengeImPapierkorb(z.id).single.name, 'pass.jpg');
+      d.sperren();
+      await d.mitAppEntsperren();
+      final p = d.anhaengeImPapierkorb(z.id).single;
+      expect(p.geloescht, isNotNull, reason: 'Papierkorb kommt vom Server');
+      await d.anhangEndgueltigLoeschen(p);
+      expect(d.anhaengeImPapierkorb(z.id), isEmpty);
       expect(server.anhaenge[d.tresorId], isEmpty);
+    });
+
+    test('Papierkorb: zählt für die Quote, zurückholen, endgültig gibt Platz frei', () async {
+      final d = await offen('pia');
+      await d.speichern(null, Eintrag(titel: 'Vertrag'));
+      final z = d.eintraege().single;
+      final a = await d.anhangHochladen(z, name: 'v.pdf', typ: 'application/pdf', datei: Uint8List(100));
+      final belegt = d.anhangBelegt;
+      await d.anhangLoeschen(a);
+      expect(d.anhaengeVon(z.id), isEmpty);
+      expect(d.anhaengeImPapierkorb(z.id), [a]);
+      expect(d.anhangBelegt, belegt, reason: 'Papierkorb zählt mit');
+      expect(server.anhaenge[d.tresorId]![a.id]!['geloescht'], isNotNull);
+      await d.anhangWiederherstellen(a);
+      expect(d.anhaengeVon(z.id).single.name, 'v.pdf');
+      expect(server.anhaenge[d.tresorId]![a.id]!['geloescht'], isNull);
+      await d.anhangLoeschen(a);
+      await d.anhangEndgueltigLoeschen(a);
+      expect(d.anhangBelegt, 0);
+      expect(server.anhaenge[d.tresorId], isEmpty);
+      // Eintrag im Papierkorb: Anhang nicht zurückholen
+      final b = await d.anhangHochladen(z, name: 'w.pdf', typ: 'application/pdf', datei: Uint8List(10));
+      await d.anhangLoeschen(b);
+      server.eintraege[d.tresorId]![z.id]!['geloescht'] = DateTime.now().toUtc().toIso8601String();
+      await expectLater(d.anhangWiederherstellen(b),
+          throwsA(isA<StateError>().having((e) => e.message, 'Meldung', contains('Eintrag liegt im Papierkorb'))));
+    });
+
+    test('nach dem Entfernen: automatisch neu verschlüsselt (auch Papierkorb), neue Dateischlüssel', () async {
+      final d = await offen('rita');
+      await d.speichern(null, Eintrag(titel: 'Team'));
+      final z = d.eintraege().single;
+      final a1 = await d.anhangHochladen(z, name: 'eins.txt', typ: 'text/plain', datei: utf8.encode('eins'));
+      final a2 = await d.anhangHochladen(z, name: 'zwei.txt', typ: 'text/plain', datei: utf8.encode('zwei'));
+      await d.anhangLoeschen(a2);
+      final alterSchluessel = Uint8List.fromList(a1.schluessel);
+      final alteIds = {a1.id, a2.id};
+
+      // Ein Mitglied wurde entfernt, dann der Schlüssel gewechselt: gleich danach im Hintergrund neu verschlüsselt.
+      server.entfernt[d.tresorId!] = [d.kontoId!]; // nur der Name zählt hier
+      final stand = <String>[];
+      void merken() {
+        final u = d.umschluesselung;
+        if (u != null) stand.add('${u.fertig}/${u.alle}');
+      }
+
+      d.addListener(merken);
+      await d.schluesselWechseln(d.tresorId!);
+      await d.anhaengeUmschluesselnFertig;
+      d.removeListener(merken);
+      expect(server.ersetzt, 2);
+      expect(stand, containsAllInOrder(['0/2', '1/2', '2/2']), reason: 'Fortschritt');
+      expect(d.umschluesselung, isNull, reason: 'fertig: keine Anzeige mehr');
+      expect(server.anhaenge[d.tresorId]!.keys.toSet().intersection(alteIds), isEmpty, reason: 'alte Chiffrate gelöscht');
+      expect(d.tresore.firstWhere((t) => t.id == d.tresorId).anhaengeNeuVerschluesseln, 0);
+      final neu1 = d.anhaengeVon(z.id).single;
+      expect(neu1.name, 'eins.txt');
+      expect(neu1.schluessel, isNot(alterSchluessel), reason: 'neuer Dateischlüssel');
+      expect(utf8.decode(await d.anhangLaden(neu1)), 'eins');
+      final neu2 = d.anhaengeImPapierkorb(z.id).single;
+      expect(neu2.name, 'zwei.txt', reason: 'bleibt im Papierkorb');
+      expect(utf8.decode(await d.anhangLaden(neu2)), 'zwei');
+    });
+
+    test('unterbrochen: Fehler mit «erneut versuchen», beim nächsten Entsperren fortgesetzt', () async {
+      final d = await offen('udo');
+      await d.speichern(null, Eintrag(titel: 'Team'));
+      final z = d.eintraege().single;
+      await d.anhangHochladen(z, name: 'a.txt', typ: 'text/plain', datei: utf8.encode('a'));
+      await d.anhangHochladen(z, name: 'b.txt', typ: 'text/plain', datei: utf8.encode('b'));
+      server.entfernt[d.tresorId!] = [d.kontoId!]; // nur der Name zählt hier
+      server.ersetzenFehler = 1; // der zweite Anhang scheitert (Netz weg)
+      await d.schluesselWechseln(d.tresorId!);
+      await d.anhaengeUmschluesselnFertig;
+      expect(server.ersetzt, 1);
+      expect(d.umschluesselung?.fehler, isNotNull);
+      expect(d.umschluesselung?.fertig, 1);
+      expect(d.tresore.firstWhere((t) => t.id == d.tresorId).anhaengeNeuVerschluesseln, 1, reason: 'Server merkt sich, was offen ist');
+
+      // Gerät gesperrt, später wieder entsperrt: setzt von selbst fort.
+      server.ersetzenFehler = null;
+      d.sperren();
+      await d.mitAppEntsperren();
+      await d.gruppenPflegen();
+      await d.anhaengeUmschluesselnFertig;
+      expect(server.ersetzt, 2);
+      expect(d.umschluesselung, isNull);
+      expect(server.anhaenge[d.tresorId]!.values.where((a) => a['neuVerschluesseln'] == true), isEmpty);
+    });
+
+    testWidgets('Tresorseite: Fortschritt beim Neu-Verschlüsseln, bei Fehler «Erneut versuchen»', (tester) async {
+      late TresorDienst d;
+      await tester.runAsync(() async {
+        d = await offen('sina');
+        await d.speichern(null, Eintrag(titel: 'Team'));
+        await d.anhangHochladen(d.eintraege().single, name: 'a.txt', typ: 'text/plain', datei: utf8.encode('a'));
+        server.entfernt[d.tresorId!] = [d.kontoId!]; // nur der Name zählt hier
+        server.ersetzenFehler = 0;
+        await d.schluesselWechseln(d.tresorId!);
+        await d.anhaengeUmschluesselnFertig;
+      });
+      // Wie in der App (app.dart hört auf den Dienst und baut neu).
+      await tester.pumpWidget(MaterialApp(home: ListenableBuilder(listenable: d, builder: (_, _) => TresorSeite(dienst: d))));
+      await tester.pump();
+      expect(find.textContaining('noch nicht neu verschlüsselt'), findsOneWidget);
+      server.ersetzenFehler = null;
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const Key('anhaenge-erneut')));
+        await d.anhaengeUmschluesselnFertig;
+      });
+      await tester.pump();
+      expect(server.ersetzt, 1);
+      expect(find.textContaining('neu verschlüsselt'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
     });
 
     test('Grenzen: zu gross und Quote mit verständlicher Meldung', () async {
@@ -196,6 +319,25 @@ void main() {
       expect(find.textContaining('2 KB'), findsOneWidget);
       expect(find.byKey(const Key('anhang-hinzufuegen')), findsOneWidget);
       expect(find.byKey(Key('anhang-loeschen-$aId')), findsOneWidget);
+
+      // Löschen: in den Papierkorb, dort zurückholen
+      await tester.ensureVisible(find.byKey(Key('anhang-loeschen-$aId')));
+      await tester.pump();
+      await tester.tap(find.byKey(Key('anhang-loeschen-$aId')));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+      expect(find.byKey(Key('anhang-$aId')), findsNothing);
+      await tester.scrollUntilVisible(find.byKey(const Key('anhang-papierkorb')), 200, scrollable: find.byType(Scrollable).first);
+      await tester.tap(find.byKey(const Key('anhang-papierkorb')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(Key('anhang-zurueck-$aId')));
+      await tester.pump();
+      expect(find.byKey(Key('anhang-geloescht-$aId')), findsOneWidget);
+      expect(find.byKey(Key('anhang-endgueltig-$aId')), findsOneWidget);
+      await tester.tap(find.byKey(Key('anhang-zurueck-$aId')));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+      expect(find.byKey(const Key('anhang-papierkorb')), findsNothing);
 
       await tester.pumpWidget(MaterialApp(home: EintragSeite(key: UniqueKey(), dienst: d, zustand: d.eintraege().single, nurLesen: true)));
       await tester.pump();

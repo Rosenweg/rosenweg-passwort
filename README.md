@@ -89,7 +89,7 @@ Desktop-App (Linux, Windows, macOS; Flutter, dieselbe Krypto-Schicht)
 
 | Einmalcodes (TOTP, RFC 6238): Feld im Eintrag, Code mit Restzeit, QR-Code mit der Kamera (Android) bzw. aus Bild oder eingefügter Adresse (Computer, Web), Code beim Ausfüllen in die Zwischenablage; Passwort-Gesundheit (doppelt, schwach, alt) je Tresor oder für alle; Generator mit Passphrasen | fertig (Etappe 4a, App 0.6.0), Server unverändert |
 | Sicherheitsprüfung 12/2026: Schlüsselwechsel nur an vertraute Schlüssel, unbekannte Aussteller mit Prüfcode, Rollback-Schutz je Tresor, Tresor-Dienst nur mit Admin-Bestätigung, Allowlist für das Token der Anlage, frühere Fassungen (5) wiederherstellen, Zurücksetzen nur frisch, geprüfter App-Link, Autofill nur sichtbar und https | fertig (App 0.6.1), **noch nicht ausgerollt** (Migration 007, `betrieb/AUSROLLEN.md` Abschnitt 16; neue Redirect-URI in authentik); siehe `docs/sicherheit.md` |
-| Anhänge an Einträgen: Ende-zu-Ende verschlüsselt mit eigenem Dateischlüssel je Datei (Kopf mit dem Tresorschlüssel), höchstens 10 MB je Datei und 100 MB je Tresor, öffnen/speichern/löschen mit den Rechten des Eintrags, Signale wie bei Einträgen, beim Schlüsselwechsel nur die Köpfe neu; Autofill bietet bei einem erkannten Codefeld den Einmalcode als eigenen Vorschlag an; Hinweis «Code und Passwort im selben Tresor» für verwaltete AD-Tresore | fertig (Etappe 4b, App 0.7.0), **noch nicht ausgerollt** (Migration 008, `betrieb/AUSROLLEN.md` Abschnitt 17) |
+| Anhänge an Einträgen: Ende-zu-Ende verschlüsselt mit eigenem Dateischlüssel je Datei (Kopf mit dem Tresorschlüssel), höchstens 10 MB je Datei und 100 MB je Tresor, öffnen/speichern/löschen mit den Rechten des Eintrags, Signale wie bei Einträgen, Papierkorb 30 Tage, nach dem Entfernen eines Mitglieds automatisch mit neuen Dateischlüsseln neu verschlüsselt (Tresor-Dienst bei verwalteten Tresoren); Autofill bietet bei einem erkannten Codefeld den Einmalcode als eigenen Vorschlag an; Hinweis «Code und Passwort im selben Tresor» für verwaltete AD-Tresore | fertig (Etappe 4b, App 0.7.0), **noch nicht ausgerollt** (Migration 008, `betrieb/AUSROLLEN.md` Abschnitt 17) |
 
 Noch nicht: Play Store; Passkeys speichern (Etappe 4).
 
@@ -215,16 +215,27 @@ Speichern).
 - **Grenzen:** höchstens 10 MB je Datei, 100 MB je Tresor (Papierkorb zählt mit), 20 Anhänge je
   Eintrag; einstellbar beim Server (`ANHANG_MAX_MB`, `ANHANG_QUOTE_MB`).
 - **Rechte:** wie beim Eintrag. *Lesen* darf öffnen und speichern, *Bearbeiten*/*Verwalten* auch
-  anhängen und löschen. Gelöscht wird sofort und für alle (kein Papierkorb für Anhänge).
+  anhängen und löschen. Am geteilten Telefon wie Einträge (nur in den Papierkorb).
+- **Papierkorb:** Gelöschte Anhänge liegen 30 Tage im Papierkorb des Eintrags (zurückholen oder
+  endgültig löschen); danach löscht der Server sie selbst (stündlich, `ANHANG_PAPIERKORB_TAGE`).
+  Sie zählen bis dahin zum belegten Platz, aber nicht zu den 20 je Eintrag.
 - **Öffnen:** Bilder zeigt die App selbst an (nur im Speicher). Andere Dateien öffnet die passende
   App: Dazu legt die App sie kurz unverschlüsselt in ihren Cache-Ordner `rosenweg-oeffnen/`; beim
   Sperren räumt sie ihn weg. *Speichern* legt eine Kopie dort ab, wo du sie hinlegst (Android:
   Teilen-Menü; Browser: Download) – diese Kopie ist nicht mehr geschützt.
 - **Signale:** Ein neuer oder gelöschter Anhang zählt den Eintrag beim Server hoch; die anderen
   Geräte laden nach wie bei jeder Eintragsänderung (Strom, FCM, MQTT).
-- **Schlüsselwechsel:** Wird der Tresorschlüssel gewechselt (Mitglied entfernt), verschlüsselt die
-  App bzw. der Tresor-Dienst nur die Köpfe neu; die Dateien bleiben unverändert beim Server. Ohne
-  vollständige Köpfe lehnt der Server den Wechsel ab (409 `anhaenge_geaendert`).
+- **Schlüsselwechsel:** Der Wechsel selbst verschlüsselt nur die Köpfe neu (in derselben
+  Transaktion wie die Einträge; ohne vollständige Köpfe 409 `anhaenge_geaendert`).
+- **Nach dem Entfernen eines Mitglieds** (Entscheid Stefan, 22.12.2026): Das frühere Mitglied
+  kannte die Dateischlüssel. Der Server markiert beim Schlüsselwechsel alle Anhänge, die es vorher
+  gab (auch im Papierkorb). Das Gerät, das gewechselt hat, verschlüsselt sie gleich danach
+  **automatisch** im Hintergrund neu: herunterladen, entschlüsseln, mit neuem Dateischlüssel
+  verschlüsseln, hochladen; der Server ersetzt je Anhang atomar und löscht das alte Chiffrat
+  (`POST …/anhaenge/:alt/ersetzen/:neu`). Fortschritt oben in der Tresorliste, bei einem Fehler
+  «Erneut versuchen». Wird es unterbrochen, setzt jedes Gerät mit Schreibrecht beim nächsten
+  Entsperren fort (`/tresore` meldet `anhaengeNeuVerschluesseln`). In verwalteten AD-Tresoren macht
+  das der Tresor-Dienst bei jedem Lauf. Läuft auch über Mobilfunk (höchstens die Quote, 100 MB).
 - **Umsetzung:** `app/lib/dienste/anhaenge.dart` (Krypto, in der App wie bei den geteilten
   Telefonen), `app/lib/seiten/anhaenge_abschnitt.dart`, `server/lib/anhaenge.js`; Testvektor in
   `app/test/anhaenge_test.dart` und `server/test/anhaenge.test.js`.
@@ -380,10 +391,12 @@ Alle Pfade unter `/api/v1`, JSON, Bytes als Base64. Ausser `gesundheit` und `kon
 | GET | `/tresore/:t/eintraege?seit=N` | Sync ab Änderungszähler, inkl. Gelöschte |
 | POST/PUT | `/tresore/:t/eintraege[/:id]` | anlegen / ändern mit `basisVersion` → 409 `konflikt` mit aktuellem Stand |
 | DELETE, POST …/wiederherstellen | `/tresore/:t/eintraege/:id` | Papierkorb hinein/heraus (mit `basisVersion`) |
-| GET | `/tresore/:t/anhaenge[?eintrag=]` | Anhänge des Tresors (verschlüsselte Köpfe, Grösse) mit `belegt`, `quote`, `max` (alle Mitglieder, auch der Tresor-Dienst) |
-| GET | `/tresore/:t/anhaenge/:id` | verschlüsselter Inhalt (`application/octet-stream`) |
+| GET | `/tresore/:t/anhaenge[?eintrag=]` | Anhänge des Tresors (verschlüsselte Köpfe, Grösse, `geloescht`, `neuVerschluesseln`) mit `belegt`, `quote`, `max`, `papierkorbTage` (alle Mitglieder, auch der Tresor-Dienst) |
+| GET | `/tresore/:t/anhaenge/:id` | verschlüsselter Inhalt (`application/octet-stream`; auch der Tresor-Dienst) |
 | POST | `/tresore/:t/eintraege/:e/anhaenge/:id?schluesselVersion=N` | hochladen (Bearbeiten/Verwalten): Rohdaten `u32 Kopflänge ‖ Kopf ‖ Inhalt` → 413 `zu_gross`/`quote`, 409 `schluessel_veraltet`, `zu_viele` (20 je Eintrag), `geloescht`, `id_vergeben` |
-| DELETE | `/tresore/:t/anhaenge/:id` | löschen (Bearbeiten/Verwalten); sofort, ohne Papierkorb |
+| DELETE | `/tresore/:t/anhaenge/:id[?endgueltig=1]` | in den Papierkorb (Bearbeiten/Verwalten); mit `endgueltig=1` aus dem Papierkorb löschen (sonst 409 `nicht_im_papierkorb`, am geteilten Telefon 403) |
+| POST | `/tresore/:t/anhaenge/:id/wiederherstellen` | aus dem Papierkorb (409 `geloescht`: Eintrag im Papierkorb, `zu_viele`) |
+| POST | `/tresore/:t/anhaenge/:alt/ersetzen/:id?schluesselVersion=N` | neu verschlüsselt ersetzen (nach dem Entfernen; Bearbeiten/Verwalten und Tresor-Dienst): Rohdaten wie beim Hochladen, alter Anhang wird gelöscht |
 | GET | `/protokoll` | eigenes Protokoll (ohne Inhalte) |
 | POST | `/signale/karte` | Karte für den Strom (60 s, einmal gültig) → 409 ohne Konto; auch für den Tresor-Dienst |
 | GET | `/signale?karte=…` | Strom der Signale (Server-Sent Events, ohne `Authorization`, die Karte zählt) |
@@ -422,7 +435,7 @@ Alle Pfade unter `/api/v1`, JSON, Bytes als Base64. Ausser `gesundheit` und `kon
 | `mitglied` | Rolle, Status (aktiv/ausstehend), Quelle (besitzer/ad/manuell), versiegelter Tresorschlüssel + Signatur + Aussteller | Rolle, Status, Quelle |
 | `tresor_entfernt` | entfernte Mitglieder bis zum Schlüsselwechsel (Grund, Zeit, Schlüsselversion) | ja |
 | `eintrag` | Umschlag, Version, Änderungszähler, geändert, Papierkorb | Zeiten, Grösse |
-| `anhang` | Eintrag, Tresor, verschlüsselter Kopf (Name, Typ, Dateischlüssel) mit Schlüsselversion, verschlüsselter Inhalt, erstellt von/am | Grösse (auf 4 KiB gerundet), Zeiten, wer |
+| `anhang` | Eintrag, Tresor, verschlüsselter Kopf (Name, Typ, Dateischlüssel) mit Schlüsselversion, verschlüsselter Inhalt, erstellt von/am, Papierkorb seit/von, «neu verschlüsseln» | Grösse (auf 4 KiB gerundet), Zeiten, wer |
 | `protokoll` | wer (leer = AD-Abgleich), wann, was – ohne Inhalte | ja |
 | `bestaetigung` | Bestätigung eines Schlüssels (Dienst oder geänderter Personenschlüssel): angefragt, bestätigt von, Signatur, widerrufen | ja (Signatur prüfen die Clients) |
 | `hinweis` | Hinweise an ein Konto (Tresor, Art, Eintrags-IDs, Namen) bis gesehen | ja |
@@ -570,7 +583,8 @@ Im Rosenweg-Betrieb läuft der Dienst in einem eigenen LXC mit dem fertigen Imag
 - **Etappe 4b – Anhänge: eigener Dateischlüssel im verschlüsselten Kopf.** Der Kopf (Name, Typ, Grösse, Dateischlüssel) ist mit dem Tresorschlüssel versiegelt, der Inhalt mit dem Dateischlüssel. Beim Schlüsselwechsel werden nur die Köpfe neu verschlüsselt (gleiche Transaktion wie die Einträge, der Server prüft die Vollständigkeit), die Dateien bleiben. Format in [docs/krypto.md](docs/krypto.md#anhänge-etappe-4b).
 - **Etappe 4b – Anhang-Krypto in der App** (`app/lib/dienste/anhaenge.dart`) statt in `passwort_krypto`, wie schon die Schicht der geteilten Telefone: das Paket ist per Git-Stand festgelegt. Den Zwilling für den Tresor-Dienst hat `server/lib/krypto.js`; ein gemeinsamer Testvektor hält beide gleich.
 - **Etappe 4b – Grenzen selbst gewählt:** 10 MiB je Datei (`ANHANG_MAX_MB`), 100 MiB je Tresor (`ANHANG_QUOTE_MB`, gezählt wird die verschlüsselte Grösse), höchstens 20 Anhänge je Eintrag. Inhalt auf 4 KiB, Kopf auf 256 B aufgefüllt, damit der Server die genaue Grösse und die Länge des Namens nicht sieht.
-- **Etappe 4b – Löschen ohne Papierkorb:** Ein gelöschter Anhang ist sofort weg (das Protokoll hält es fest). Liegt der Eintrag im Papierkorb, nimmt der Server keine neuen Anhänge an; endgültiges Löschen des Eintrags löscht seine Anhänge mit.
+- **Etappe 4b – Papierkorb für Anhänge** (Entscheid 22.12.2026): 30 Tage, dann löscht der Server endgültig (stündlich, Protokoll `anhang_endgueltig_geloescht` ohne Person). Der Papierkorb zählt zur Quote, nicht zu den 20 je Eintrag. Liegt der Eintrag im Papierkorb, nimmt der Server keine neuen Anhänge an und holt keine zurück.
+- **Etappe 4b – Neu verschlüsseln nach dem Entfernen automatisch** (Entscheid Stefan, 22.12.2026): Markierung je Anhang beim Server (`neu_verschluesseln`, gesetzt beim Schlüsselwechsel für alle Anhänge, die es bis zum Entfernen gab); die Zahl je Tresor steht in `/tresore`, damit jedes Gerät fortsetzen kann. Selbst gewählt: Anhänge im Papierkorb werden **mit** neu verschlüsselt statt beim Entfernen gelöscht (gleicher Aufwand, nichts geht ungefragt verloren); ersetzt wird mit neuer ID, damit der Server alt und neu in einer Transaktion tauschen kann; zwei Geräte gleichzeitig stören sich nicht (das zweite bekommt 404 und überspringt); geteilte Telefone machen nicht mit (dort geht nur, was Einträgen erlaubt ist).
 - **Etappe 4b – Signale über den Eintrag:** Hochladen und Löschen erhöhen den Änderungszähler des Eintrags, damit der bestehende Trigger das Signal schickt und andere Geräte die Liste neu laden – ohne neuen Signaltyp.
 - **Etappe 4b – Öffnen über eine Kopie im Cache:** Bilder zeigt die App selbst an; andere Dateien öffnet das System aus `rosenweg-oeffnen/` im temporären Verzeichnis. Das Sperren räumt diesen Ordner auf. «Speichern unter» legt eine ungeschützte Kopie ab – das ist gewollt und steht im Dialog.
 - **Etappe 4b – Einmalcode als eigener Autofill-Vorschlag** (Entscheid 22.12.2026): Erkennt der Dienst ein Code-Feld (`autocomplete="one-time-code"`, Android-Hinweise, Feldnamen wie otp/totp/2fa/code), bietet er «Einmalcode» an und füllt den aktuellen Code ein (bei einzelnen Ziffernfeldern je eine Ziffer). Die Zwischenablage nach dem Passwort bleibt der Rückfall für Seiten, die ihr Code-Feld nicht erkennen lassen. Felder wie Postleitzahl, Gutschein oder Captcha schliesst die Erkennung aus.

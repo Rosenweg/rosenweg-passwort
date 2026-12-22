@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Anhänge (Etappe 4b): Krypto-Rundlauf und Testvektor, hochladen, auflisten,
-// herunterladen, löschen – mit Rechten, Grenzen, Quote, Signal und Schlüsselwechsel.
+// herunterladen, Papierkorb, neu verschlüsseln – mit Rechten, Grenzen, Quote,
+// Signal und Schlüsselwechsel.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -8,6 +9,9 @@ const { umgebung, uuid } = require('./hilfe');
 const K = require('./klient');
 const KD = require('../lib/krypto');
 const dienst = require('../lib/dienst');
+const anhaengeLib = require('../lib/anhaenge');
+const { erlaubtAmTelefon } = require('../lib/anlage');
+const db = require('../lib/db');
 
 let u;
 // Kleine Grenzen, damit Quote und Grösse schnell erreicht sind: 1 MB je Datei, 2 MB je Tresor.
@@ -148,12 +152,150 @@ test('Hochladen, auflisten, herunterladen, löschen im persönlichen Tresor; Sig
   assert.ok(!Buffer.concat([z.kopf, z.inhalt]).includes(Buffer.from('ausweis')));
   assert.ok(!z.inhalt.includes(Buffer.from('geheim')));
 
+  // Löschen: zuerst in den Papierkorb (zählt für die Quote, lässt sich zurückholen)
+  assert.equal((await p.api.del(`/tresore/${t.id}/anhaenge/${id}?endgueltig=1`)).body.fehler, 'nicht_im_papierkorb');
   r = await p.api.del(`/tresore/${t.id}/anhaenge/${id}`);
   assert.equal(r.status, 200);
+  assert.ok(r.body.geloescht);
+  assert.equal((await p.api.del(`/tresore/${t.id}/anhaenge/${id}`)).status, 200, 'nochmals löschen ändert nichts');
+  r = await p.api.get(`/tresore/${t.id}/anhaenge`);
+  assert.ok(r.body.anhaenge[0].geloescht);
+  assert.equal(r.body.belegt, a.inhalt.length, 'Papierkorb zählt für die Quote');
+  assert.equal(r.body.papierkorbTage, 30);
+  assert.equal((await herunterladen(p, t.id, id)).status, 200, 'im Papierkorb noch lesbar');
+  r = await p.api.post(`/tresore/${t.id}/anhaenge/${id}/wiederherstellen`, {});
+  assert.equal(r.status, 200);
+  assert.equal((await p.api.get(`/tresore/${t.id}/anhaenge`)).body.anhaenge[0].geloescht, null);
+  // endgültig: nur aus dem Papierkorb
+  assert.equal((await p.api.del(`/tresore/${t.id}/anhaenge/${id}`)).status, 200);
+  assert.equal((await p.api.del(`/tresore/${t.id}/anhaenge/${id}?endgueltig=1`)).status, 200);
   assert.equal((await p.api.del(`/tresore/${t.id}/anhaenge/${id}`)).status, 404);
   assert.equal((await herunterladen(p, t.id, id)).status, 404);
+  assert.equal((await p.api.get(`/tresore/${t.id}/anhaenge`)).body.belegt, 0);
   const prot = (await p.api.get('/protokoll')).body.protokoll.map((x) => x.aktion);
-  assert.ok(prot.includes('anhang_angelegt') && prot.includes('anhang_geloescht'));
+  for (const x of ['anhang_angelegt', 'anhang_geloescht', 'anhang_wiederhergestellt', 'anhang_endgueltig_geloescht']) assert.ok(prot.includes(x), x);
+});
+
+test('Papierkorb: 20 je Eintrag ohne Papierkorb, Zurückholen nur mit Platz, Aufräumen nach 30 Tagen', async () => {
+  const p = await person('anh-papierkorb');
+  const t = persoenlich(p);
+  const e = await eintragAnlegen(p, t);
+  const ids = [];
+  for (let i = 0; i < anhaengeLib.JE_EINTRAG; i++) {
+    const id = uuid();
+    ids.push(id);
+    assert.equal((await hochladen(p, t.id, e, id, anhang(t, e, id, Buffer.from(`d${i}`)))).status, 201);
+  }
+  const mehr = uuid();
+  assert.equal((await hochladen(p, t.id, e, mehr, anhang(t, e, mehr, Buffer.from('x')))).body.fehler, 'zu_viele');
+  await p.api.del(`/tresore/${t.id}/anhaenge/${ids[0]}`);
+  assert.equal((await hochladen(p, t.id, e, mehr, anhang(t, e, mehr, Buffer.from('x')))).status, 201, 'Papierkorb zählt nicht für die 20');
+  assert.equal((await p.api.post(`/tresore/${t.id}/anhaenge/${ids[0]}/wiederherstellen`, {})).body.fehler, 'zu_viele');
+
+  // Eintrag im Papierkorb: Anhang nicht zurückholen
+  const e2 = await eintragAnlegen(p, t);
+  const x = uuid();
+  await hochladen(p, t.id, e2, x, anhang(t, e2, x, Buffer.from('y')));
+  await p.api.del(`/tresore/${t.id}/anhaenge/${x}`);
+  await p.api.del(`/tresore/${t.id}/eintraege/${e2}?basisVersion=1`);
+  assert.equal((await p.api.post(`/tresore/${t.id}/anhaenge/${x}/wiederherstellen`, {})).body.fehler, 'geloescht');
+
+  // Aufräumen: nur, was länger als 30 Tage im Papierkorb liegt; der Eintrag kommt beim Sync wieder
+  await u.pool.query("UPDATE anhang SET geloescht = now() - interval '31 days' WHERE id = $1", [ids[0]]);
+  const { body: { stand } } = await p.api.get(`/tresore/${t.id}/eintraege`);
+  assert.equal(await anhaengeLib.aufraeumen(u.pool, db.protokollieren, 30), 1);
+  assert.equal((await herunterladen(p, t.id, ids[0])).status, 404);
+  assert.equal((await herunterladen(p, t.id, x)).status, 200, 'jüngerer Papierkorb bleibt');
+  assert.deepEqual((await p.api.get(`/tresore/${t.id}/eintraege?seit=${stand}`)).body.eintraege.map((y) => y.id), [e]);
+  const { rows } = await u.pool.query("SELECT konto_id FROM protokoll WHERE aktion = 'anhang_endgueltig_geloescht' AND details->>'anhang' = $1", [ids[0]]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].konto_id, null);
+});
+
+test('Nach dem Entfernen: Schlüsselwechsel markiert alte Anhänge (auch Papierkorb), Ersetzen mit neuem Dateischlüssel', async () => {
+  const admin = await person('anh-ent-admin', ['technik']);
+  const weg = await person('anh-ent-weg');
+  const leser = await person('anh-ent-leser');
+  const id = uuid();
+  const schl = admin.c.s.randombytes_buf(32);
+  const z = admin.c.zugang(id, 1, schl, admin.c.ich);
+  assert.equal((await admin.api.post('/tresore', { id, art: 'eigen', name: admin.c.name(id, 1, schl, 'Team'), zugang: { versiegelt: z.versiegelt, signatur: z.signatur } })).status, 201);
+  const t = { id, schl, version: 1 };
+  await admin.api.post(`/tresore/${id}/mitglieder`, { kontoId: weg.id, rolle: 'bearbeiten' });
+  await admin.api.post(`/tresore/${id}/mitglieder`, { kontoId: leser.id, rolle: 'lesen' });
+  assert.equal((await admin.api.post(`/tresore/${id}/freischalten`, { schluesselVersion: 1, zugaenge: [admin.c.zugang(id, 1, schl, weg.c.ich), admin.c.zugang(id, 1, schl, leser.c.ich)] })).status, 200);
+  const e = await eintragAnlegen(admin, t);
+  const alt = [uuid(), uuid()];
+  for (const x of alt) assert.equal((await hochladen(admin, id, e, x, anhang(t, e, x, Buffer.from('Vertrag')))).status, 201);
+  await admin.api.del(`/tresore/${id}/anhaenge/${alt[1]}`); // auch der Papierkorb zählt
+
+  assert.equal((await admin.api.del(`/tresore/${id}/mitglieder/${weg.id}`)).status, 200);
+  const neu = admin.c.s.randombytes_buf(32);
+  const { body: { eintraege } } = await admin.api.get(`/tresore/${id}/eintraege`);
+  const { body: { anhaenge } } = await admin.api.get(`/tresore/${id}/anhaenge`);
+  let r = await admin.api.post(`/tresore/${id}/schluesselwechsel`, {
+    basisVersion: 1,
+    name: admin.c.name(id, 2, neu, 'Team'),
+    zugaenge: [admin.c.zugang(id, 2, neu, admin.c.ich), admin.c.zugang(id, 2, neu, leser.c.ich)],
+    eintraege: eintraege.map((x) => ({ id: x.id, basisVersion: x.version, umschlag: admin.c.eintragMit(id, neu, 2, x.id, admin.c.eintragLesenMit(id, schl, 1, x.id, x.umschlag)) })),
+    anhaenge: anhaenge.map((a) => ({ id: a.id, kopf: KD.anhangKopfUmschluesseln({ tresorId: id, eintragId: e, anhangId: a.id, alt: schl, altVersion: 1, neu, neuVersion: 2, kopf: Buffer.from(a.kopf, 'base64') }).toString('base64') })),
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.anhaengeNeuVerschluesseln, 2);
+  const t2 = { id, schl: neu, version: 2 };
+  let liste = (await admin.api.get(`/tresore/${id}/anhaenge`)).body.anhaenge;
+  assert.deepEqual(liste.map((a) => a.neuVerschluesseln), [true, true]);
+  const offen = async (wer) => (await wer.api.get('/tresore')).body.tresore.find((x) => x.id === id).anhaengeNeuVerschluesseln;
+  assert.equal(await offen(admin), 2, 'jedes Gerät sieht, dass noch etwas offen ist (Fortsetzen)');
+
+  // Ein danach hochgeladener Anhang ist nicht markiert
+  const spaeter = uuid();
+  await hochladen(admin, id, e, spaeter, anhang(t2, e, spaeter, Buffer.from('neu')), 2);
+  assert.equal((await admin.api.get(`/tresore/${id}/anhaenge`)).body.anhaenge.find((a) => a.id === spaeter).neuVerschluesseln, false);
+
+  // Ersetzen: neuer Anhang mit neuem Dateischlüssel, alter weg, Papierkorb bleibt Papierkorb
+  const ersetzen = async (wer, altId, neuId, a, sv = 2) => {
+    const n = Buffer.alloc(4);
+    n.writeUInt32BE(a.kopf.length);
+    const res = await fetch(`${u.basis}/tresore/${id}/anhaenge/${altId}/ersetzen/${neuId}?schluesselVersion=${sv}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${await u.token(wer.sub)}`, 'content-type': 'application/octet-stream' },
+      body: Buffer.concat([n, a.kopf, a.inhalt]),
+    });
+    return { status: res.status, body: await res.json() };
+  };
+  const n0 = uuid();
+  r = await ersetzen(leser, alt[0], n0, anhang(t2, e, n0, Buffer.from('Vertrag')));
+  assert.equal(r.status, 403, 'Lesen darf nicht ersetzen');
+  r = await ersetzen(admin, alt[0], n0, anhang(t2, e, n0, Buffer.from('Vertrag')), 1);
+  assert.equal(r.body.fehler, 'schluessel_veraltet');
+  r = await ersetzen(admin, alt[0], n0, anhang(t2, e, n0, Buffer.from('Vertrag')));
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.neuVerschluesseln, false);
+  assert.equal(r.body.eintragId, e);
+  assert.equal((await herunterladen(admin, id, alt[0])).status, 404, 'alter Inhalt (alter Dateischlüssel) ist weg');
+  const n1 = uuid();
+  r = await ersetzen(admin, alt[1], n1, anhang(t2, e, n1, Buffer.from('Vertrag')));
+  assert.equal(r.status, 201);
+  assert.ok(r.body.geloescht, 'bleibt im Papierkorb');
+  liste = (await admin.api.get(`/tresore/${id}/anhaenge`)).body.anhaenge;
+  assert.deepEqual(liste.map((a) => a.id).sort(), [n0, n1, spaeter].sort());
+  assert.ok(liste.every((a) => !a.neuVerschluesseln));
+  assert.equal(await offen(admin), 0);
+  const prot = (await admin.api.get(`/tresore/${id}/protokoll`)).body.protokoll.map((x) => x.aktion);
+  assert.ok(prot.includes('anhang_neu_verschluesselt'));
+});
+
+test('Geteilte Telefone: Anhänge wie Einträge, ersetzen nicht', () => {
+  const t = uuid();
+  const e = uuid();
+  const a = uuid();
+  assert.ok(erlaubtAmTelefon('GET', `/tresore/${t}/anhaenge`));
+  assert.ok(erlaubtAmTelefon('GET', `/tresore/${t}/anhaenge/${a}`));
+  assert.ok(erlaubtAmTelefon('POST', `/tresore/${t}/eintraege/${e}/anhaenge/${a}`));
+  assert.ok(erlaubtAmTelefon('DELETE', `/tresore/${t}/anhaenge/${a}`));
+  assert.ok(erlaubtAmTelefon('POST', `/tresore/${t}/anhaenge/${a}/wiederherstellen`));
+  assert.ok(!erlaubtAmTelefon('POST', `/tresore/${t}/anhaenge/${a}/ersetzen/${uuid()}`));
 });
 
 test('Eingaben, Grenzen, Quote und Schlüsselversion', async () => {
@@ -241,7 +383,9 @@ test('Rechte wie beim Eintrag: Lesen nur herunterladen, Fremde sehen nichts, Tre
 
   // Der Tresor-Dienst darf nur die Köpfe lesen (für den Schlüsselwechsel)
   assert.ok(dienst.erlaubtFuerDienst('GET', `/tresore/${id}/anhaenge`));
-  assert.ok(!dienst.erlaubtFuerDienst('GET', `/tresore/${id}/anhaenge/${aid}`));
+  assert.ok(dienst.erlaubtFuerDienst('GET', `/tresore/${id}/anhaenge/${aid}`), 'zum Neu-Verschlüsseln');
+  assert.ok(dienst.erlaubtFuerDienst('POST', `/tresore/${id}/anhaenge/${aid}/ersetzen/${uuid()}`));
+  assert.ok(!dienst.erlaubtFuerDienst('POST', `/tresore/${id}/anhaenge/${aid}/wiederherstellen`));
   assert.ok(!dienst.erlaubtFuerDienst('POST', `/tresore/${id}/eintraege/${e}/anhaenge/${aid}`));
   assert.ok(!dienst.erlaubtFuerDienst('DELETE', `/tresore/${id}/anhaenge/${aid}`));
 });

@@ -25,8 +25,11 @@ const DIENST_PFADE = [
   ['GET', new RegExp('^/tresore$')],
   ['GET', new RegExp(`^/tresore/${UUID}/eintraege$`)],
   ['POST', new RegExp(`^/tresore/${UUID}/schluesselwechsel$`)],
-  // Anhänge (Etappe 4b): nur die Köpfe, für den Schlüsselwechsel
+  // Anhänge (Etappe 4b): Köpfe für den Schlüsselwechsel; nach dem Entfernen eines
+  // Mitglieds herunterladen und mit neuem Dateischlüssel ersetzen. Sonst nichts.
   ['GET', new RegExp(`^/tresore/${UUID}/anhaenge$`)],
+  ['GET', new RegExp(`^/tresore/${UUID}/anhaenge/${UUID}$`)],
+  ['POST', new RegExp(`^/tresore/${UUID}/anhaenge/${UUID}/ersetzen/${UUID}$`)],
   ['GET', new RegExp('^/konto/ablage$')],
   ['PUT', new RegExp('^/konto/ablage$')],
   ['GET', new RegExp(`^/konten/${UUID}/schluessel$`)],
@@ -155,7 +158,8 @@ function einbinden(api, h) {
     if (!d) return res.status(409).json({ fehler: 'kein_konto' });
     const { rows: tresore } = await pool.query(
       `SELECT t.id, t.ad_gruppe, t.schluessel_version, t.name_umschlag IS NOT NULL AS eingerichtet,
-              EXISTS (SELECT 1 FROM tresor_entfernt e WHERE e.tresor_id = t.id) AS wechsel_noetig
+              EXISTS (SELECT 1 FROM tresor_entfernt e WHERE e.tresor_id = t.id) AS wechsel_noetig,
+              (SELECT count(*)::int FROM anhang x WHERE x.tresor_id = t.id AND x.neu_verschluesseln) AS anhaenge_offen
          FROM tresor t WHERE t.art = 'verwaltet' ORDER BY t.erstellt`);
     const { rows: mitglieder } = await pool.query(
       `SELECT m.tresor_id, m.konto_id, m.rolle, m.status, m.quelle, m.schluessel_version
@@ -169,6 +173,7 @@ function einbinden(api, h) {
       ich: dienstJson(d),
       tresore: tresore.map((t) => ({
         id: t.id, adGruppe: t.ad_gruppe, schluesselVersion: t.schluessel_version, eingerichtet: t.eingerichtet, wechselNoetig: t.wechsel_noetig,
+        anhaengeNeuVerschluesseln: t.anhaenge_offen,
         mitglieder: mitglieder.filter((m) => m.tresor_id === t.id).map((m) => ({
           kontoId: m.konto_id, rolle: m.rolle, status: m.status, quelle: m.quelle, schluesselVersion: m.schluessel_version,
         })),

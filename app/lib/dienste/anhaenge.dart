@@ -29,7 +29,16 @@ const anhangBlock = 4096;
 
 /// Ein Anhang, wie ihn der Server liefert (nur Umschläge und IDs).
 class AnhangRoh {
-  AnhangRoh({required this.id, required this.eintragId, required this.kopf, required this.schluesselVersion, required this.groesse, this.erstellt});
+  AnhangRoh({
+    required this.id,
+    required this.eintragId,
+    required this.kopf,
+    required this.schluesselVersion,
+    required this.groesse,
+    this.erstellt,
+    this.geloescht,
+    this.neuVerschluesseln = false,
+  });
   final String id;
   final String eintragId;
   final Uint8List kopf;
@@ -39,6 +48,12 @@ class AnhangRoh {
   final int groesse;
   final DateTime? erstellt;
 
+  /// Im Papierkorb seit (null = nicht gelöscht).
+  final DateTime? geloescht;
+
+  /// Ein entferntes Mitglied kannte den Dateischlüssel (Schlüsselwechsel nach dem Entfernen).
+  final bool neuVerschluesseln;
+
   static AnhangRoh ausJson(Map<String, dynamic> j) => AnhangRoh(
     id: j['id'] as String,
     eintragId: j['eintragId'] as String,
@@ -46,6 +61,8 @@ class AnhangRoh {
     schluesselVersion: j['schluesselVersion'] as int,
     groesse: j['groesse'] as int,
     erstellt: j['erstellt'] == null ? null : DateTime.tryParse(j['erstellt'] as String)?.toLocal(),
+    geloescht: j['geloescht'] == null ? null : DateTime.tryParse(j['geloescht'] as String)?.toLocal(),
+    neuVerschluesseln: j['neuVerschluesseln'] == true,
   );
 }
 
@@ -61,12 +78,14 @@ class AnhangKopf {
     this.erstellt,
     this.chiffrat = 0,
     this.kaputt = false,
+    this.geloescht,
+    this.neuVerschluesseln = false,
   });
 
   /// Kopf liess sich nicht öffnen (falscher Schlüssel, verändert): nur löschen möglich.
   AnhangKopf.kaputt(AnhangRoh a)
     : this(id: a.id, eintragId: a.eintragId, name: '(nicht lesbar)', typ: '', groesse: 0, schluessel: Uint8List(0),
-          erstellt: a.erstellt, chiffrat: a.groesse, kaputt: true);
+          erstellt: a.erstellt, chiffrat: a.groesse, kaputt: true, geloescht: a.geloescht, neuVerschluesseln: a.neuVerschluesseln);
 
   final String id;
   final String eintragId;
@@ -81,6 +100,12 @@ class AnhangKopf {
   /// Grösse beim Server (Chiffrat, zählt für die Quote).
   final int chiffrat;
   final bool kaputt;
+
+  /// Im Papierkorb seit (null = nicht gelöscht); ändert sich mit Löschen und Zurückholen.
+  DateTime? geloescht;
+
+  /// Ein entferntes Mitglied kannte den Dateischlüssel: neu verschlüsseln empfohlen.
+  final bool neuVerschluesseln;
 
   bool get bild => typ.startsWith('image/') && typ != 'image/svg+xml';
 
@@ -147,6 +172,8 @@ class AnhangKrypto {
       schluessel: f,
       erstellt: a.erstellt,
       chiffrat: a.groesse,
+      geloescht: a.geloescht,
+      neuVerschluesseln: a.neuVerschluesseln,
     );
   }
 
@@ -180,4 +207,17 @@ class AnhangKrypto {
       throw KryptoFehler('Auffüllung ungültig');
     }
   }
+}
+
+/// Fortschritt des Neu-Verschlüsselns nach dem Entfernen eines Mitglieds.
+class AnhangUmschluesselung {
+  const AnhangUmschluesselung({required this.tresorName, required this.fertig, required this.alle, this.fehler});
+  final String tresorName;
+  final int fertig;
+  final int alle;
+
+  /// Abgebrochen mit diesem Fehler (null = läuft).
+  final String? fehler;
+
+  AnhangUmschluesselung mitFehler(String f) => AnhangUmschluesselung(tresorName: tresorName, fertig: fertig, alle: alle, fehler: f);
 }

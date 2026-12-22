@@ -387,10 +387,13 @@ function einbinden(api, h) {
       `DELETE FROM tresor_entfernt WHERE tresor_id = $1 RETURNING konto_id, entfernt, grund`, [t.id]);
     const bis = entfernt.reduce((m, e) => (e.entfernt > m ? e.entfernt : m), new Date(0));
     const zuAendern = entfernt.length ? alle.filter((e) => e.erstellt <= bis).map((e) => e.id) : [];
+    // Anhänge, deren Dateischlüssel ein Entfernter kannte: die App bietet an, sie neu zu verschlüsseln.
+    const anhaengeNeu = entfernt.length ? await anhaenge.nachEntfernenMarkieren(db, t.id, bis) : 0;
     await protokoll(db, z.konto.id, 'schluessel_gewechselt', { tresor: t.id }, {
       version: neu,
       entfernt: entfernt.map((e) => ({ konto: e.konto_id, grund: e.grund, entfernt: e.entfernt })),
       eintraege: zuAendern,
+      anhaengeNeuVerschluesseln: anhaengeNeu,
     });
     // Die anderen Mitglieder erfahren es beim nächsten Öffnen der App («diese Passwörter ändern»).
     if (zuAendern.length) {
@@ -401,7 +404,7 @@ function einbinden(api, h) {
           WHERE m.tresor_id = $1 AND m.status = 'aktiv' AND m.konto_id <> $2 AND k.art = 'person'`,
         [t.id, z.konto.id, { version: neu, eintraege: zuAendern, entfernt: [...new Set(namen.map((n) => n.name))] }]);
     }
-    return antwort(200, { schluesselVersion: neu, zuAendern, ausgelassen });
+    return antwort(200, { schluesselVersion: neu, zuAendern, ausgelassen, anhaengeNeuVerschluesseln: anhaengeNeu });
   }));
 
   // ───── Name ändern (Verwalten) ─────

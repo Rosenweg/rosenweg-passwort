@@ -12,6 +12,11 @@ import 'package:rosenweg_passwort/dienste/konto.dart';
 import 'package:rosenweg_passwort/dienste/signale.dart';
 
 class FakeServer {
+  /// Zählt die ersetzten (neu verschlüsselten) Anhänge.
+  var ersetzt = 0;
+
+  /// Ersetzen scheitert ab dem so vielten Aufruf (null = nie; Test für Unterbrechungen).
+  int? ersetzenFehler;
   final konten = <String, Map<String, dynamic>>{}; // kontoId → Konto-JSON
   final kontoVonSub = <String, String>{};
   final tresore = <String, Map<String, dynamic>>{}; // id → {art, name, version, adGruppe}
@@ -307,6 +312,7 @@ class FakeApi implements PasswortApi {
               'verwalter': ms.values.where((x) => x['status'] == 'aktiv' && x['rolle'] == 'verwalten').length,
               'mitglieder': ms.length,
               'wechselNoetig': (s.entfernt[id] ?? const []).isNotEmpty,
+              'anhaengeNeuVerschluesseln': (s.anhaenge[id] ?? {}).values.where((a) => a['neuVerschluesseln'] == true).length,
             },
             'zugang': aktiv ? {'versiegelt': m['versiegelt'], 'signatur': m['signatur'], 'vonKonto': m['von'], 'version': m['version']} : null,
           };
@@ -422,7 +428,7 @@ class FakeApi implements PasswortApi {
     _mitglied(t);
     return {
       'anhaenge': [for (final a in (s.anhaenge[t] ?? {}).values) if (eintrag == null || a['eintragId'] == eintrag) _anhangJson(a)],
-      'belegt': _belegt(t), 'quote': s.anhangQuote, 'max': s.anhangMax,
+      'belegt': _belegt(t), 'quote': s.anhangQuote, 'max': s.anhangMax, 'papierkorbTage': 30,
     };
   }
 
@@ -435,9 +441,12 @@ class FakeApi implements PasswortApi {
     if (e['geloescht'] != null) throw _fehler(409, 'geloescht');
     if (inhalt.length > s.anhangMax + 4096 + 41) throw _fehler(400, 'eingabe');
     if (_belegt(t) + inhalt.length > s.anhangQuote) throw _fehler(413, 'quote');
+    final am = (s.anhaenge[t] ?? {}).values.where((x) => x['eintragId'] == eintrag && x['geloescht'] == null).length;
+    if (am >= 20) throw _fehler(409, 'zu_viele');
     final a = <String, dynamic>{
       'id': id, 'eintragId': eintrag, 'kopf': base64.encode(kopf), 'schluesselVersion': sv, 'groesse': inhalt.length,
       'erstellt': DateTime.now().toUtc().toIso8601String(), 'erstelltVon': _ich, 'inhalt': Uint8List.fromList(inhalt),
+      'geloescht': null, 'neuVerschluesseln': false,
     };
     (s.anhaenge[t] ??= {})[id] = a;
     e['aenderung'] = ++s._aenderung;
@@ -451,10 +460,53 @@ class FakeApi implements PasswortApi {
   }
 
   @override
-  Future<void> anhangLoeschen(String t, String id) async {
+  Future<Map<String, dynamic>> anhangLoeschen(String t, String id, {bool endgueltig = false}) async {
     _mitglied(t, min: 'bearbeiten');
-    final a = (s.anhaenge[t] ?? {}).remove(id) ?? (throw _fehler(404, 'unbekannt'));
+    final a = (s.anhaenge[t] ?? {})[id] ?? (throw _fehler(404, 'unbekannt'));
+    if (endgueltig) {
+      if (a['geloescht'] == null) throw _fehler(409, 'nicht_im_papierkorb');
+      s.anhaenge[t]!.remove(id);
+    } else {
+      a['geloescht'] ??= DateTime.now().toUtc().toIso8601String();
+    }
     s.eintraege[t]?[a['eintragId']]?['aenderung'] = ++s._aenderung;
+    return {'ok': true, if (!endgueltig) 'geloescht': a['geloescht']};
+  }
+
+  @override
+  Future<Map<String, dynamic>> anhangWiederherstellen(String t, String id) async {
+    _mitglied(t, min: 'bearbeiten');
+    final a = (s.anhaenge[t] ?? {})[id] ?? (throw _fehler(404, 'unbekannt'));
+    if (a['geloescht'] == null) return {'ok': true};
+    if (s.eintraege[t]?[a['eintragId']]?['geloescht'] != null) throw _fehler(409, 'geloescht');
+    final am = s.anhaenge[t]!.values.where((x) => x['eintragId'] == a['eintragId'] && x['geloescht'] == null).length;
+    if (am >= 20) throw _fehler(409, 'zu_viele');
+    a['geloescht'] = null;
+    s.eintraege[t]?[a['eintragId']]?['aenderung'] = ++s._aenderung;
+    return {'ok': true};
+  }
+
+
+
+
+  @override
+  Future<Map<String, dynamic>> anhangErsetzen(String t, String alt, String id, int sv, Uint8List kopf, Uint8List inhalt) async {
+    _mitglied(t, min: 'bearbeiten');
+    if (s.ersetzenFehler != null && s.ersetzt >= s.ersetzenFehler!) throw _fehler(503, 'nicht_erreichbar');
+    if (sv != s.tresore[t]!['version']) throw _fehler(409, 'schluessel_veraltet');
+    final x = (s.anhaenge[t] ?? {})[alt] ?? (throw _fehler(404, 'unbekannt'));
+    if (_belegt(t) - (x['groesse'] as int) + inhalt.length > s.anhangQuote) throw _fehler(413, 'quote');
+    final a = <String, dynamic>{
+      'id': id, 'eintragId': x['eintragId'], 'kopf': base64.encode(kopf), 'schluesselVersion': sv, 'groesse': inhalt.length,
+      'erstellt': DateTime.now().toUtc().toIso8601String(), 'erstelltVon': _ich, 'inhalt': Uint8List.fromList(inhalt),
+      'geloescht': x['geloescht'], 'neuVerschluesseln': false,
+    };
+    s.anhaenge[t]!
+      ..remove(alt)
+      ..[id] = a;
+    s.eintraege[t]?[a['eintragId']]?['aenderung'] = ++s._aenderung;
+    s.ersetzt++;
+    return {..._anhangJson(a), 'belegt': _belegt(t), 'quote': s.anhangQuote, 'max': s.anhangMax};
   }
 
   @override
@@ -509,11 +561,17 @@ class FakeApi implements PasswortApi {
     tr['name'] = d['name'];
     final warEntfernt = (s.entfernt.remove(t) ?? const []).isNotEmpty;
     if (warEntfernt) {
+      for (final a in anh.values) {
+        a['neuVerschluesseln'] = true;
+      }
       for (final k in aktive.where((k) => k != _ich)) {
         s.hinweisFuer(k, t, {'version': v, 'eintraege': alle.keys.toList(), 'entfernt': <String>[]});
       }
     }
-    return {'schluesselVersion': v, 'zuAendern': warEntfernt ? alle.keys.toList() : <String>[], 'ausgelassen': ausgelassen};
+    return {
+      'schluesselVersion': v, 'zuAendern': warEntfernt ? alle.keys.toList() : <String>[], 'ausgelassen': ausgelassen,
+      'anhaengeNeuVerschluesseln': warEntfernt ? anh.length : 0,
+    };
   }
 
   // ───── Verwaltete AD-Tresore, Bestätigungen, Hinweise ─────

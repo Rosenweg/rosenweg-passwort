@@ -485,9 +485,14 @@ Das Paket `passwort_krypto` ändert sich nicht; Format 1 bleibt.
   Klartext unverändert mit `T'`, AAD `…|<v+1>`, neu verschlüsselt (Feld `anhaenge: [{id, kopf}]`
   im Schlüsselwechsel). Der Inhalt und `F` bleiben. Der Server nimmt den Wechsel nur an, wenn
   `anhaenge` genau die Anhänge des Tresors abdeckt (sonst 409 `anhaenge_geaendert`).
-  Folge: Wer vor dem Wechsel `F` eines Anhangs kannte (früheres Mitglied mit Kopie), kann diesen
-  Inhalt weiterhin entschlüsseln, falls er ihn vom Server bekommt – das gilt ebenso für eine
-  früher geladene Kopie des Eintrags. Neue Anhänge nach dem Wechsel sind geschützt.
+- **Neu verschlüsseln nach dem Entfernen:** Ein früheres Mitglied kannte `T` und damit jedes `F`.
+  Der Server markiert beim Schlüsselwechsel mit Entfernten alle Anhänge mit `erstellt` ≤ Zeitpunkt
+  des Entfernens (`neu_verschluesseln`). Das wechselnde Gerät (bzw. bei verwalteten Tresoren der
+  Tresor-Dienst) lädt jeden markierten Anhang, öffnet ihn mit dem alten `F`, erzeugt mit `T'` und
+  neuem `F'` einen neuen Anhang mit neuer ID (gleiches Format, gleicher Eintrag) und schickt ihn an
+  `…/anhaenge/<alt>/ersetzen/<neu>`. Der Server fügt den neuen ein (mit dem Stand im Papierkorb des
+  alten) und löscht den alten in einer Transaktion. Danach gibt es beim Server kein Chiffrat mehr,
+  das sich mit einem alten `F` öffnen liesse.
 - **Testvektor** (App `app/test/anhaenge_test.dart` und Server `server/test/anhaenge.test.js`):
   tresorId `11111111-1111-4111-8111-111111111111`, eintragId `22222222-…`, anhangId
   `33333333-…`, Version 3, `T = 0x44 × 32`, `F = 0x55 × 32`, Nonce Kopf `0x66 × 24`, Nonce Inhalt

@@ -41,6 +41,7 @@ class TresorInfo {
     this.mitglieder = 0,
     this.wechselNoetig = false,
     this.wartetAuf,
+    this.anhaengeNeuVerschluesseln = 0,
   });
 
   factory TresorInfo.ausJson(Map<String, dynamic> j) => TresorInfo(
@@ -57,6 +58,7 @@ class TresorInfo {
     mitglieder: j['mitglieder'] as int? ?? 0,
     wechselNoetig: j['wechselNoetig'] as bool? ?? false,
     wartetAuf: j['wartetAuf'] as String?,
+    anhaengeNeuVerschluesseln: j['anhaengeNeuVerschluesseln'] as int? ?? 0,
   );
 
   final String id;
@@ -75,6 +77,9 @@ class TresorInfo {
   final int verwalter;
   final int mitglieder;
   final bool wechselNoetig;
+
+  /// Anhänge, die nach dem Entfernen eines Mitglieds noch neu zu verschlüsseln sind (Etappe 4b).
+  final int anhaengeNeuVerschluesseln;
 
   /// Verwaltete Tresore, noch nicht aktiv: 'dienst' (Dienst gibt gleich Zugang)
   /// oder 'admin' (eigener Schlüssel geändert, ein Admin muss bestätigen).

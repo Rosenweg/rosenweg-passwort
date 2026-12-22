@@ -10,6 +10,7 @@ const { signalZentrale } = require('./lib/signale');
 const { fcmSender } = require('./lib/fcm');
 const { mqttMelder } = require('./lib/zustellung');
 const { anlagePruefer, personSucher } = require('./lib/anlage');
+const anhaenge = require('./lib/anhaenge');
 
 async function start() {
   const pool = db.pool(config.datenbank);
@@ -38,9 +39,13 @@ async function start() {
   const anlage = config.anlageGeheimnis ? anlagePruefer({ geheimnis: config.anlageGeheimnis, personFinden: personSucher(abgleich) }) : null;
   console.log(`Geteilte Telefone: ${anlage ? (abgleich.an ? 'an' : 'an, aber ohne authentik-API (AUTHENTIK_API_TOKEN) geht keine Anmeldung') : 'aus (PASSWORT_ANLAGE_SECRET)'}`);
   const app = erstellen({ pool, config, pruefen: pruefer(config.oidc), anlage, abgleich, signale });
+  // Papierkorb der Anhänge: stündlich endgültig löschen, was älter als ANHANG_PAPIERKORB_TAGE ist.
+  const anhangAufraeumer = anhaenge.aufraeumer({ pool, protokoll: db.protokollieren, tage: config.anhangPapierkorbTage });
+  anhangAufraeumer.starten();
   const server = app.listen(config.port, () => console.log(`rosenweg-passwort hört auf :${config.port}`));
   const ende = async () => {
     abgleich.stoppen();
+    anhangAufraeumer.stoppen();
     // Offene Ströme zuerst schliessen, sonst wartet server.close() auf sie.
     await signale.stoppen();
     await mqtt.stoppen();

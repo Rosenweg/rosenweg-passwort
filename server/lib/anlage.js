@@ -147,7 +147,9 @@ function anlagePruefer({ geheimnis, personFinden }) {
  *   DELETE prüfen die Art), «zuletzt gesehen».
  * - Freigabe ANFRAGEN (dieses Telefon ist das neue Gerät): anfragen, eigenen
  *   Schlüssel zeigen, abholen/abbrechen. Beantworten nur auf eigenen Geräten.
- * - Einträge anlegen, ändern, in den Papierkorb und zurück.
+ * - Einträge anlegen, ändern, in den Papierkorb und zurück; Anhänge ebenso
+ *   (hochladen, herunterladen, Papierkorb). Endgültig löschen und neu
+ *   verschlüsseln nur mit authentik.
  * - Signal-Strom (Karte), Hinweis als gesehen markieren.
  */
 const UUID = '[0-9a-fA-F-]{36}';
@@ -174,6 +176,12 @@ const ERLAUBT = [
   ['PUT', new RegExp(`^/tresore/${UUID}/eintraege/${UUID}$`)],
   ['DELETE', new RegExp(`^/tresore/${UUID}/eintraege/${UUID}$`)],
   ['POST', new RegExp(`^/tresore/${UUID}/eintraege/${UUID}/wiederherstellen$`)],
+  // Anhänge (Etappe 4b) mit denselben Rechten wie Einträge; neu verschlüsseln nicht (nur am eigenen Gerät).
+  ['GET', new RegExp(`^/tresore/${UUID}/anhaenge$`)],
+  ['GET', new RegExp(`^/tresore/${UUID}/anhaenge/${UUID}$`)],
+  ['POST', new RegExp(`^/tresore/${UUID}/eintraege/${UUID}/anhaenge/${UUID}$`)],
+  ['DELETE', new RegExp(`^/tresore/${UUID}/anhaenge/${UUID}$`)],
+  ['POST', new RegExp(`^/tresore/${UUID}/anhaenge/${UUID}/wiederherstellen$`)],
   ['POST', /^\/signale\/karte$/],
 ];
 
