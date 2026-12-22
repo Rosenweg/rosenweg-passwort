@@ -20,7 +20,7 @@ dependencies:
     git:
       url: https://github.com/Rosenweg/rosenweg-passwort.git
       path: krypto
-      ref: 526050685c925a9fb6b89c54c2be2dcdb2f1992a
+      ref: 5b8d021a7a54df6b9f7cfc35dedb63c0074dfc8c
   sodium: ^4.1.5+3
   rosenweg_basis:
     git:
