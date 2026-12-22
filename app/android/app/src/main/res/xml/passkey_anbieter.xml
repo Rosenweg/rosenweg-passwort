@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Passkey-Anbieter (Credential Manager, Android 14+): nur Passkeys. Passwoerter fuellt weiter
+     der Autofill-Dienst aus (Android 14 fasst beide in «Passwoerter, Passkeys und Konten» zusammen). -->
+<credential-provider xmlns:android="http://schemas.android.com/apk/res/android">
+    <capabilities>
+        <capability name="androidx.credentials.TYPE_PUBLIC_KEY_CREDENTIAL" />
+    </capabilities>
+</credential-provider>

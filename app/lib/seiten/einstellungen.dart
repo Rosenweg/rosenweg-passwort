@@ -12,6 +12,7 @@ import 'pin_dialog.dart';
 import '../werkzeuge.dart';
 import 'code_pdf.dart';
 import 'gruppen_dialoge.dart';
+import 'passkeys_abschnitt.dart';
 
 /// Sperrzeit ohne Bedienung in Minuten (Standard 5). Im Browser nur für diese
 /// Sitzung, in der App gemerkt.
@@ -215,6 +216,15 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
                     'solange du in Rosenweg Gerät angemeldet bist' : 'mit der Bildschirmsperre'}. In Chrome zusätzlich: Einstellungen → '
                 'Autofill-Dienste → «Autofill mit einem anderen Dienst».',
             zeilen: [AutofillEinstellung(kanal: k, appEntsperren: d.diesesGeraet != null)],
+          ),
+        if (GeraetKanal.android case final k?)
+          EinstellungsAbschnitt(
+            titel: 'Passkeys für Webseiten und Apps',
+            symbol: Icons.key,
+            erklaerung: 'Ab Android 14 kann Rosenweg Passwort Passkeys speichern und damit anmelden – in Chrome, Firefox & Co. '
+                'und in Apps, die die Webseite als ihre bestätigt. Der Passkey liegt verschlüsselt im Tresor wie ein Passwort '
+                'und ist auf allen deinen Geräten da. Entsperrt wird wie beim Ausfüllen.',
+            zeilen: [PasskeyEinstellung(kanal: k, appEntsperren: d.diesesGeraet != null)],
           ),
         if (schnellsucheKuerzel case final k?)
           EinstellungsAbschnitt(

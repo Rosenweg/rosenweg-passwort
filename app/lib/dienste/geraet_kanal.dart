@@ -80,6 +80,15 @@ class GeraetKanal implements KanalFuerTelefon {
   /// Zur Systemeinstellung «Autofill-Dienst» (Android fragt dort nach). false = gibt es nicht.
   Future<bool> autofillEinrichten() async => await _kanal.invokeMethod<bool>('autofillEinrichten') ?? false;
 
+  /// Passkeys (Etappe 4c): ab Android 14; ist Rosenweg Passwort als Anbieter eingeschaltet?
+  Future<({bool unterstuetzt, bool aktiv})> passkeyStatus() async {
+    final m = await _kanal.invokeMapMethod<String, Object?>('passkeyStatus') ?? const {};
+    return (unterstuetzt: m['unterstuetzt'] == true, aktiv: m['aktiv'] == true);
+  }
+
+  /// Zur Systemeinstellung «Passwörter, Passkeys und Konten». false = gibt es nicht.
+  Future<bool> passkeyEinrichten() async => await _kanal.invokeMethod<bool>('passkeyEinrichten') ?? false;
+
   // ───── Geteiltes Rosenweg-Telefon (Etappe 3e): Keystore-Schlüssel der PIN-Hülle ─────
 
   /// Geteiltes Telefon: ist eine Bildschirmsperre gesetzt (= PIN der Person in Rosenweg Gerät)?

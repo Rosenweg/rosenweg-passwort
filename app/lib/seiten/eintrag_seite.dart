@@ -10,6 +10,7 @@ import '../werkzeuge.dart';
 import 'anhaenge_abschnitt.dart';
 import 'fassungen_dialog.dart';
 import 'generator_dialog.dart';
+import 'passkeys_abschnitt.dart';
 import 'totp_anzeige.dart';
 
 /// Eintrag ansehen und bearbeiten (neu: [zustand] == null). Mit der Rolle
@@ -249,6 +250,7 @@ class _EintragSeiteState extends State<EintragSeite> {
               maxLines: 10,
               decoration: const InputDecoration(labelText: 'Notiz', alignLabelWithHint: true),
             ),
+            PasskeysAbschnitt(eintrag: _e, nurLesen: widget.nurLesen, geaendert: () => setState(() {})),
             const SizedBox(height: 20),
             if (widget.nurLesen)
               const Hinweis('Du hast in diesem Tresor die Rolle «Lesen» und kannst nichts ändern.')

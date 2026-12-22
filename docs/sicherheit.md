@@ -480,6 +480,58 @@ Einmalcode – beide Faktoren in einer Hand. Die Passwort-Gesundheit zeigt dafü
 und Passwort im selben Tresor» (kein Mangel). In persönlichen und eigenen Gruppentresoren entscheidet
 man selbst und sieht ihn nicht.
 
+## Passkeys für Webseiten und Apps (Etappe 4c)
+
+Ab Android 14 ist Rosenweg Passwort ein **Passkey-Anbieter** für Credential Manager: Passkeys
+(WebAuthn) werden auf dem Handy erzeugt, liegen mit dem Privatschlüssel im verschlüsselten Eintrag
+(Feld `passkeys`, `docs/krypto.md`) und synchronisieren wie Passwörter auf alle Geräte und in
+Gruppentresore. Aufbau wie beim Autofill: Der Dienst (`PasskeyAnbieter`) sieht nichts aus dem
+Tresor und bietet nur «Rosenweg Passwort» an. Erst wer das wählt, kommt in die `PasskeyActivity`
+(eigene Flutter-Instanz, `FLAG_SECURE`, Schutz vor Overlays, nicht exportiert). Dort prüft der
+Kotlin-Teil, wer fragt und ob die rpId zu ihm passt; danach entsperrt die Bildschirmsperre (bzw.
+die PIN am geteilten Telefon) den Tresor, die Person wählt, und erst dann wird signiert bzw.
+gespeichert. Danach sperrt die Seite sofort. Web und Computer zeigen Passkeys beim Eintrag nur an
+(ohne Privatschlüssel) und können sie entfernen.
+
+**Wer fragt (Origin) und für welche Seite (rpId):**
+
+- **Browser:** Nur Browser der festen Liste mit Hersteller-Signatur (`Browserliste.kt`, dieselbe
+  wie beim Autofill) dürfen einen Webseiten-Origin mitgeben. Die App gibt Credential Manager die
+  Liste als Allowlist im Format von Google; Android liefert den Origin nur, wenn Paket und
+  Signatur passen, und die App prüft beides nochmals. Nur `https://`. Die rpId muss der
+  Rechnername der Seite sein oder eine Endung davon an einer Punktgrenze (`login.example.ch` →
+  `example.ch`), nie eine blosse Endung und nie eine öffentliche Endung der Public Suffix List
+  (`co.uk`, `github.io`).
+- **Apps:** Origin `android:apk-key-hash:<SHA-256 des Signierzertifikats>`. Eine App darf eine
+  rpId nur verwenden, wenn die Webseite der rpId sie in `/.well-known/assetlinks.json` samt
+  Signatur nennt (Digital Asset Links, Beziehung `get_login_creds` oder `handle_all_urls`; nur
+  HTTPS ohne Weiterleitung, höchstens 128 KiB). Apps mit mehreren Signierern: abgelehnt.
+- **Welche Passkeys passen:** genau dieselbe rpId (keine Unterseiten), bei `allowCredentials`
+  nur die genannten; der Kotlin-Teil signiert nur eine erlaubte `credentialId`.
+
+| Angreifer / Fall | Was er erreicht | Schutz |
+|---|---|---|
+| Server, Datenbank, Sicherung | nichts: Passkeys liegen nur im verschlüsselten Eintrag, der Server sieht nicht einmal, ob ein Eintrag Passkeys hat (nur Grösse in 256-Byte-Schritten) | Ende-zu-Ende wie Passwörter |
+| App gibt eine fremde rpId vor (rpId-Spoofing: «ich bin bank.ch») | nichts | rpId nur mit Digital Asset Links der Webseite für Paket und Signatur |
+| Nachgebaute App mit gleichem Paketnamen | nichts | anderer Origin (Signatur) und die Webseite nennt deren Signatur nicht |
+| Fremde App gibt einen Webseiten-Origin vor | nichts | Origin nur für Browser der Allowlist mit Hersteller-Signatur, doppelt geprüft |
+| Phishing-Seite (`bank.ch.boese.example`) | nichts: Browser lassen nur eine rpId des eigenen Rechnernamens zu; die App prüft es nochmals | rpId-Regel oben; anders als bei Passwörtern kann die Person nicht «aus Versehen» falsch füllen |
+| Webseite unter einer öffentlichen Endung (`boese.github.io` will rpId `github.io`) | nichts | Public Suffix List in der App |
+| Seite will einen zweiten Passkey für dasselbe Konto (`excludeCredentials`) | Rosenweg Passwort lehnt mit `InvalidStateError` ab | wie WebAuthn verlangt |
+| Mitglied eines Gruppentresors | kann sich mit dem Passkey anmelden – wie mit einem geteilten Passwort | gewollt; persönliche Passkeys in den persönlichen Tresor. Beim Entfernen eines Mitglieds: Passkey bei der Seite löschen und neu anlegen (wie Passwort ändern) |
+| Geklonter Passkey (jemand mit Tresorzugang kopiert ihn) | Seiten merken es nicht über den Zähler | signCount bleibt 0 (synchronisiert; Seiten werten 0 nicht aus). Schutz ist der Tresor selbst |
+| Übernommenes Handy mit bekannter Handy-PIN | wie beim Autofill: kann Passkeys verwenden | Bildschirmsperre; Gerät in der Geräteliste entfernen |
+| Andere App startet die Passkey-Seite | geht nicht | nicht exportiert; Android startet sie über die PendingIntents des eigenen Dienstes |
+| Overlay, Bildschirmfoto | wie beim Autofill | `filterTouchesWhenObscured`, `setHideOverlayWindows`, `FLAG_SECURE` |
+| Speicher | Privatschlüssel nur im Arbeitsspeicher der Passkey-Seite, bis signiert bzw. gespeichert ist; danach gesperrt. Die Bytes im Kotlin-Teil werden überschrieben, Dart-Zeichenketten lassen sich nicht überschreiben | – |
+| Entfernter Passkey | bleibt in den letzten Fassungen des Eintrags beim Server (verschlüsselt, Verlauf 30 Tage) und in Sicherungen | Passkey auch bei der Seite löschen |
+
+Grenzen: Solange der Tresor gesperrt ist, weiss der Dienst nicht, ob es für eine Seite einen
+Passkey gibt; Android zeigt «Rosenweg Passwort» darum bei jeder Passkey-Anfrage an. Auf Android
+unter 14 und am Computer gibt es keine Passkeys aus Rosenweg Passwort (gespeicherte sind
+trotzdem sichtbar). Kein Export der Privatschlüssel. Einen eigenen Hybrid-Weg (QR-Code am
+Computer) gibt es nicht; den macht Android selbst.
+
 ## Web-Oberfläche
 
 - CSP: `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline';
@@ -524,5 +576,8 @@ man selbst und sieht ihn nicht.
 - Anhänge: Nach dem Entfernen eines Mitglieds bleiben alte Chiffrate bis zum Ende des Neu-Verschlüsselns beim Server und in Backups bis zu deren Ablauf (siehe oben).
 - Einmalcodes: Ein Code, der in der Zwischenablage liegt, gilt bis zum Ende seiner Periode; ein
   Lesen durch andere Apps ist auf Android 8–9 und am Computer möglich.
+- Passkeys: Allowlist der Browser = `Browserliste.kt`; neue Browser bekommen erst mit einer neuen
+  App-Version Passkeys. Gerätetest auf echten Handys (Android 14+, Chrome, Firefox, Samsung
+  Internet, eine App mit Asset Links) vor dem breiten Einsatz.
 - Autofill: Browserliste vor Veröffentlichungen nachführen; die Public Suffix List führt der Workflow
   `psl.yml` monatlich per PR nach (Merge und neue App-Version von Hand).

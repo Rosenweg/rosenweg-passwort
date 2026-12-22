@@ -583,6 +583,8 @@ nonce = base64url(SHA-256('rwpw1|konto-zuruecksetzen|<zufall>'))   (ohne «=»)
   Passwort gilt. Die App setzt es beim Anlegen und bei jeder Änderung des Passworts; die
   Passwort-Gesundheit nimmt es für «alt». Fehlt es, zählt die letzte Änderung des Eintrags.
   `verlauf[].bis` ist seit App 0.6.0 der Zeitpunkt, an dem das Passwort ersetzt wurde.
+- `passkeys` (Etappe 4c): zusätzliches Feld wie `apps`, eine Liste von WebAuthn-Zugängen mit
+  Privatschlüssel; Format im Abschnitt [«Passkeys im Eintrag»](#passkeys-im-eintrag-etappe-4c).
 - **Frühere Fassungen** (seit 12/2026, Migration 007): Bei jeder Änderung legt der Server den
   bisherigen Umschlag unverändert in `eintrag_verlauf` ab (mit Version, Schlüsselversion, Zeit,
   wer ersetzt hat) und behält die letzten fünf je Eintrag. Die App öffnet sie wie einen Eintrag
@@ -635,3 +637,59 @@ Das Paket `passwort_krypto` ändert sich nicht; Format 1 bleibt.
   `0x77 × 24`, Name `notiz.txt`, Typ `text/plain`, Datei `Hallo Anhang` →
   BLAKE2b-256(Kopf v2) `dfdf3eaccbfefb298c5a332a349ac4a291754a41bc677f0fc6520f3f5f2ada25`,
   BLAKE2b-256(Inhalt) `7f09d2cce020928d40fe2e618c8b0b39fd4d5f21f7df7a55a4963f71824dbc5e`.
+
+## Passkeys im Eintrag (Etappe 4c)
+
+Nicht zu verwechseln mit den Passkeys aus «Geräte und Passkeys», die den eigenen Tresor im
+Browser entsperren: Hier ist Rosenweg Passwort selbst der **Passkey-Anbieter** (Authenticator)
+für Webseiten und Apps. Umsetzung: `app/lib/dienste/passkeys_eintrag.dart` (Modell),
+`app/android/autofill-logik/src/main/kotlin/…/passkey/` (WebAuthn, rein mit JUnit-Tests) und
+`app/android/app/src/main/kotlin/…/passkey/` (Anbieter für Credential Manager, Android 14+).
+Das Paket `passwort_krypto` ändert sich nicht; Format 1 bleibt, der Server sieht nichts Neues.
+
+- **Ablage:** im Eintrag unter `passkeys` (unbekanntes Feld im Sinn von Format 1: ältere Apps
+  behalten es beim Speichern) eine Liste von Objekten:
+
+  ```json
+  {"rpId": "webauthn.io", "credentialId": "<base64url>", "userHandle": "<base64url user.id>",
+   "userName": "anna", "displayName": "Anna Muster", "rpName": "WebAuthn.io",
+   "schluessel": "<base64url>", "format": "pkcs8", "alg": -7, "signCount": 0,
+   "erstellt": "2026-12-22T10:00:00.000Z"}
+  ```
+
+  `schluessel` ist der Privatschlüssel als PKCS#8 (DER), `alg` der COSE-Algorithmus: −7 = ES256
+  (ECDSA P-256, SHA-256; Standard) oder −8 = EdDSA (Ed25519, nur wenn die Seite ES256 nicht nimmt
+  und das Handy Ed25519 kann). Unbekannte Felder eines Passkeys bleiben erhalten. Ein neuer
+  Passkey für dieselbe `rpId` und denselben `userHandle` ersetzt im Eintrag den alten.
+- Verschlüsselt wird der Eintrag wie immer (Tresorschlüssel, XChaCha20-Poly1305, AAD mit Tresor,
+  Eintrag und Version); der Privatschlüssel liegt also nur im Umschlag. Ein Eintrag wird durch
+  einen Passkey rund 300 Byte grösser (`sodium_pad` auf 256 Byte).
+- **Erzeugt** wird der Schlüssel auf dem Handy mit den Bausteinen des Systems (JCA:
+  `KeyPairGenerator` EC `secp256r1` bzw. `Ed25519`, `SecureRandom`), die `credentialId` sind 16
+  Zufallsbyte. Bewusst nicht im Android-Keystore: Der Passkey soll wie ein Passwort auf alle
+  Geräte und in Gruppentresore synchronisieren (Flags BE und BS gesetzt).
+- **authenticatorData:** `SHA-256(rpId) ‖ Flags ‖ signCount (4 Byte, Big Endian)`, beim
+  Erstellen dazu `AAGUID ‖ Länge der credentialId (2 Byte) ‖ credentialId ‖ COSE-Schlüssel`.
+  Flags beim Anmelden `0x1d` (UP, UV, BE, BS), beim Erstellen `0x5d` (zusätzlich AT). UV, weil
+  jedes Mal die Bildschirmsperre bzw. am geteilten Telefon die PIN entsperrt.
+- **AAGUID** `b9a1ecd0-49cb-4d92-993c-9ab141d098be` (zufällig gewählt, fest).
+- **attestationObject:** CBOR (CTAP2-kanonisch) `{"fmt": "none", "attStmt": {}, "authData": …}` –
+  keine Attestierung, wie bei allen synchronisierten Passkeys.
+- **COSE-Schlüssel:** ES256 `{1: 2, 3: -7, -1: 1, -2: x, -3: y}` (x, y je 32 Byte), EdDSA
+  `{1: 1, 3: -8, -1: 6, -2: x}`.
+- **clientDataJSON:** Gibt ein privilegierter Browser den Hash mit (`clientDataHash`), wird über
+  diesen signiert. Sonst bildet die App
+  `{"type":"webauthn.get|create","challenge":…,"origin":…,"crossOrigin":false}` (für Apps dazu
+  `androidPackageName`). Origin eines Browsers: `https://<host>[:port]` von Credential Manager;
+  einer App: `android:apk-key-hash:<base64url(SHA-256 des Signierzertifikats)>`.
+- **Signatur:** über `authenticatorData ‖ SHA-256(clientDataJSON)`; ES256 DER-kodiert, EdDSA 64 Byte.
+- **signCount** bleibt 0 und wird nicht hochgezählt (wie bei Google und Apple): Ein Zähler über
+  mehrere Geräte liefe ohne Abgleich rückwärts, und eine Seite würde den Passkey dann für geklont
+  halten. Das Feld ist für später da (z. B. eingelesene Passkeys mit Zähler).
+- **Testvektoren** (`PasskeyTest`-Klassen in `autofill-logik`): authenticatorData für
+  `webauthn.io` mit Flags `0x1d` und Zähler 0 =
+  `74a6ea9213c99c2f74b22492b320cf40262a94c1a950a0397f29250b60841ef0 1d 00000000`; eine von
+  openssl erzeugte ES256-Signatur über diese Daten ‖ SHA-256(`{"type":"webauthn.get"}`) wird mit
+  dem COSE-Schlüssel der App geprüft; Ed25519 nach RFC 8032 (Testvektor 2); CBOR nach RFC 8949
+  Anhang A.
+

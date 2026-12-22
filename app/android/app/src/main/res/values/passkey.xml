@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Passkey-Anbieter (Etappe 4c): erst ab Android 14 (Credential Manager mit Anbietern),
+     darunter ist der Dienst aus (values-v34/passkey.xml schaltet ihn ein). -->
+<resources>
+    <bool name="passkey_anbieter">false</bool>
+    <string name="passkey_anbieter_name">Rosenweg Passwort</string>
+    <string name="passkey_erstellen_titel">Rosenweg Passwort</string>
+    <string name="passkey_erstellen_beschreibung">Passkey im Tresor speichern – auf allen deinen Geräten</string>
+    <string name="passkey_anmelden_titel">Rosenweg Passwort</string>
+    <string name="passkey_anmelden_text">Passkey aus dem Tresor</string>
+</resources>

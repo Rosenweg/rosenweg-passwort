@@ -79,6 +79,8 @@ dependencies {
     implementation("androidx.work:work-runtime:2.12.0")
     // Autofill: Vorschlaege in der Tastatur (Android 11+, InlineSuggestionUi)
     implementation("androidx.autofill:autofill:1.3.0")
+    // Passkeys (Etappe 4c): Anbieter fuer Credential Manager (CredentialProviderService, ab Android 14)
+    implementation("androidx.credentials:credentials:1.6.0")
     // Autofill: Felderkennung, Browserliste, Herkunft, Digital Asset Links (eingebundener Build, JVM-Tests)
     implementation("ch.rosenweg4303.passwort:autofill-logik")
     // Signale im Hintergrund (PasswortZustellung.kt): eigene MQTT-Verbindung, wenn FCM nicht geht,
