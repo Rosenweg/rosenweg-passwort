@@ -11,6 +11,7 @@ const { fcmSender } = require('./lib/fcm');
 const { mqttMelder } = require('./lib/zustellung');
 const { anlagePruefer, personSucher } = require('./lib/anlage');
 const anhaenge = require('./lib/anhaenge');
+const { mailHinweiser } = require('./lib/mailhinweis');
 
 async function start() {
   const pool = db.pool(config.datenbank);
@@ -38,7 +39,10 @@ async function start() {
   // (E-Mail → sub). Ohne PASSWORT_ANLAGE_SECRET aus.
   const anlage = config.anlageGeheimnis ? anlagePruefer({ geheimnis: config.anlageGeheimnis, personFinden: personSucher(abgleich) }) : null;
   console.log(`Geteilte Telefone: ${anlage ? (abgleich.an ? 'an' : 'an, aber ohne authentik-API (AUTHENTIK_API_TOKEN) geht keine Anmeldung') : 'aus (PASSWORT_ANLAGE_SECRET)'}`);
-  const app = erstellen({ pool, config, pruefen: pruefer(config.oidc), anlage, abgleich, signale });
+  // Mail-Hinweis bei offenen Bestätigungen: über die Haupt-API (PASSWORT_MAIL_URL/_TOKEN), sonst aus.
+  const mailHinweis = mailHinweiser({ pool, abgleich, ...config.mailHinweis, adminGruppen: config.adminGruppen });
+  mailHinweis.starten(config.mailHinweis.sekunden);
+  const app = erstellen({ pool, config, pruefen: pruefer(config.oidc), anlage, abgleich, signale, mailHinweis });
   // Papierkorb der Anhänge: stündlich endgültig löschen, was älter als ANHANG_PAPIERKORB_TAGE ist.
   const anhangAufraeumer = anhaenge.aufraeumer({ pool, protokoll: db.protokollieren, tage: config.anhangPapierkorbTage });
   anhangAufraeumer.starten();
@@ -46,6 +50,7 @@ async function start() {
   const ende = async () => {
     abgleich.stoppen();
     anhangAufraeumer.stoppen();
+    await mailHinweis.stoppen().catch(() => {});
     // Offene Ströme zuerst schliessen, sonst wartet server.close() auf sie.
     await signale.stoppen();
     await mqtt.stoppen();

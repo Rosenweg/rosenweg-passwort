@@ -58,7 +58,7 @@ function sicherheitsHeader(csp) {
   };
 }
 
-function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, signale = null, protokollFehler = console.error }) {
+function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, signale = null, mailHinweis = null, protokollFehler = console.error }) {
   const app = express();
   // Signale an die Geräte (Etappe 3d); server.js gibt FCM und MQTT mit.
   app.signale = signale || signalZentrale({ pool });
@@ -191,7 +191,12 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
     let offen = 0;
     if (admin) ({ rows: [{ offen }] } = await pool.query('SELECT count(*)::int AS offen FROM bestaetigung WHERE bestaetigt IS NULL AND widerrufen IS NULL'));
     res.json({
-      nutzer: { name: req.nutzer.name, email: req.nutzer.email, admin, ...(admin ? { offeneBestaetigungen: offen } : {}) },
+      nutzer: {
+        name: req.nutzer.name, email: req.nutzer.email, admin,
+        ...(admin ? { offeneBestaetigungen: offen } : {}),
+        // Mail bei offenen Bestätigungen (Migration 013): an/ab je Konto; eingerichtet = Server kann senden.
+        ...(admin && k ? { mailHinweis: { an: k.mail_hinweis !== false, eingerichtet: Boolean(mailHinweis?.aktiv) } } : {}),
+      },
       konto: k ? kontoJson(k) : null,
       geraete: geraete.map((g) => geraetJson(g, req)),
     });
@@ -378,6 +383,18 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
     await pool.query('UPDATE konto SET bindung_token = $2 WHERE id = $1', [k.id, token]);
     await protokoll(pool, k.id, 'konto_gebunden', {});
     res.json({ ok: true });
+  }));
+
+  // Mail bei offenen Bestätigungen an- oder abmelden (Einstellungen, nur für Admins von Belang).
+  api.put('/konto/mail-hinweis', asynchron(async (req, res) => {
+    const k = await mussKonto(req, res);
+    if (!k) return;
+    if (typeof req.body?.an !== 'boolean') throw new P.EingabeFehler('an');
+    await transaktion(pool, async (db) => {
+      await db.query('UPDATE konto SET mail_hinweis = $2 WHERE id = $1', [k.id, req.body.an]);
+      await protokoll(db, k.id, 'mail_hinweis', {}, { an: req.body.an });
+    });
+    res.json({ an: req.body.an });
   }));
 
   // Private Ablage (bekannte Schlüssel), verschlüsselt; mit Versionsprüfung.

@@ -95,6 +95,7 @@ Desktop-App (Linux, Windows, macOS; Flutter, dieselbe Krypto-Schicht)
 | Dritte Prüfung 12/2026: Tresor-Dienst entfernt und wechselt nach eigener Liste (nicht der des Servers), merkt sich höchste Schlüsselversion je Tresor, kein Vertrauen beim ersten Mal; App wechselt nach dem Entfernen nie an den Entfernten; Anhang-Inhalt an den Kopf gebunden (Kopf v2) und Neu-Verschlüsseln vom Client entschieden; Verlauf beim Wechsel umgeschlüsselt, freiwilliger Wechsel nur für Verwalter; Admin-Liste gegen Rollback; Issuer/Client fest in der App | fertig (App 0.7.3), **noch nicht ausgerollt** (Migration 011, `betrieb/AUSROLLEN.md` Abschnitt 20, `docs/sicherheit.md` «Dritte Prüfung 12/2026») |
 | Vierte Prüfung 12/2026: Tresor-Dienst mit einer Invariante (Zugang nur aus authentik über den gemerkten sub + eigener Ablage, Server-Listen nur Hinweis), fremde Zugänge nur von gemerkten Konten, unlesbare Stücke beim Wechsel verwerfen; App wechselt nach dem Entfernen immer und prüft Anhang-Köpfe selbst | fertig (App 0.8.3), **noch nicht ausgerollt** (keine Migration, `betrieb/AUSROLLEN.md` Abschnitt 22, `docs/sicherheit.md` «Vierte Prüfung 12/2026») |
 | Passkeys für Webseiten und Apps: Rosenweg Passwort als Passkey-Anbieter ab Android 14 (Credential Manager), Passkeys Ende-zu-Ende verschlüsselt im Eintrag und auf allen Geräten, Herkunft per Browserliste mit Signatur bzw. Digital Asset Links; Web und Computer zeigen sie beim Eintrag | fertig (Etappe 4c, App 0.8.0; lokales Passkey-Verzeichnis und Hinweis bei Gruppentresoren App 0.8.2), Server unverändert; Gerätetest in `betrieb/AUSROLLEN.md` Abschnitt 21 |
+| Mail-Hinweis bei offenen Bestätigungen: Admins bekommen eine kurze Mail «Im Passwort-Manager wartet eine Bestätigung» (nur Art und Name der Person, Link), Erinnerung nach 24 h, dann alle 3 Tage, höchstens 3; abmelden in den Einstellungen; Versand über die Haupt-API (Dienst-Token) | fertig (App 0.8.8), **noch nicht ausgerollt** (Migration 013, `betrieb/AUSROLLEN.md` Abschnitt 26; braucht die Route der Haupt-API, website `docs/email.md`) |
 
 Noch nicht: Play Store.
 
@@ -386,6 +387,16 @@ Dazu `konto` (Empfänger; die App verwirft fremde) und `version` (Millisekunden,
 
 Push gibt es nur für Handys mit Geräteschlüssel (Art `app`), nicht auf geteilten Telefonen (das Telefon gehört nicht der Person; offen bekommt die App dort den Strom).
 
+### Mail-Hinweis bei offenen Bestätigungen (0.8.8)
+
+Wer nicht in die App schaut, verpasst Signale. Darum bekommen die **Admins** zusätzlich eine kurze Mail, wenn eine Bestätigung wartet (Tresor-Dienst neu angemeldet oder neu eingerichtet, neues Mitglied eines verwalteten Tresors, geänderter Schlüssel) – `server/lib/mailhinweis.js`, jede Minute:
+
+- **Inhalt:** nur die Art und der Name der Person, die bestätigt werden soll, dazu der Link `https://passwort.rosenweg4303.ch`. **Kein** Prüfcode, keine Schlüssel, keine Tresornamen oder Gruppen. Mehrere offene Bestätigungen kommen in einer Mail.
+- **Wann:** eine Mail beim Entstehen, Erinnerung nach 24 h, dann alle 3 Tage, höchstens 3 Erinnerungen. Ist die Bestätigung inzwischen erledigt (bestätigt, widerrufen, Konto ersetzt), kommt nichts mehr; eine neue Anfrage danach meldet von vorn (Tabelle `mail_hinweis_stand`, Migration 013).
+- **An wen:** Konten mit `admin` (aus dem letzten `/ich`) und `mail_hinweis` (Einstellungen → «Mail bei offenen Bestätigungen», `PUT /konto/mail-hinweis`), die laut **authentik-Abgleich** aktiv sind, eine E-Mail haben und in einer `ADMIN_GRUPPEN` sind. Die Adresse kommt nur aus authentik (`sub` → E-Mail), nie vom Client. Nie über die eigene Bestätigung.
+- **Wie:** Der Server hat keine SMTP-Zugangsdaten. Er ruft die interne Route der Haupt-API auf (`POST /api/intern/passwort/mail-hinweis`, `Authorization: Bearer <PASSWORT_MAIL_TOKEN>`, Body `{an, hinweise:[{art, person}], erinnerung}`); die API prüft den Empfänger (aktive Person in einer Admin-Gruppe), begrenzt die Menge, schreibt den festen Text und sendet über ihren Mailweg (website `api/routes/passwort-mail.js`, `docs/email.md`). Antwortet sie mit einem Fehler, versucht es der Server nach 15 min nochmals; 403 (Adresse dort keine Admin-Person) gilt als erledigt.
+- **Aus**, wenn `PASSWORT_MAIL_URL` oder `PASSWORT_MAIL_TOKEN` fehlt, die URL nicht `https://` ist oder der AD-Abgleich (authentik-API) fehlt – beim Start einmal geloggt: «Mail-Hinweis: aus (…)».
+
 ## Geteilte Telefone (Etappe 3e)
 
 Auf den geteilten Rosenweg-Telefonen (Rosenweg Gerät installiert, erkannt wie in rosenweg_basis: `RosenwegPlattform.geraetDa`) meldet sich die Person **nur in Rosenweg Gerät** an (Karte, QR-Code oder Rosenweg-Konto). Rosenweg Passwort hat dort keinen eigenen Login und kein authentik-Token:
@@ -424,6 +435,7 @@ Alle Pfade unter `/api/v1`, JSON, Bytes als Base64. Ausser `gesundheit` und `kon
 | GET | `/ich` | Person, Konto (öffentliche Schlüssel, Wiederherstellungs-Umschlag), Geräte |
 | POST | `/konto` | Einrichtung: Konto + persönlicher Tresor (+ Gerät) in einem Schritt |
 | PUT | `/konto/wiederherstellung` | neuer Code (mit Kontosignatur) |
+| PUT | `/konto/mail-hinweis` | `{an: true/false}` – Mail bei offenen Bestätigungen (nur für Admins von Belang); `/ich` liefert Admins `nutzer.mailHinweis {an, eingerichtet}` |
 | GET | `/konten/:id/schluessel` | öffentliche Schlüssel eines Kontos |
 | GET/POST/DELETE | `/geraete`, `/geraete/:id` | Geräte und Passkeys (Anmelden nur mit Kontosignatur); Art `konto` und `geteilt` zusätzlich mit `serverHaelfte` (nie in Listen); `geteilt` nur mit dem Token der Anlage, mit `pin` (Salz, Argon2-Parameter, Nachweis); ersetzt eine PIN desselben Telefons nur mit `idToken` + `zufall` einer frischen Anmeldung (Zweck `ersetzen`), sonst 409 `schon_eingerichtet` |
 | POST | `/geraete/:id/entsperren` | Serverhälfte der Konto-Hülle: `idToken` einer frischen Anmeldung (`auth_time` ≤ `KONTO_FRISCH_S`, `nonce` = Gerät + `zufall`) ; jede nonce nur einmal → 403 `frische_anmeldung` (Grund `nicht_frisch`, `schon_verwendet` …) |
@@ -470,11 +482,11 @@ Alle Pfade unter `/api/v1`, JSON, Bytes als Base64. Ausser `gesundheit` und `kon
 
 ## Datenbank
 
-`server/migrationen/001_kern.sql`, `002_gruppen.sql`, `003_tresor_dienst.sql`, `004_konto_entsperren.sql`, `005_signale.sql` (Trigger für die Signale), `006_geteilt.sql` (PIN geteilter Telefone) und `008_anhaenge.sql` (Anhänge), angewendet beim Start (`schema_version`, nur vorwärts).
+`server/migrationen/001_kern.sql`, `002_gruppen.sql`, `003_tresor_dienst.sql`, `004_konto_entsperren.sql`, `005_signale.sql` (Trigger für die Signale), `006_geteilt.sql` (PIN geteilter Telefone), `008_anhaenge.sql` (Anhänge) bis `013_mail_hinweis.sql` (Mail-Hinweis), angewendet beim Start (`schema_version`, nur vorwärts).
 
 | Tabelle | Inhalt | Klartext für den Server |
 |---|---|---|
-| `konto` | authentik-`sub`, Admin (aus dem letzten `/ich`, nur für die Signale), öffentliche Schlüssel + Selbstsignatur, Wiederherstellungs-Umschlag mit Salz und Argon2-Parametern, Ablage (bekannte Schlüssel, verschlüsselt) mit Version | ID, Name, öffentliche Schlüssel |
+| `konto` | authentik-`sub`, Admin (aus dem letzten `/ich`, für die Signale und den Mail-Hinweis), Mail-Hinweis an/aus, öffentliche Schlüssel + Selbstsignatur, Wiederherstellungs-Umschlag mit Salz und Argon2-Parametern, Ablage (bekannte Schlüssel, verschlüsselt) mit Version | ID, Name, öffentliche Schlüssel |
 | `geraet` | Art (app/passkey/geteilt/konto), Umschlag des Kontogeheimnisses, Credential-ID, Serverhälfte (`konto`, `geteilt`), Telefon (Nebenstelle) und PIN-Angaben (Salz, Argon2, SHA-256 des Nachweises, Fehlversuche, gesperrt seit; nur `geteilt`), Freigabe durch, FCM-Token und MQTT-Thema (nur `app`, Android), zuletzt gesehen | ja (ohne Umschlag; die Serverhälfte allein öffnet nichts) |
 | `tresor` | Name (verschlüsselt), Art (persönlich/AD/eigen), AD-Gruppe, Schlüsselversion | Art, AD-Gruppe |
 | `mitglied` | Rolle, Status (aktiv/ausstehend), Quelle (besitzer/ad/manuell), versiegelter Tresorschlüssel + Signatur + Aussteller | Rolle, Status, Quelle |
@@ -486,6 +498,7 @@ Alle Pfade unter `/api/v1`, JSON, Bytes als Base64. Ausser `gesundheit` und `kon
 | `hinweis` | Hinweise an ein Konto (Tresor, Art, Eintrags-IDs, Namen) bis gesehen | ja |
 | `freigabe` | Freigabe-Anfragen neuer Geräte: Name, Kommitment, Zufall, öffentlicher Schlüssel, versiegeltes Kontogeheimnis, Ablauf | Name, Zeiten (der Rest ist Zufall, öffentlich oder versiegelt) |
 | `konto_nonce` | Hash benutzter nonces der Konto-Anmeldung (Wiederholungsschutz) bis zum Ende der Frische | Zeiten |
+| `mail_hinweis_stand` | je offener Bestätigung: erste und letzte Mail, Anzahl Erinnerungen (weg, sobald erledigt) | ja |
 
 `konto.art` ist `person` oder `dienst`, `tresor.art` zusätzlich `verwaltet` (Name erst nach dem Einrichten durch den Dienst), `mitglied.quelle` zusätzlich `dienst`.
 
@@ -556,6 +569,9 @@ Im Rosenweg-Betrieb läuft der Dienst in einem eigenen LXC mit dem fertigen Imag
 | `ZUSTELLUNG_MQTT_URL` | leer | Rosenweg-Broker für Android ohne FCM, z. B. `wss://mqtt.rosenweg4303.ch/mqtt`. Leer = kein MQTT |
 | `ZUSTELLUNG_MQTT_BENUTZER`, `ZUSTELLUNG_MQTT_PASSWORT` | leer | Broker-Dienstkonto mit Schreibrecht nur auf `zustellung/+/ch.rosenweg4303.passwort` |
 | `SIGNALE_JE_KONTO` | `10` | so viele offene Ströme je Konto (der älteste fliegt) |
+| `PASSWORT_MAIL_URL` | leer | interne Route der Haupt-API für den Mail-Hinweis, `https://www.rosenweg4303.ch/api/intern/passwort/mail-hinweis` (nur `https://`). Leer = kein Mail-Hinweis |
+| `PASSWORT_MAIL_TOKEN` | leer | Dienst-Token dafür (gleicher Wert wie `PASSWORT_MAIL_TOKEN` der Haupt-API). Leer = aus |
+| `MAIL_HINWEIS_S` | `60` | so oft (Sekunden) schaut der Server nach offenen Bestätigungen |
 
 **authentik:** Anwendung + OAuth2-Provider «Passwort» (Slug `passwort`, Blueprint `betrieb/authentik-passwort.yaml`), Client-Typ *public*, Redirect-URIs `https://passwort.rosenweg4303.ch/`, (Android-App) `ch.rosenweg4303.passwort.oidc:/anmeldung` und (Desktop-App, Modus Regex) `^http://127\.0\.0\.1:[0-9]+/anmeldung$`, Scopes `openid email profile offline_access`, Signatur RS256. authentik muss CORS für diese Herkunft am Token-Endpunkt erlauben (macht es für registrierte Redirect-URIs).
 

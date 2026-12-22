@@ -56,6 +56,16 @@ Passwörter, Titel oder Adressen.
   kannst du in den Android-Einstellungen der App ausschalten; die App holt Änderungen dann beim
   Öffnen.
 
+## Mail an Admins bei offenen Bestätigungen
+
+Wartet eine Bestätigung (z. B. dein Schlüssel als neues Mitglied eines verwalteten Tresors oder nach
+dem Zurücksetzen deines Kontos), bekommen die Admins des Passwort-Managers eine kurze Mail. Sie
+enthält nur die Art der Bestätigung und **deinen Namen** (wie in authentik), dazu einen Link auf
+die App – keine Prüfcodes, Schlüssel, Tresornamen oder Gruppen. Die Mail sendet die Rosenweg-Website
+(Haupt-API, gleicher Mailweg wie ihre übrigen Systemmails, Eintrag im Mailprotokoll der Website);
+der Passwort-Server gibt ihr dafür Empfänger-Adresse, Art und Namen. Als Adresse der Admins gilt
+die aus authentik; Admins können die Mails in den Einstellungen der App abschalten.
+
 ## Ausfüllen in anderen Apps (Autofill)
 
 Wenn du Rosenweg Passwort in den Einstellungen des Handys als **Autofill-Dienst** wählst, gilt

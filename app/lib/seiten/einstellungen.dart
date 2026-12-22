@@ -259,6 +259,32 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
                 'die Schnellsuche. Ausfüllen in anderen Programmen gibt es auf dem Computer nicht.',
             zeilen: [SchnellsucheEinstellung(kuerzel: k)],
           ),
+        if (d.admin && d.mailHinweisAn != null)
+          EinstellungsAbschnitt(
+            titel: 'Mail bei offenen Bestätigungen',
+            symbol: Icons.mark_email_unread_outlined,
+            erklaerung: 'Als Admin bekommst du eine kurze Mail, wenn eine Bestätigung wartet (Tresor-Dienst, neues '
+                'Mitglied, geänderter Schlüssel), danach höchstens drei Erinnerungen. Die Mail nennt nur die Art und den '
+                'Namen der Person – den Prüfcode siehst du nur hier in der App.',
+            zeilen: [
+              SwitchListTile(
+                key: const Key('mail-hinweis'),
+                secondary: const Icon(Icons.mail_outline),
+                title: const Text('Mail bei offenen Bestätigungen'),
+                subtitle: d.mailHinweisEingerichtet
+                    ? null
+                    : const Text('Der Server sendet zurzeit keine Mails (noch nicht eingerichtet). Die Wahl gilt, sobald er es tut.'),
+                value: d.mailHinweisAn!,
+                onChanged: (an) async {
+                  try {
+                    await d.mailHinweisSetzen(an);
+                  } catch (e) {
+                    if (context.mounted) zeigeMeldung(context, TresorDienst.fehlerText(e), fehler: true);
+                  }
+                },
+              ),
+            ],
+          ),
         EinstellungsAbschnitt(
           titel: 'Sicherheit',
           symbol: Icons.lock_clock_outlined,
@@ -343,6 +369,7 @@ const _aktionen = {
   'freigabe_abgelehnt': 'Freigabe abgelehnt oder abgebrochen',
   'geraet_entfernt': 'Gerät/Passkey entfernt',
   'wiederherstellungscode_neu': 'Neuer Wiederherstellungscode',
+  'mail_hinweis': 'Mail bei offenen Bestätigungen geändert',
   'eintrag_angelegt': 'Eintrag angelegt',
   'eintrag_geaendert': 'Eintrag geändert',
   'eintrag_geloescht': 'Eintrag in den Papierkorb',

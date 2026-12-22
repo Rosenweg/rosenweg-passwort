@@ -41,6 +41,10 @@ services:
       OIDC_APP_RUECKSPRUNG: ${OIDC_APP_RUECKSPRUNG:-}
       # SHA-256 der Signierzertifikate für /.well-known/assetlinks.json (leer = Rosenweg-Schlüssel)
       ANDROID_ZERTIFIKAT_SHA256: ${ANDROID_ZERTIFIKAT_SHA256:-}
+      # Mail-Hinweis bei offenen Bestätigungen (0.8.8): interne Route der Haupt-API und ihr Dienst-Token. Leer = aus.
+      PASSWORT_MAIL_URL: ${PASSWORT_MAIL_URL:-}
+      PASSWORT_MAIL_TOKEN: ${PASSWORT_MAIL_TOKEN:-}
+      MAIL_HINWEIS_S: ${MAIL_HINWEIS_S:-60}
     # Nur an die Adresse des LXC, über die edge-traefik (CT 245, 100.64.2.40) kommt
     # (website docs/routing.md: http://100.64.2.65:3000). Nicht an alle Adressen
     # (Docker umgeht dabei die Firewall des LXC), nicht an 127.0.0.1 (der Proxy

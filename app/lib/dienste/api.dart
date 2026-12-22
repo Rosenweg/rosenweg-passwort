@@ -118,6 +118,8 @@ class PasswortApi {
   Future<Map<String, dynamic>> ich() => _anfrage('GET', '/ich');
   Future<void> kontoEinrichten(Map<String, Object?> daten) => _anfrage('POST', '/konto', daten);
   Future<void> wiederherstellungErsetzen(Map<String, Object?> daten) => _anfrage('PUT', '/konto/wiederherstellung', daten);
+  /// Mail bei offenen Bestätigungen an- oder abmelden (Admins, Server ab 0.8.8).
+  Future<void> mailHinweisSetzen(bool an) => _anfrage('PUT', '/konto/mail-hinweis', {'an': an});
   Future<Map<String, dynamic>> kontoSchluessel(String id) => _anfrage('GET', '/konten/$id/schluessel');
 
   Future<List<Map<String, dynamic>>> geraete() async =>
