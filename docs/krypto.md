@@ -432,6 +432,20 @@ zweck    = 'dienstschluessel'            Schlüssel des Tresor-Dienstes
 Die zwei Zwecke sind getrennt, damit eine Bestätigung «neuer Schlüssel von Anna» nie als
 Dienstschlüssel gilt. Testvektor: `krypto/test/testvektoren.json`, Abschnitt `dienst`.
 
+**Mit sub (seit App 0.8.4, fünfte Prüfung):** Schlüssel einer Person bestätigt ein Admin nur noch so:
+
+```
+signatur = Ed25519(adminSign, 'rwpw1|kontoschluessel-bestaetigt2|<Konto>|<Admin-Konto>|<sub>' ‖ boxPk ‖ signPk)
+```
+
+`sub` ist der authentik-sub der Person (UTF-8, nicht leer), wie ihn der Server in
+`GET /bestaetigungen` meldet. Damit kann der Server ein bestätigtes Konto nicht nachträglich einer
+anderen Person zuordnen. Konto- und Admin-ID sind UUIDs, box/sign haben feste Länge – der Text ist
+auch mit `|` im sub eindeutig. Der Server nimmt für Personen nur diese Form an (alte Form:
+`409 app_zu_alt`); der Dienst nimmt die alte nur noch für Konten an, die er selbst schon diesem
+sub zugeordnet hat. Die Dienst-Bestätigung (`dienstschluessel`) bleibt ohne sub. Testvektor:
+Abschnitt `dienst.kontoSub`.
+
 **Frische Anmeldung:** Bevor die App signiert, meldet sich der Admin bei authentik nochmals an
 (`prompt=login`, `max_age=0`). Das ID-Token trägt
 
@@ -475,7 +489,7 @@ eingebaute ist.
   allerersten Lauf ohne jeden Anker der Admin, der den Dienst bestätigt hat (seither nicht mehr,
   nur noch (c)), (b) ein neuer oder geänderter
   Admin-Schlüssel, den ein **schon verankerter** anderer Admin bestätigt hat (Zweck
-  `kontoschluessel-bestaetigt`, Anfrage mit Grund `admin_neu` bzw. `admin_schluessel_geaendert`),
+  `kontoschluessel-bestaetigt2` mit sub, seit 0.8.4; vorher `kontoschluessel-bestaetigt`, Anfrage mit Grund `admin_neu` bzw. `admin_schluessel_geaendert`),
   (c) am Dienst selbst: `tresor-dienst.js admin-verankern <konto|sub> [--ersetzen]` nach dem
   Vergleich mit dem eigenen Prüfcode des Admins (seine App: Einstellungen → «Mein Prüfcode»).
   Bis dahin zählen Bestätigungen dieses Admins nicht. Ob sein Schlüssel richtig verankert ist,
@@ -483,8 +497,9 @@ eingebaute ist.
 - **Schlüssel der Mitglieder:** Je `sub` merkt er sich den Kontoschlüssel, dem er Zugang gab.
   Einem Konto, das er noch nicht kennt (neues Mitglied, auch das erste eines neuen Tresors), oder
   einer bekannten Person mit anderem Schlüssel (Konto zurückgesetzt oder neues Konto mit gleichem
-  `sub`) gibt er erst Zugang, wenn eine Bestätigung mit Zweck `kontoschluessel-bestaetigt`
-  vorliegt: von einem Admin (laut authentik), der nicht die Person selbst ist, dessen Schlüssel er
+  `sub`) gibt er erst Zugang, wenn eine Bestätigung mit Zweck `kontoschluessel-bestaetigt2`
+  (mit genau diesem `sub`; die alte Form ohne sub nur für ein Konto, das er selbst schon diesem
+  `sub` zugeordnet hat) vorliegt: von einem Admin (laut authentik), der nicht die Person selbst ist, dessen Schlüssel er
   verankert hat, für genau die Schlüssel, um deren Bestätigung **er selbst** gebeten hat
   (`anfragen` in seiner Ablage, nicht der Zeitstempel des Servers), mit gültiger Signatur, die er
   selbst prüft. Ohne Bestätigung fragt er eine an (Grund `neues_mitglied` bzw.

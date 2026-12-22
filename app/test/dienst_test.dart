@@ -357,7 +357,8 @@ void main() {
       // Anna darf; nach der Bestätigung gilt Zweck «Kontoschlüssel»
       final fuerAnna = (await anna.bestaetigungenLaden()).firstWhere((b) => b.kontoId == cleo.kontoId);
       expect(fuerAnna.selbst, isFalse);
-      expect(fuerAnna.kryptoZweck, Krypto.zweckKonto);
+      expect(fuerAnna.kryptoZweck, Krypto.zweckKontoSub);
+      expect(fuerAnna.sub, isNotNull, reason: 'Server liefert den sub (fünfte Prüfung)');
     });
   });
 }

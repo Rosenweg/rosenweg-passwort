@@ -46,6 +46,7 @@ function erlaubtFuerDienst(methode, pfad) {
 }
 
 const ZWECK_TEXT = { dienst: 'dienstschluessel', konto: 'kontoschluessel-bestaetigt' };
+const ZWECK_KONTO_SUB = 'kontoschluessel-bestaetigt2';
 
 /**
  * nonce der frischen Anmeldung: bindet sie an genau diese Schlüssel
@@ -420,6 +421,8 @@ function einbinden(api, h) {
       ich: ich.id,
       bestaetigungen: rows.map((b) => ({
         kontoId: b.konto_id, name: b.name, zweck: b.zweck, grund: b.grund, angefragt: b.angefragt,
+        // Für die Bestätigung mit sub (fünfte Prüfung): die App signiert ihn mit.
+        sub: b.zweck === 'konto' ? b.authentik_sub : null,
         bestaetigt: b.bestaetigt, vonKonto: b.bestaetigt_von, vonName: b.von_name, widerrufen: b.widerrufen,
         // Admin ≠ Betroffener: die eigene Bestätigung ist nicht erlaubt
         selbst: b.authentik_sub === req.nutzer.sub,
@@ -455,7 +458,18 @@ function einbinden(api, h) {
       if (!(e instanceof AnmeldeFehler)) throw e;
       return antwort(403, { fehler: 'frische_anmeldung', grund: e.message });
     }
-    if (!P.signaturOk(ich.sign_public, P.signText(ZWECK_TEXT[b.zweck], [kontoId, ich.id], b.box_public, b.sign_public), signatur)) {
+    // Schlüssel einer Person: seit der fünften Prüfung nur noch mit sub (kontoschluessel-bestaetigt2),
+    // damit der Dienst sieht, für welche Person der Admin bestätigt hat. Die alte Form (ohne sub)
+    // kommt von einer zu alten App: nicht annehmen, verständlich ablehnen.
+    if (b.zweck === 'konto') {
+      const neu = P.signText(ZWECK_KONTO_SUB, [kontoId, ich.id, b.authentik_sub], b.box_public, b.sign_public);
+      if (!P.signaturOk(ich.sign_public, neu, signatur)) {
+        if (P.signaturOk(ich.sign_public, P.signText(ZWECK_TEXT.konto, [kontoId, ich.id], b.box_public, b.sign_public), signatur)) {
+          return antwort(409, { fehler: 'app_zu_alt' });
+        }
+        throw new P.EingabeFehler('signatur', 'signatur');
+      }
+    } else if (!P.signaturOk(ich.sign_public, P.signText(ZWECK_TEXT[b.zweck], [kontoId, ich.id], b.box_public, b.sign_public), signatur)) {
       throw new P.EingabeFehler('signatur', 'signatur');
     }
     await db.query('UPDATE bestaetigung SET bestaetigt_von = $2, signatur = $3, bestaetigt = now() WHERE konto_id = $1', [kontoId, ich.id, signatur]);

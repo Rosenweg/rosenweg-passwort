@@ -2231,7 +2231,18 @@ class TresorDienst extends ChangeNotifier {
       if (b.dienst && !dienstPin.passt(krypto, b.schluessel)) {
         throw KryptoFehler('Dieser Schlüssel ist nicht der in die App eingebaute Schlüssel des Tresor-Dienstes.');
       }
-      final sig = krypto.schluesselBestaetigen(_konto!, kontoId!, b.schluessel, zweck: b.kryptoZweck);
+      // Personen: sub-gebunden (fünfte Prüfung); ohne sub vom Server nicht signieren.
+      final Uint8List sig;
+      if (b.dienst) {
+        sig = krypto.schluesselBestaetigen(_konto!, kontoId!, b.schluessel, zweck: Krypto.zweckDienst);
+      } else {
+        final sub = b.sub;
+        if (sub == null || sub.isEmpty) {
+          throw StateError('Der Server ist zu alt für diese App-Version (er nennt die authentik-Kennung der Person nicht). '
+              'Bitte zuerst den Server aktualisieren.');
+        }
+        sig = krypto.kontoBestaetigen(_konto!, kontoId!, b.schluessel, sub);
+      }
       await api.bestaetigen(b.kontoId, b64(sig), f.idToken);
       if (bekannte.merken(krypto, b.schluessel, geprueft: true, name: b.dienst ? 'Tresor-Dienst' : b.name)) await _ablageSpeichern();
       await bestaetigungenLaden();
@@ -2816,6 +2827,7 @@ class TresorDienst extends ChangeNotifier {
     GeraeteSchluesselFehler(:final meldung) => meldung,
     AnmeldeFehler(:final meldung) => meldung,
     StateError(:final message) => message,
+    ZuVielUnlesbar(:final meldung) => meldung,
     _ => e.toString(),
   };
 

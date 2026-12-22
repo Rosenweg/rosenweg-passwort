@@ -126,7 +126,9 @@ Noch nicht: Play Store.
 | `DIENST_SEKUNDEN` | `600` | Rückfall: Abstand der Läufe ohne Signal (sonst läuft der Dienst bei jedem Signal des Servers, Etappe 3d; Änderungen der AD-Gruppen in authentik sieht er nur so) |
 | `DIENST_DATEN` | `/daten` | Ordner der Schlüsseldatei `dienst-schluessel.json` (0600) |
 
-Befehle: `node tresor-dienst.js einrichten [--ersetzen]`, `wiederherstellen`, `pruefcode`, `gesund`, ohne Befehl: laufen.
+Befehle: `node tresor-dienst.js einrichten [--ersetzen]`, `wiederherstellen`, `pruefcode`, `admins`, `admin-verankern <konto|sub>`, `ablage-annehmen`, `gruppen` (gemerkte Tresore mit AD-Gruppe), `gruppe-bestaetigen <tresor-id>`, `zweifel-bestaetigen` (in authentik fehlende Personen als ausgetreten bestätigen), `gesund`, ohne Befehl: laufen.
+
+**ALARM-Meldungen:** Was der Dienst nicht glaubt oder nicht tun kann, steht als `ALARM` im Log, und der Healthcheck wird rot – nie still. Die Liste mit Bedeutung und Vorgehen steht in [`betrieb/AUSROLLEN.md`, Abschnitt 9, «ALARM-Meldungen»](betrieb/AUSROLLEN.md#alarm-meldungen-und-healthcheck). Die AD-Gruppe eines Tresors merkt sich der Dienst selbst (fünfte Prüfung); meldet der Server eine andere, tut er nichts.
 
 ## Entsperren mit dem Rosenweg-Konto
 

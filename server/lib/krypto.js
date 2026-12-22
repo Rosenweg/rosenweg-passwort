@@ -13,6 +13,8 @@ const KDF_KONTO = 'rwkonto1';
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const ZWECK_DIENST = 'dienstschluessel';
 const ZWECK_KONTO = 'kontoschluessel-bestaetigt';
+// Seit der fünften Prüfung: Bestätigung eines Personen-Schlüssels mit authentik-sub.
+const ZWECK_KONTO_SUB = 'kontoschluessel-bestaetigt2';
 const ABLAGE_BLOCK = 1024;
 
 let _s;
@@ -372,6 +374,28 @@ function bestaetigungPruefen(admin, o, signatur, zweck = ZWECK_DIENST) {
   return signaturOk(admin.sign, bestaetigungText(zweck, o.kontoId, admin.kontoId, o.box, o.sign), signatur);
 }
 
+/**
+ * Bestätigung eines Personen-Schlüssels mit sub (fünfte Prüfung):
+ * 'rwpw1|kontoschluessel-bestaetigt2|<Konto>|<Admin-Konto>|<sub>' ‖ box ‖ sign.
+ */
+function kontoBestaetigungText(konto, adminKonto, sub, box, sign) {
+  if (typeof sub !== 'string' || !sub) throw new KryptoFehler('sub fehlt');
+  return signText(ZWECK_KONTO_SUB, [konto, adminKonto, sub], box, sign);
+}
+
+function kontoBestaetigungPruefen(admin, o, sub, signatur) {
+  try {
+    return signaturOk(admin.sign, kontoBestaetigungText(o.kontoId, admin.kontoId, sub, o.box, o.sign), signatur);
+  } catch {
+    return false;
+  }
+}
+
+/** Nur für Tests: Bestätigung mit sub erzeugen (das macht sonst die App eines Admins). */
+function kontoBestaetigen(admin, adminKonto, o, sub) {
+  return signieren(admin, kontoBestaetigungText(o.kontoId, adminKonto, sub, o.box, o.sign));
+}
+
 /** Nur für Tests: Bestätigung erzeugen (das macht sonst die App eines Admins). */
 function schluesselBestaetigen(admin, adminKonto, o, zweck = ZWECK_DIENST) {
   return signieren(admin, bestaetigungText(zweck, o.kontoId, adminKonto, o.box, o.sign));
@@ -394,7 +418,7 @@ function adminListePruefen(signPublic, liste, signatur) {
 }
 
 module.exports = {
-  laden, KryptoFehler, ZWECK_DIENST, ZWECK_KONTO,
+  laden, KryptoFehler, ZWECK_DIENST, ZWECK_KONTO, ZWECK_KONTO_SUB,
   verbinden, u32, uuidBytes, zusatzdaten, signText, neueId,
   verschluesseln, entschluesseln,
   kontoschluesselAus, signieren, oeffentlich, oeffentlichePruefen, signaturOk, pruefcode, gleich,
@@ -402,6 +426,6 @@ module.exports = {
   zugangErstellen, zugangOeffnen, zugangBindungText, zugangBindungPruefen, neuerSchluessel, tresornameVerschluesseln, tresornameEntschluesseln, eintragUmschluesseln, eintragVerschluesseln,
   anhangErstellen, anhangKopfOeffnen, anhangInhaltOeffnen, anhangKopfUmschluesseln, anhangInhaltHash,
   ablageSchluessel, ablageVerschluesseln, ablageEntschluesseln,
-  bestaetigungPruefen, schluesselBestaetigen,
+  bestaetigungPruefen, schluesselBestaetigen, kontoBestaetigungText, kontoBestaetigungPruefen, kontoBestaetigen,
   adminListeText, adminListeSignieren, adminListePruefen,
 };
