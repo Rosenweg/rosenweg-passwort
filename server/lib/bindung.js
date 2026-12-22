@@ -45,14 +45,44 @@ function bindungNonce(kontoId, box, sign) {
  * @param {string} o.clientId    fest (Client «passwort»)
  * @param {Function|object} [o.jwks]  jose-Schlüsselquelle (Tests: createLocalJWKSet)
  * @param {string} [o.jwksUrl]   sonst: von hier holen (createRemoteJWKSet, mit Cache)
+ * @param {Function} [o.holen]   fetch-Ersatz für die JWKS (Tests)
  */
-function bindungPruefer({ issuer, clientId, jwks = null, jwksUrl = null, jetzt = () => Date.now() }) {
+function bindungPruefer({ issuer, clientId, jwks = null, jwksUrl = null, holen = fetch, jetzt = () => Date.now() }) {
   if (!issuer || !clientId) throw new Error('Bindung: issuer und clientId fehlen');
   let quelle = jwks;
+  // Siebte Prüfung: «netz» (JWKS nicht abrufbar) heisst nur noch, dass das Holen der JWKS selbst
+  // gescheitert ist (Verbindung, Zeit, kein 200, kein JWKS-JSON) – gezählt hier. Alles andere
+  // (auch ERR_JOSE_GENERIC oder fremde Fehler beim Prüfen eines Tokens) ist ein ungültiges Token.
+  let jwksFehler = 0;
+  async function jwksHolen(url, opt) {
+    let r;
+    try {
+      r = await holen(url, opt);
+    } catch (e) {
+      jwksFehler++;
+      throw e;
+    }
+    if (r.status !== 200) {
+      jwksFehler++;
+      return r;
+    }
+    let text;
+    try {
+      text = await r.text();
+      const j = JSON.parse(text);
+      if (!j || !Array.isArray(j.keys)) jwksFehler++;
+    } catch (e) {
+      jwksFehler++;
+      if (text === undefined) throw e;
+    }
+    return new Response(text, { status: 200, headers: { 'content-type': 'application/json' } });
+  }
   async function schluessel() {
     if (quelle) return quelle;
-    const { createRemoteJWKSet } = await jose();
-    quelle = createRemoteJWKSet(new URL(jwksUrl || new URL('jwks/', issuer).toString()), { cooldownDuration: 30_000, timeoutDuration: 10_000 });
+    const { createRemoteJWKSet, customFetch } = await jose();
+    quelle = createRemoteJWKSet(new URL(jwksUrl || new URL('jwks/', issuer).toString()), {
+      cooldownDuration: 30_000, timeoutDuration: 10_000, [customFetch]: jwksHolen,
+    });
     return quelle;
   }
   // Geprüfte Tokens merken (Signaturprüfung kostet, die Antwort ändert sich nicht).
@@ -67,16 +97,18 @@ function bindungPruefer({ issuer, clientId, jwks = null, jwksUrl = null, jetzt =
     const nonce = bindungNonce(kontoId, box, sign);
     const merk = `${nonce}|${token}`;
     if (gemerkt.has(merk)) return gemerkt.get(merk);
-    const { compactVerify, errors } = await jose();
+    const { compactVerify } = await jose();
     let roh;
+    const fehlerVorher = jwksFehler;
     try {
       ({ payload: roh } = await compactVerify(token, await schluessel(), { algorithms: ALGORITHMEN }));
     } catch (e) {
       // JWKS nicht erreichbar (Netz, Zeitüberschreitung, keine gültige Antwort): nicht prüfbar –
-      // kein Zeichen für ein falsches Token (netz = true).
-      const netz = !(e instanceof errors.JOSEError) || ['ERR_JWKS_TIMEOUT', 'ERR_JWKS_INVALID', 'ERR_JOSE_GENERIC'].includes(e.code);
-      if (netz) throw Object.assign(new BindungFehler(`jwks:${e.code || e.message}`), { netz: true });
-      throw new BindungFehler(`signatur:${e.code || 'ungueltig'}`);
+      // kein Zeichen für ein falsches Token (netz = true). Nur wenn das Holen selbst scheiterte.
+      if (jwksFehler !== fehlerVorher || e?.code === 'ERR_JWKS_TIMEOUT') {
+        throw Object.assign(new BindungFehler(`jwks:${e?.code || e?.message || 'fehler'}`), { netz: true });
+      }
+      throw new BindungFehler(`signatur:${e?.code || e?.name || 'ungueltig'}`);
     }
     let p;
     try {
@@ -91,7 +123,8 @@ function bindungPruefer({ issuer, clientId, jwks = null, jwksUrl = null, jetzt =
     if (aud.length > 1 && p.azp !== clientId) throw new BindungFehler('client');
     if (p.nonce !== nonce) throw new BindungFehler('nonce');
     if (typeof p.sub !== 'string' || !p.sub || p.sub.startsWith('dienst:')) throw new BindungFehler('sub');
-    if (typeof p.iat !== 'number' || !Number.isFinite(p.iat)) throw new BindungFehler('iat');
+    // Siebte Prüfung: iat ordnet Bindungen (stilles Ersetzen nur mit neuerer) – nur sinnvolle Werte.
+    if (typeof p.iat !== 'number' || !Number.isFinite(p.iat) || p.iat < 0) throw new BindungFehler('iat');
     if (p.iat > jetzt() / 1000 + UHR_SPIELRAUM_S) throw new BindungFehler('iat_zukunft');
     const s = (x) => (typeof x === 'string' ? x : null);
     const info = {

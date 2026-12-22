@@ -153,7 +153,7 @@ function bindungBauen(apiUrl) {
   const issuer = (env.OIDC_ISSUER || 'https://authentik.rosenweg4303.ch/application/o/passwort/').replace(/\/?$/, '/');
   const clientId = env.OIDC_CLIENT_ID || 'passwort';
   const jwksUrl = env.OIDC_JWKS_URL || new URL(`${new URL(issuer).pathname}jwks/`, apiUrl).toString();
-  return bindungPruefer({ issuer, clientId, jwksUrl });
+  return { bindung: bindungPruefer({ issuer, clientId, jwksUrl }), jwksUrl };
 }
 
 function dienstBauen() {
@@ -162,8 +162,15 @@ function dienstBauen() {
   const { apiUrl, apiToken } = { apiUrl: env.AUTHENTIK_API_URL || '', apiToken: env.AUTHENTIK_API_TOKEN || '' };
   if (!apiUrl || !apiToken) throw new Error('AUTHENTIK_API_URL und AUTHENTIK_API_TOKEN fehlen (nur lesendes Token, siehe AUSROLLEN.md).');
   const adminGruppen = (env.ADMIN_GRUPPEN || 'technik,präsident,praesident').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const { bindung, jwksUrl } = bindungBauen(apiUrl);
+  // Siebte Prüfung (P7-2): authentik nur über https: (normale TLS-Prüfung). http: nur mit
+  // AUTHENTIK_UNSICHER=1, dann dauerhaft ALARM «authentik_http» (Healthcheck rot).
+  const unsicher = env.AUTHENTIK_UNSICHER === '1';
+  const http = [['AUTHENTIK_API_URL', apiUrl], [env.OIDC_JWKS_URL ? 'OIDC_JWKS_URL' : 'JWKS-URL (aus AUTHENTIK_API_URL)', jwksUrl]]
+    .filter(([name, url]) => authentik.transportPruefen(name, url, { unsicher }));
   const d = dienst({
-    api: a, authentik: authentik.klient({ apiUrl, apiToken }), bindung: bindungBauen(apiUrl), konto, kontoId, adminGruppen, lokal: lokalerStand(ABLAGE_STAND),
+    api: a, authentik: authentik.klient({ apiUrl, apiToken }), bindung, konto, kontoId, adminGruppen, lokal: lokalerStand(ABLAGE_STAND),
+    dauerAlarme: http.length ? [`authentik_http:${http.map(([name]) => name.split(' ')[0]).join(',')}`] : [],
   });
   return { d, a, kontoId };
 }
