@@ -24,6 +24,11 @@ class ServerWeg implements Exception {
   final Object grund;
 }
 
+/// Version dieser App (wie in pubspec.yaml, ohne Build-Nummer). Geht als Header
+/// `x-rosenweg-app` mit; der Server nimmt Schreibaktionen in Gruppentresoren erst ab
+/// einer Mindestversion an (neunte Prüfung, nur eine Bremse gegen alte Apps).
+const appVersion = '0.9.1';
+
 class PasswortApi {
   PasswortApi(this.basis, {required this.token, http.Client? client}) : _http = client ?? http.Client();
 
@@ -46,7 +51,7 @@ class PasswortApi {
 
   Future<http.Response> _senden(http.Request Function() bauen) async {
     for (var versuch = 0;; versuch++) {
-      final req = bauen();
+      final req = bauen()..headers['x-rosenweg-app'] = appVersion;
       final sitzung = _pinSitzung;
       if (sitzung != null) req.headers['x-pin-sitzung'] = sitzung;
       late http.Response r;

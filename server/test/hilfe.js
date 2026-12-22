@@ -30,6 +30,7 @@ async function umgebung({ authentik = null, env = {} } = {}) {
     WEB_VERZEICHNIS: '',
     TRESOR_DIENST_TOKEN_SHA256: crypto.createHash('sha256').update(DIENST_TOKEN).digest('hex'),
     PASSWORT_ANLAGE_SECRET: ANLAGE_GEHEIMNIS,
+    PASSWORT_MIN_APP_GRUPPEN: '',
     ...env,
   });
   const pool = db.pool(config.datenbank);

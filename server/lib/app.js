@@ -783,7 +783,7 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
     res.status(r.rowCount ? 200 : 404).json({ ok: r.rowCount === 1 });
   }));
 
-  gruppen.einbinden(api, { pool, asynchron, mussKonto, protokoll, istAdmin, abgleich, b64, jsonGross });
+  gruppen.einbinden(api, { pool, asynchron, mussKonto, protokoll, istAdmin, abgleich, b64, jsonGross, minAppGruppen: config.minAppGruppen });
   dienst.einbinden(api, { pool, asynchron, mussKonto, protokoll, istAdmin, b64, config, pruefen });
   kontoEntsperren.einbinden(api, { pool, asynchron, mussKonto, protokoll, b64, config, pruefen });
   const geteiltApi = geteilt.einbinden(api, { pool, asynchron, mussKonto, protokoll, b64, config, pruefen });

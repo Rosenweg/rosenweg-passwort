@@ -102,8 +102,19 @@ class TresorInfo {
   /// Tresor ist trotzdem offen.
   bool nameUnbekannt = false;
 
-  bool get persoenlich => art == 'persoenlich';
+  /// Persönlich ist nur der Tresor, dessen ID die App in der eigenen (verschlüsselten)
+  /// Ablage gemerkt hat (neunte Prüfung, T1) – nicht, was der Server als `art` meldet.
+  /// [TresorDienst.tresoreLaden] setzt [persoenlichLokal] für jeden Tresor; null nur bei
+  /// Modellen ausserhalb des Dienstes (dann zählt die Art vom Server).
+  bool get persoenlich => persoenlichLokal ?? art == 'persoenlich';
   bool get gruppe => !persoenlich;
+
+  /// Lokal entschieden: genau der gemerkte persönliche Tresor (siehe [persoenlich]).
+  bool? persoenlichLokal;
+
+  /// Der Server meldet diesen Tresor als persönlich, die App kennt aber einen anderen
+  /// (oder keinen) als ihren persönlichen: Sie behandelt ihn wie einen Gruppentresor.
+  bool get persoenlichWiderspruch => art == 'persoenlich' && persoenlichLokal == false;
 
   /// Verwalteter AD-Tresor: Mitglieder und Schlüssel pflegt der Tresor-Dienst.
   bool get verwaltet => art == 'verwaltet';
@@ -115,8 +126,10 @@ class TresorInfo {
     return adGruppe != null ? 'Gruppentresor «$adGruppe»' : 'Gruppentresor';
   }
 
-  String get artText => switch (art) {
-    'persoenlich' => 'Persönlicher Tresor',
+  String get artText => persoenlich
+      ? 'Persönlicher Tresor'
+      : switch (art) {
+    'persoenlich' => 'Vom Server als persönlich gemeldet – nicht dein persönlicher Tresor',
     'ad' => 'AD-Gruppe ${adGruppe ?? ''}'.trim(),
     'verwaltet' => 'Verwaltet durch Rosenweg (AD-Gruppe ${adGruppe ?? ''})',
     _ => 'Eigene Gruppe',
@@ -288,7 +301,7 @@ enum SchluesselStand {
 /// verschlüsselt beim Server (Ablage, nur mit dem Kontogeheimnis lesbar).
 class BekannteSchluessel {
   BekannteSchluessel() : _e = {}, _t = {}, _entf = {};
-  BekannteSchluessel._(this._e, this._t, this._entf);
+  BekannteSchluessel._(this._e, this._t, this._entf, [this._persoenlich]);
 
   factory BekannteSchluessel.ausJson(Map<String, Object?> j) {
     final s = (j['schluessel'] as Map?)?.cast<String, Object?>() ?? const {};
@@ -314,7 +327,7 @@ class BekannteSchluessel {
               if (x is Map && x['k'] is String && x['fp'] is String && x['z'] is int)
                 Entfernt(konto: x['k'] as String, fp: x['fp'] as String, zeit: x['z'] as int),
           ],
-    });
+    }, j['persoenlich'] is String ? j['persoenlich'] as String : null);
   }
 
   final Map<String, _Bekannt> _e;
@@ -323,8 +336,22 @@ class BekannteSchluessel {
   /// Je Tresor die Konten, die diese Person selbst entfernt hat (achte Prüfung, G1).
   final Map<String, List<Entfernt>> _entf;
 
+  /// ID des eigenen persönlichen Tresors (neunte Prüfung, T1). Nur dieser gilt als
+  /// persönlich, egal was der Server als Art meldet. Gemerkt bei der Einrichtung oder –
+  /// für Konten von vor 0.9.1 – beim ersten Öffnen danach (Trust on first use).
+  String? _persoenlich;
+  String? get persoenlich => _persoenlich;
+
+  /// Einmal gesetzt, bleibt die ID (true = geändert).
+  bool persoenlichSetzen(String id) {
+    if (_persoenlich != null) return false;
+    _persoenlich = id;
+    return true;
+  }
+
   Map<String, Object?> toJson() => {
     'v': 1,
+    'persoenlich': ?_persoenlich,
     'schluessel': {
       for (final MapEntry(:key, :value) in _e.entries)
         key: {'box': hex(value.box), 'sign': hex(value.sign), 'geprueft': value.geprueft, 'name': value.name},
@@ -414,6 +441,8 @@ class BekannteSchluessel {
   /// Zwei Stände zusammenführen (zwei Geräte haben gleichzeitig gespeichert).
   /// Bei Widerspruch gewinnt der bisherige Schlüssel.
   void zusammenfuehren(Krypto k, BekannteSchluessel andere) {
+    // Persönlicher Tresor: der schon gemerkte gewinnt.
+    _persoenlich ??= andere._persoenlich;
     // Entfernte: Vereinigung (nie etwas vergessen, was ein anderes Gerät gemerkt hat).
     for (final MapEntry(:key, :value) in andere._entf.entries) {
       final l = _entf.putIfAbsent(key, () => []);
@@ -822,8 +851,8 @@ class WechselErgebnis {
   /// Kam als Hinweis vom Server (Schlüsselwechsel durch den Tresor-Dienst).
   final int? hinweisId;
 
-  /// Namen der Mitglieder, die keinen neuen Zugang bekamen (Schlüssel nicht
-  /// geprüft): Sie warten wieder auf Freischaltung mit Prüfcode.
+  /// Namen der Mitglieder, die keinen neuen Zugang bekamen (nicht nachweislich in
+  /// diesem Tresor, neunte Prüfung W1): Sie warten wieder auf Freischaltung mit Prüfcode.
   final List<String> ausgelassen;
 
   /// Unlesbare Stücke (Einträge, Fassungen, Anhänge), die beim Wechsel verworfen

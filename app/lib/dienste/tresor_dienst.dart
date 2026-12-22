@@ -730,6 +730,7 @@ class TresorDienst extends ChangeNotifier {
       },
     });
     t.vernichten();
+    _neuerPersoenlich = tId;
     final ich = await api.ich();
     _kontoDaten = ich['konto'] as Map<String, dynamic>;
     geraete = (ich['geraete'] as List).cast<Map<String, dynamic>>();
@@ -1572,6 +1573,7 @@ class TresorDienst extends ChangeNotifier {
     _freigabeKonto?.vernichten();
     _freigabeKonto = null;
     _angenommen.clear();
+    _persoenlichVorlaeufig = null;
     for (final t in _schluessel.values) {
       t.vernichten();
     }
@@ -1580,6 +1582,7 @@ class TresorDienst extends ChangeNotifier {
     wartende = [];
     wechsel = [];
     gruppenHinweis = null;
+    persoenlichWarnung = null;
     ablageAlarm = null;
     _pinSitzungVergessen();
     dienstMeldung = null;
@@ -1736,6 +1739,25 @@ class TresorDienst extends ChangeNotifier {
     final liste = [for (final j in await api.tresore()) TresorInfo.ausJson(j)];
     final behalten = <String>{};
     var markeGeaendert = false;
+    // Neunte Prüfung (T1): Persönlich ist nur der Tresor, den die Ablage als eigenen kennt.
+    if (_persoenlichMerken(liste)) markeGeaendert = true;
+    final pId = bekannte.persoenlich ?? _persoenlichVorlaeufig;
+    final widerspruch = <TresorInfo>[];
+    for (final t in liste) {
+      t.persoenlichLokal = t.id == pId;
+      if (t.persoenlichWiderspruch) widerspruch.add(t);
+    }
+    persoenlichWarnung = widerspruch.isEmpty
+        ? null
+        : 'Der Server meldet ${widerspruch.length == 1 ? 'einen Tresor' : '${widerspruch.length} Tresore'} als deinen persönlichen, '
+            'die App kennt aber einen anderen als deinen persönlichen Tresor. Sie behandelt '
+            '${widerspruch.length == 1 ? 'ihn' : 'sie'} wie einen Gruppentresor. Bitte den Betrieb informieren.';
+    if (pId != null && !liste.any((t) => t.id == pId)) {
+      persoenlichWarnung = 'Der Server liefert deinen persönlichen Tresor nicht mehr. Bitte den Betrieb informieren.';
+    } else if (pId == null && liste.any((t) => t.art == 'persoenlich')) {
+      persoenlichWarnung = 'Die App kann nicht sicher sagen, welcher Tresor dein persönlicher ist (der Server meldet mehrere '
+          'oder einen, den du nicht selbst angelegt hast). Alle werden wie Gruppentresore behandelt. Bitte den Betrieb informieren.';
+    }
     for (final t in liste.where((t) => t.aktiv)) {
       final z = t.zugang!;
       final version = z['version'] as int;
@@ -1801,12 +1823,49 @@ class TresorDienst extends ChangeNotifier {
     }
     tresore = liste;
     if (tresorId == null || !_schluessel.containsKey(tresorId)) {
-      tresorId = liste.firstWhere((t) => t.persoenlich).id;
+      tresorId = (liste.where((t) => t.persoenlich && _schluessel.containsKey(t.id)).firstOrNull ??
+              liste.where((t) => _schluessel.containsKey(t.id)).firstOrNull)
+          ?.id;
       _eintraegeLeeren();
       _stand = 0;
     }
     notifyListeners();
   }
+
+  /// Persönlicher Tresor beim Entsperren (neunte Prüfung, T1). Steht er schon in der
+  /// Ablage, gilt nur er. Sonst: gerade eingerichtet ([_neuerPersoenlich]), oder – Konten
+  /// von vor 0.9.1, neues Gerät nach einem Ablage-Rollback – Trust on first use: genau ein
+  /// Tresor, den der Server als persönlich meldet und dessen Zugang man selbst ausgestellt
+  /// hat. Bei mehreren Kandidaten gilt keiner (Warnung). Liefert true, wenn die Ablage zu
+  /// speichern ist.
+  bool _persoenlichMerken(List<TresorInfo> liste) {
+    if (bekannte.persoenlich != null) return false;
+    final neu = _neuerPersoenlich;
+    String? id;
+    if (neu != null && liste.any((t) => t.id == neu)) {
+      id = neu;
+    } else {
+      final kandidaten = liste.where((t) => t.art == 'persoenlich' && t.aktiv && t.zugang?['vonKonto'] == kontoId).toList();
+      if (kandidaten.length == 1) id = kandidaten.single.id;
+    }
+    if (id == null) return false;
+    // Unter Ablage-Alarm oder auf dem geteilten Telefon wird nichts gespeichert: nur bis zum Sperren.
+    if (ablageAlarm != null || geteiltesTelefon) {
+      _persoenlichVorlaeufig = id;
+      return false;
+    }
+    _neuerPersoenlich = null;
+    return bekannte.persoenlichSetzen(id);
+  }
+
+  /// Bei der Einrichtung angelegter persönlicher Tresor (bis er in der Ablage steht).
+  String? _neuerPersoenlich;
+
+  /// Persönlicher Tresor, der (Ablage-Alarm, geteiltes Telefon) nicht gespeichert wird.
+  String? _persoenlichVorlaeufig;
+
+  /// Warnung: Der Server meldet einen anderen Tresor als persönlich als die Ablage (T1).
+  String? persoenlichWarnung;
 
   /// Aussteller eines fremden Zugangs zu Tresor [t] prüfen: Selbstsignatur,
   /// gleicher Schlüssel wie bekannt, und je nach Tresor (siehe [tresoreLaden]):
@@ -1927,6 +1986,7 @@ class TresorDienst extends ChangeNotifier {
     _ablageVersion = version;
     bekannte = BekannteSchluessel();
     _angenommen.clear();
+    _persoenlichVorlaeufig = null;
     ablageAlarm = null;
     AblageStand? lokal;
     try {
@@ -2044,7 +2104,17 @@ class TresorDienst extends ChangeNotifier {
       for (final t in tresore
           .where((t) => t.gruppe && !t.verwaltet && t.aktiv && t.wechselNoetig && t.rolle.darfSchreiben && t.problem == null)
           .toList()) {
-        await schluesselWechseln(t.id);
+        try {
+          await schluesselWechseln(t.id);
+        } on AntwortFehler catch (f) {
+          // Neunte Prüfung (W1): Wer nicht verwaltet, darf beim Server niemanden mit
+          // Empfängerbindung und keine Verwalter auslassen. Kann die App so jemanden nicht
+          // nachweisen, wechselt sie nicht und überlässt den Wechsel einem Verwalter.
+          if (f.fehler != 'auslassen_verboten') rethrow;
+          gruppenHinweis = '«${t.anzeigeName}»: Der Schlüsselwechsel wartet auf einen Verwalter. Die App kann nicht '
+              'nachweisen, dass alle Mitglieder, die der Server meldet, zu diesem Tresor gehören.';
+          notifyListeners();
+        }
       }
       // Nach dem Entfernen (auch unterbrochen): Anhänge neu verschlüsseln, im Hintergrund.
       anhaengeNeuVerschluesselnStarten();
@@ -2305,18 +2375,23 @@ class TresorDienst extends ChangeNotifier {
   }
 
   /// Bekommt Mitglied [m] beim Schlüsselwechsel von Tresor [t] den neuen
-  /// Schlüssel? Nur wenn die App genau seinem Schlüssel vertraut (K1/N1,
-  /// Prüfung 12/2026):
-  /// - geprüft (Prüfcode verglichen), oder
-  /// - sein bisheriger Zugang (Version [alt]) trägt eine Empfängerbindung
-  ///   (Format 2) über genau diese Schlüssel, ausgestellt von einem Aussteller, dem
-  ///   die App in diesem Tresor vertraut ([vertraute], achte Prüfung: nicht mehr
-  ///   jeder geprüfte Schlüssel – auch ein entferntes Mitglied ist geprüft).
+  /// Schlüssel? Nur wenn die App nachweisen kann, dass genau dieser Schlüssel in
+  /// genau diesem Tresor dazugehört (K1/N1, Prüfung 12/2026; neunte Prüfung, W1):
+  /// - (a) er steht in [vertraute]: sein bisheriger Zugang (Version [alt]) trägt eine
+  ///   Empfängerbindung (Format 2) über genau diese Schlüssel, ausgestellt von einem
+  ///   Aussteller, dem die App in diesem Tresor vertraut (Kette ab eigenem Konto und
+  ///   Marke, [tresorVertraute]) – oder er ist selbst die Marke; oder
+  /// - (b) er hat eine gültige signierte Einladung für genau diesen Tresor von einem
+  ///   dort vertrauten Verwalter ([einladungGueltig]).
+  /// «Geprüft» allein reicht seit 0.9.1 nicht mehr: Ein Prüfcode-Vergleich (etwa in
+  /// einem anderen Tresor) sagt, wem ein Schlüssel gehört, nicht, dass diese Person in
+  /// diesem Tresor ist. Sonst nähme ein Wechsel, den der Server mit «wechselNoetig»
+  /// auslöst, jede geprüfte Person mit, die der Server als aktiv meldet.
   /// Wen diese Person selbst aus dem Tresor entfernt hat, nie – ausser mit einer
   /// gültigen Einladung, die nach dem Entfernen ausgestellt wurde (G1).
   /// Die alte v1-Signatur deckt den Empfängerschlüssel nicht ab (N1: der Server
   /// kann ihn tauschen) und zählt hier nicht. Alle anderen lässt die App aus; sie
-  /// warten danach wieder auf Freischaltung mit Prüfcode.
+  /// warten danach wieder auf Freischaltung mit Prüfcode (Rückfrage an Verwalter).
   bool _wechselVertraut(TresorInfo t, Tresorschluessel alt, Mitglied m, List<Mitglied> alle, Map<String, OeffentlicheSchluessel> vertraute) {
     try {
       krypto.oeffentlichePruefen(m.schluessel);
@@ -2327,27 +2402,15 @@ class TresorDienst extends ChangeNotifier {
     // Gleiche Konto-ID mit anderem Schlüssel: nie (auslassen; Freischalten lehnt sie danach ab).
     if (st == SchluesselStand.geaendert) return false;
     final entferntSeit = bekannte.entferntSeit(t.id, m.schluessel);
+    final ein = einladungGueltig(krypto, tresorId: t.id, m: m, vertraute: vertraute, ich: kontoId!, mitglieder: alle);
     if (entferntSeit != null) {
-      final ein = einladungGueltig(krypto, tresorId: t.id, m: m, vertraute: vertraute, ich: kontoId!, mitglieder: alle);
-      if (ein == null || ein.zeit <= entferntSeit) return false;
+      // tresorVertraute lässt selbst Entfernte nie zu; zurück nur mit späterer Einladung.
+      return ein != null && ein.zeit > entferntSeit;
     }
-    if (st == SchluesselStand.geprueft) return true;
-    final von = m.zugangVon;
-    final versiegelt = m.zugangVersiegelt;
-    if (von == null || versiegelt == null || m.zugangBindung == null || von == m.kontoId) return false;
-    final signierer = vertraute[von];
-    if (signierer == null) return false;
-    if (!zugangGebundenVon(krypto,
-        tresorId: t.id,
-        version: alt.version,
-        empfaenger: m.schluessel,
-        versiegelt: versiegelt,
-        bindung: m.zugangBindung,
-        signierer: signierer)) {
-      return false;
-    }
-    // Ein vertrauter Schlüssel gab genau diesem Schlüssel Zugang: merken, damit ein
-    // späterer Tausch derselben Konto-ID auffällt.
+    final v = vertraute[m.kontoId];
+    final gebunden = v != null && krypto.gleicheSchluessel(m.schluessel, v.box, v.sign);
+    if (!gebunden && ein == null) return false;
+    // Nachweislich dabei: merken, damit ein späterer Tausch derselben Konto-ID auffällt.
     if (st == SchluesselStand.unbekannt) bekannte.merken(krypto, m.schluessel, geprueft: false, name: m.name);
     return true;
   }
@@ -3319,6 +3382,8 @@ class TresorDienst extends ChangeNotifier {
     AntwortFehler(status: 403, fehler: 'frische_anmeldung') =>
       'Die Anmeldung bei authentik ist zu alt oder passt nicht. Bitte nochmals von vorne beginnen.',
     AntwortFehler(status: 409, fehler: 'persoenlich') => 'Der persönliche Tresor lässt sich nicht umbenennen.',
+    AntwortFehler(status: 426, fehler: 'app_zu_alt') =>
+      'Der Server nimmt Änderungen an Gruppentresoren nur von einer neueren App an. Bitte die App aktualisieren.',
     AntwortFehler(status: 409, fehler: 'ohne_bindung') => ohneBindungText,
     AntwortFehler(status: 403, fehler: 'bindung_ungueltig') => 'authentik hat die Verbindung nicht bestätigt (falsche Person oder Anmeldung). Bitte nochmals.',
     BindungFehler() => e.toString(),

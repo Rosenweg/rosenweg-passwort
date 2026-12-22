@@ -1442,6 +1442,39 @@ den alten Dienst ein gewöhnlicher Widerruf. Apps 0.9.0 laufen auch gegen den al
 (alle Wartenden mit Prüfcode-Frage) und ohne Zugang zur Vorversion (jeder Wechsel eines anderen
 Verwalters fragt nach dem Prüfcode).
 
+## 28. Neunte Prüfung 12/2026 (App 0.9.1+26, keine Migration)
+
+Fixes der neunten Prüfung (`docs/sicherheit.md`, «Neunte Prüfung 12/2026»). Voraussetzung:
+Abschnitt 27 ist ausgerollt.
+
+Reihenfolge: **Server → App 0.9.1** (kein Dump nötig, keine Migration).
+
+1. **Server** wie unter «Update» ausrollen. Neu: `PASSWORT_MIN_APP_GRUPPEN` (Vorgabe `0.9.1`).
+   Ab jetzt bekommen Apps vor 0.9.1 beim Hinzufügen von Mitgliedern, Rolle ändern, Freischalten
+   und Schlüsselwechsel in Gruppentresoren 426 `app_zu_alt` (Lesen und Einträge schreiben gehen
+   weiter; der Tresor-Dienst ist ausgenommen; die Web-Oberfläche kommt mit dem Image). Soll das
+   bis zum Verteilen der App warten: `PASSWORT_MIN_APP_GRUPPEN=0` in `.env`, nach dem Verteilen
+   wieder entfernen. Prüfen:
+   ```bash
+   pct exec $CT -- sh -c 'cd /opt/rosenweg-passwort && docker compose exec -T passwort printenv PASSWORT_MIN_APP_GRUPPEN'
+   ```
+2. **App 0.9.1** verteilen. Was die Leute merken:
+   - **Schlüsselwechsel:** Mitgenommen wird nur, wer nachweislich zum Tresor gehört (Zugang von
+     einem dort vertrauten Mitglied oder Einladung). Mitglieder mit sehr alten Zugängen (vor der
+     Empfängerbindung) oder Mitglieder, die jemand freigeschaltet hat, dem die wechselnde App nicht
+     vertraut, werden beim ersten Wechsel ausgelassen («Nicht mitgenommen, weil …») und warten auf
+     Freischaltung mit Prüfcode – das ist erwartet. Nur freischalten, wenn sie wirklich
+     dazugehören.
+   - Wer nur «Bearbeiten» hat, wechselt nicht mehr, wenn dafür ein Verwalter ausgelassen werden
+     müsste: Hinweis «Der Schlüsselwechsel wartet auf einen Verwalter».
+   - **Persönlicher Tresor:** beim ersten Entsperren mit 0.9.1 merkt sich die App, welcher Tresor
+     der persönliche ist. Warnung «Der Server meldet … als deinen persönlichen» → Betrieb
+     informieren (der Tresor wird wie ein Gruppentresor behandelt).
+   - Apps vor 0.9.1: siehe Schritt 1.
+
+**Zurückrollen (0.9.1):** Server-Image zurück (keine Migration). Apps 0.9.1 laufen gegen den
+alten Server weiter (der Header wird ignoriert).
+
 ## Update / Zurückrollen
 
 ```bash

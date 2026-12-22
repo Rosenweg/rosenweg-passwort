@@ -88,10 +88,11 @@ void main() {
     await anna.mitgliedHinzufuegen(tId, dora.kontoId!, Rolle.lesen);
     await anna.freischalten(anna.wartende.single);
     // doras Zugang im alten Format (wie von einer App vor 0.7.1): nur die v1-Signatur
-    server.mitglieder[tId]![dora.kontoId!]!.remove('bindung');
+    // und ohne Einladung (wie vor 0.9.0) – mit gültiger Einladung käme sie seit 0.9.1 mit (W1)
+    server.mitglieder[tId]![dora.kontoId!]!..remove('bindung')..remove('einladung');
     server.mitglieder[tId]![bert.kontoId!]!['rolle'] = 'verwalten'; // V2: freiwilliger Wechsel nur mit «verwalten»
     final w = await bert.schluesselWechseln(tId);
-    expect(w.ausgelassen, ['Person dora'], reason: 'alter Zugang zählt nur mit geprüftem Schlüssel');
+    expect(w.ausgelassen, ['Person dora'], reason: 'alter Zugang ohne Bindung zählt nicht (auch nicht geprüft, W1)');
     final m = server.mitglieder[tId]![clara.kontoId!]!;
     expect(m['status'], 'aktiv');
     expect(m['version'], 2);

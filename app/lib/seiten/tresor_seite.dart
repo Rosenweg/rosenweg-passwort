@@ -202,7 +202,7 @@ class _TresorSeiteState extends State<TresorSeite> {
           ListTile(
             key: Key('tresor-${t.id}'),
             leading: Icon(switch (t.art) {
-              'persoenlich' => Icons.person_outline,
+              _ when t.persoenlich => Icons.person_outline,
               'ad' || 'verwaltet' => Icons.domain,
               _ => Icons.group_outlined,
             }),
@@ -424,8 +424,9 @@ class _TresorSeiteState extends State<TresorSeite> {
               '${w.zuAendern.length} ${w.zuAendern.length == 1 ? 'Passwort sollte' : 'Passwörter sollten'} geändert werden, '
                   'weil ${w.entfernte.join(', ')} sie gesehen haben könnte.',
             if (w.ausgelassen.isNotEmpty)
-              'Ohne geprüften Schlüssel, darum nicht mitgenommen: ${w.ausgelassen.join(', ')}. '
-                  'Sie warten jetzt auf Freischaltung mit Prüfcode.',
+              'Nicht mitgenommen, weil die App nicht nachweisen kann, dass sie zu diesem Tresor gehören '
+                  '(kein Zugang von einem hier vertrauten Mitglied, keine Einladung): ${w.ausgelassen.join(', ')}. '
+                  'Sie warten jetzt auf Freischaltung mit Prüfcode – nur freischalten, wenn sie wirklich dazugehören.',
           ].join(' '),
           aktion: TextButton(
             key: const Key('zu-aendern'),
@@ -471,6 +472,7 @@ class _TresorSeiteState extends State<TresorSeite> {
             : '$eigeneWarten Gruppentresore warten auf Freischaltung durch ein anderes Mitglied.')),
       if (warnung != null && a!.rolle.darfVerwalten) abstand(Hinweis(warnung, art: HinweisArt.warnung)),
       if (d.gruppenHinweis != null) abstand(Hinweis(d.gruppenHinweis!, art: HinweisArt.warnung)),
+      if (d.persoenlichWarnung != null) abstand(Hinweis(d.persoenlichWarnung!, art: HinweisArt.warnung)),
       if (d.ablageAlarm != null)
         abstand(WarnKarte(
           art: HinweisArt.warnung,

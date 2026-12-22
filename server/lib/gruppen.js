@@ -22,6 +22,27 @@ const antwort = (status, body) => ({ status, body });
 /** Verwaltete AD-Tresore pflegt nur der Tresor-Dienst (authentik ist massgebend). */
 const VERWALTET = { status: 409, body: { fehler: 'verwaltet' } };
 
+/** «0.9.1+26» → [0, 9, 1]; unlesbar → null. */
+function versionLesen(s) {
+  const m = /^(\d{1,4})\.(\d{1,4})\.(\d{1,4})(?:[+-].*)?$/.exec(String(s ?? '').trim());
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+/**
+ * Neunte Prüfung: Ist die App (Header x-rosenweg-app) älter als [min]? Leer/0 = keine
+ * Mindestversion. Ohne oder mit unlesbarem Header gilt die App als zu alt.
+ */
+function appZuAlt(kopf, min) {
+  const soll = versionLesen(min);
+  if (!soll || soll.every((x) => x === 0)) return false;
+  const ist = versionLesen(kopf);
+  if (!ist) return true;
+  for (let i = 0; i < 3; i++) {
+    if (ist[i] !== soll[i]) return ist[i] < soll[i];
+  }
+  return false;
+}
+
 function rolleLesen(wert, feld = 'rolle') {
   if (!ROLLEN.includes(wert)) throw new P.EingabeFehler(feld, 'keine_rolle');
   return wert;
@@ -101,7 +122,16 @@ function bindungLesen(b, feld) {
  * @param {object} h  Hilfen aus app.js
  */
 function einbinden(api, h) {
-  const { pool, asynchron, mussKonto, protokoll, istAdmin, abgleich, b64, jsonGross } = h;
+  const { pool, asynchron, mussKonto, protokoll, istAdmin, abgleich, b64, jsonGross, minAppGruppen = '' } = h;
+
+  /**
+   * Neunte Prüfung: Schreibaktionen in Gruppentresoren erst ab [minAppGruppen] (alle
+   * Mitglieder sollen die Prüfungen ab 0.9.1 machen). Nur eine Bremse, nicht
+   * sicherheitstragend. Der Tresor-Dienst ist ausgenommen. null = in Ordnung.
+   */
+  const versionBremse = (req, z) => (z.konto.art !== 'dienst' && appZuAlt(req.get('x-rosenweg-app'), minAppGruppen)
+    ? antwort(426, { fehler: 'app_zu_alt', mindestens: minAppGruppen })
+    : null);
 
   /** Eigene Mitgliedschaft (aktiv) mit Mindestrolle; sperrt die Tresorzeile. */
   async function zugriff(req, res, db, { min = 'lesen', sperren = 'FOR UPDATE' } = {}) {
@@ -261,6 +291,8 @@ function einbinden(api, h) {
   api.post('/tresore/:tresor/mitglieder', mitTransaktion(async (req, res, db) => {
     const z = await zugriff(req, res, db, { min: 'verwalten' });
     if (!z) return null;
+    const alt = versionBremse(req, z);
+    if (alt) return alt;
     if (z.tresor.art === 'persoenlich') return antwort(409, { fehler: 'persoenlich' });
     if (z.tresor.art === 'verwaltet') return VERWALTET;
     const b = req.body || {};
@@ -281,6 +313,8 @@ function einbinden(api, h) {
   api.put('/tresore/:tresor/mitglieder/:konto', mitTransaktion(async (req, res, db) => {
     const z = await zugriff(req, res, db, { min: 'verwalten' });
     if (!z) return null;
+    const alt = versionBremse(req, z);
+    if (alt) return alt;
     if (z.tresor.art === 'persoenlich') return antwort(409, { fehler: 'persoenlich' });
     if (z.tresor.art === 'verwaltet') return VERWALTET;
     const kontoId = P.uuid(req.params.konto, 'konto');
@@ -320,6 +354,8 @@ function einbinden(api, h) {
   api.post('/tresore/:tresor/freischalten', mitTransaktion(async (req, res, db) => {
     const z = await zugriff(req, res, db, { min: 'bearbeiten' });
     if (!z) return null;
+    const alt = versionBremse(req, z);
+    if (alt) return alt;
     const b = req.body || {};
     const version = P.ganzzahl(b.schluesselVersion, 'schluesselVersion', { min: 1 });
     if (version !== z.tresor.schluessel_version) {
@@ -374,6 +410,8 @@ function einbinden(api, h) {
   api.post('/tresore/:tresor/schluesselwechsel', jsonGross, mitTransaktion(async (req, res, db) => {
     const z = await zugriff(req, res, db, { min: 'bearbeiten' });
     if (!z) return null;
+    const alt = versionBremse(req, z);
+    if (alt) return alt;
     const t = z.tresor;
     if (t.art === 'verwaltet' && z.konto.art !== 'dienst') return VERWALTET;
     if (t.art !== 'verwaltet' && z.konto.art === 'dienst') return antwort(403, { fehler: 'nicht_fuer_dienst' });
@@ -614,4 +652,4 @@ function einbinden(api, h) {
   }));
 }
 
-module.exports = { bindungLesen, einbinden, mitgliedEntfernen, tresorSperren, aktiveVerwalter, RANG, ROLLEN };
+module.exports = { appZuAlt, bindungLesen, einbinden, mitgliedEntfernen, tresorSperren, aktiveVerwalter, RANG, ROLLEN };

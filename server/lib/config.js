@@ -101,6 +101,11 @@ function lesen(env = process.env) {
       token: (env.PASSWORT_MAIL_TOKEN || '').trim(),
       sekunden: env.MAIL_HINWEIS_S === undefined ? 60 : Number(env.MAIL_HINWEIS_S),
     },
+    // Neunte Prüfung: Mindestversion der App (Header x-rosenweg-app) für Schreibaktionen in
+    // Gruppentresoren (Mitglied hinzufügen, Rolle, Freischalten, Schlüsselwechsel). Nur eine
+    // Bremse gegen alte Apps im selben Tresor, nicht sicherheitstragend (ein böser Server
+    // prüft nichts). Leer oder 0 = aus. Der Tresor-Dienst ist ausgenommen.
+    minAppGruppen: (env.PASSWORT_MIN_APP_GRUPPEN === undefined ? '0.9.1' : env.PASSWORT_MIN_APP_GRUPPEN).trim(),
     anhangPapierkorbTage: env.ANHANG_PAPIERKORB_TAGE === undefined ? 30 : Number(env.ANHANG_PAPIERKORB_TAGE),
   };
 }
