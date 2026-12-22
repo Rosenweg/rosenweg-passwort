@@ -16,6 +16,7 @@ import 'package:passwort_krypto/passwort_krypto.dart';
 import 'package:rosenweg_passwort/dienste/anmeldung.dart';
 import 'package:rosenweg_passwort/dienste/bindung.dart';
 import 'package:rosenweg_passwort/dienste/dienst_pin.dart';
+import 'package:rosenweg_passwort/dienste/gruppen.dart' show bestaetigungNonce;
 import 'package:rosenweg_passwort/dienste/passkey.dart';
 import 'package:rosenweg_passwort/dienste/tresor_dienst.dart';
 import 'package:sodium/sodium_sumo.dart';
@@ -224,6 +225,61 @@ void main() {
       offen = (await anna.bestaetigungenLaden()).firstWhere((b) => b.kontoId == alt.kontoId);
       await expectLater(anna.bestaetigenStarten(offen), throwsA(isA<BindungFehler>().having((f) => f.grund, 'grund', 'nonce')));
       expect(server.bestaetigungen[alt.kontoId]!['signatur'], isNull);
+    });
+
+    // ───── 0.8.6: Bindung für bestehende Konten nachfordern ─────
+
+    /// Konto wie von vor 0.8.5 (ohne Bindung), danach ein Server ab 0.8.5; entsperrt.
+    Future<(TresorDienst, String, BindungsAnmeldung)> altesKonto(String sub, {bool admin = false}) async {
+      final (d, code, a) = await person(sub, binden: false, admin: admin);
+      expect(server.bindungen[d.kontoId], isNull);
+      d.sperren();
+      await d.starten();
+      a.nonce = null;
+      await d.mitCodeEntsperren(code);
+      return (d, code, a);
+    }
+
+    test('0.8.6: altes Konto, entsperrt ohne authentik-Anmeldung – nichts still, Hinweis in der Liste, ein Tipp verbindet', () async {
+      final (alt, _, a) = await altesKonto('alt');
+      await pumpEventQueue();
+      expect(alt.bindungFehlt, isTrue);
+      expect(a.nonce, isNull, reason: 'keine Anmeldung von sich aus (es gab keine authentik-Anmeldung)');
+      expect(alt.bindungHinweis, isTrue);
+      expect(await alt.bindungHolen(), isTrue);
+      expect(server.bindungen[alt.kontoId], isNotNull);
+      expect(alt.bindungHinweis, isFalse);
+    });
+
+    test('0.8.6: altes Konto – nach einer ohnehin erfolgten authentik-Anmeldung holt die App die Bindung still', () async {
+      final (anna, _, _) = await altesKonto('anna', admin: true);
+      final (bob, _, _) = await person('bob');
+      expect(anna.bindungHinweis, isTrue);
+      server.bestaetigungen[bob.kontoId!] = {'zweck': 'konto', 'grund': 'neues_mitglied', 'angefragt': '2026-12-22T09:00:00Z'};
+      final offen = (await anna.bestaetigungenLaden()).firstWhere((b) => b.kontoId == bob.kontoId);
+      // Bestätigen braucht ohnehin eine frische authentik-Anmeldung; danach gleich die Bindung.
+      await anna.bestaetigenStarten(offen);
+      expect(server.bestaetigungen[bob.kontoId]!['signatur'], isNotNull);
+      final o = oeffentlich(anna.kontoId!);
+      final i = await authentik.pruefer().pruefen(server.bindungen[anna.kontoId], kontoId: anna.kontoId!, box: o.box, sign: o.sign);
+      expect(i.sub, 'anna');
+      expect(anna.bindungHinweis, isFalse);
+    });
+
+    test('0.8.6: Browser – keine stille Bindung nach einer Anmeldung (verliesse die Seite), nur der Hinweis', () async {
+      final (anna, _, a) = await person('anna', admin: true, bleibt: false, binden: false);
+      final (bob, _, _) = await person('bob');
+      a.nonce = null;
+      server.bestaetigungen[bob.kontoId!] = {'zweck': 'konto', 'grund': 'neues_mitglied', 'angefragt': '2026-12-22T09:00:00Z'};
+      // Server ab 0.8.5: Konto neu laden.
+      anna.sperren();
+      await anna.starten();
+      expect(anna.bindungFehlt, isTrue);
+      final offen = (await anna.bestaetigungenLaden()).firstWhere((b) => b.kontoId == bob.kontoId);
+      await anna.bestaetigenStarten(offen);
+      final ob = oeffentlich(bob.kontoId!);
+      expect(a.nonce, bestaetigungNonce(bob.kontoId!, ob.box, ob.sign), reason: 'nur die Bestätigung, keine Bindung');
+      expect(server.bindungen[anna.kontoId], isNull);
     });
   });
 }

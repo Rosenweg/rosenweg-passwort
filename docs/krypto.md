@@ -559,7 +559,13 @@ eingebaute ist.
   (`ohneBindung`; es wird angefragt, damit Admins es sehen, aber nie freigegeben oder verankert);
   eine ungültige Bindung ist ALARM (`bindung_ungueltig`), JWKS nicht abrufbar ebenfalls (`jwks`).
   Ein neuer Pin für eine Person mit Pin ist ALARM, bis `tresor-dienst.js ersatz-quittieren` lief
-  (Ablage `quittieren["pin:<sub>"]`).
+  (Ablage `quittieren["pin:<sub>"]`) – seit 0.8.6 nur noch, wenn nicht beides vorliegt: Bindung
+  des neuen Kontos mit demselben sub und Bestätigung eines verankerten Admins.
+- **Nachgereichte Bindung (0.8.6):** Für ein gemerktes Konto prüft der Dienst eine Bindung genauso;
+  gleicher sub → Ablage `bindungen[<konto>] = { sub, seit }` («bestätigt»), anderer sub → ALARM
+  `sub_abweichend`, Ablage `quittieren["sub:<konto>"] = { gemerkt, laut, … }` bis
+  `tresor-dienst.js bindungen --quittieren` (danach `bindungen[<konto>].quittiert = [laut]`). Der
+  gemerkte sub ändert sich durch ein Token nie.
 - **Invariante (vierte Prüfung):** Austritt, Empfänger eines Wechsels und «Wechsel offen» ergeben
   sich nur aus authentik (über den *gemerkten* sub) und der eigenen Ablage; Listen des Servers
   lösen höchstens zusätzlich einen Wechsel aus. Führt der Server ein Konto unter einem anderen sub

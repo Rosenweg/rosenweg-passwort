@@ -285,6 +285,29 @@ class _TresorSeiteState extends State<TresorSeite> {
             child: const Text('Prüfen'),
           ),
         )),
+      // 0.8.6: Konto von vor 0.8.5 ohne Bindung durch authentik – einmal verbinden (ein Tipp).
+      if (d.bindungHinweis)
+        abstand(WarnKarte(
+          art: HinweisArt.warnung,
+          symbol: Icons.link,
+          titel: 'Bitte einmal mit authentik verbinden',
+          text: 'Dein Konto ist noch nicht mit deiner authentik-Anmeldung verbunden. Ohne diese Verbindung bekommst du '
+              'keinen Zugang zu neuen AD-Tresoren, und nach einem Zurücksetzen muss die Technik von Hand nachhelfen.'
+              '${d.anmeldung.bleibtInApp ? '' : ' Die Seite wechselt kurz zu authentik; danach entsperrst du nochmals.'}'
+              '${d.bindungMeldung != null ? ' ${d.bindungMeldung}' : ''}',
+          aktion: FilledButton(
+            key: const Key('bindung-hinweis'),
+            onPressed: () async {
+              try {
+                if (await d.bindungHolen() && mounted) zeigeMeldung(context, 'Dein Konto ist mit authentik verbunden.');
+              } catch (e) {
+                if (mounted) zeigeMeldung(context, TresorDienst.fehlerText(e), fehler: true);
+              }
+              if (mounted) setState(() {});
+            },
+            child: const Text('Verbinden'),
+          ),
+        )),
       if (d.pinFrage)
         abstand(WarnKarte(
           art: HinweisArt.info,

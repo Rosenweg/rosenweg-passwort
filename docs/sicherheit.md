@@ -261,12 +261,15 @@ Freigabe steht im Tresorprotokoll (`automatisch_freigegeben`, für alle Mitglied
   sub, der Dienst nimmt den sub nur aus Ablage oder Token. **Was bleibt:**
   - Wer die authentik-Anmeldung einer Person hat (Passwort, Sitzung, authentik-Admin), kann für sie
     ein Konto mit gültiger Bindung anlegen. Zugang gibt es trotzdem erst nach der Bestätigung durch
-    einen Admin, der den Prüfcode mit **genau der Person, die die App anzeigt,** vergleicht; bei
-    einer Person mit Pin ist der Ersatz zudem ein ALARM am Dienst (`ersatz-quittieren`).
-  - **Zuordnungen von vor 0.8.5** (gemerkte Konten, Pins, Admin-Anker) behält der Dienst, ohne sie
-    nachträglich gegen ein Token zu prüfen. Sie entstanden mit dem sub des Servers; ein Server, der
-    schon damals log, bleibt damit unentdeckt. Wer sicher sein will: `tresor-dienst.js admins` und
-    `gruppen` mit authentik abgleichen (Produktfrage: Bindung für alle Konten nachfordern).
+    einen Admin, der den Prüfcode mit **genau der Person, die die App anzeigt,** vergleicht. Bei
+    einer Person mit Pin ersetzt der Dienst den Pin seit 0.8.6 ohne ALARM nur, wenn Bindung (gleicher
+    sub) und Bestätigung vorliegen – die Schwelle ist also der Admin mit dem Prüfcode-Vergleich.
+  - **Zuordnungen von vor 0.8.5** (gemerkte Konten, Pins, Admin-Anker) entstanden mit dem sub des
+    Servers. Seit 0.8.6 fordert die App die Bindung für diese Konten nach, und der Dienst prüft sie:
+    gleicher sub → nachträglich bestätigt, anderer sub → ALARM `sub_abweichend`. Bis eine Person
+    ihre Bindung nachgereicht hat, bleibt ihre alte Zuordnung ungeprüft; `tresor-dienst.js
+    bindungen` zeigt, welche das noch sind. Eine Person, deren alte Zuordnung falsch war, reicht nie
+    eine passende Bindung nach – das fällt in `bindungen` als dauerhaft «ohne Bindung» auf.
   - Die Web-Oberfläche liefert der Server aus (siehe «Web-Oberfläche»); ein böswilliger Server
     könnte einem Admin im Browser eine falsche Anzeige unterschieben. Bestätigen mit der
     installierten App (Android, Computer) ist darum sicherer.
@@ -552,7 +555,7 @@ Die PoCs sind als Regressionstests im Repo (`server/test/pruefung6.test.js`,
 
 | Fund | Schwere | Was ging | Stand | Was bleibt |
 |---|---|---|---|---|
-| S1 | hoch | Der Server ordnete Mallorys Konto Victors sub zu. Der Admin verglich ehrlich Mallorys Prüfcode und signierte (App) den sub, den ihm der Server nannte. Der Dienst übernahm Mallorys Schlüssel als Victors Pin und gab ihr Victors Tresore | **behoben**: Bindung durch authentik (`docs/krypto.md`). Die App holt beim Anlegen/Zurücksetzen ein ID-Token mit nonce über Konto und Schlüssel, der Server speichert es nur (Migration 012). Die Admin-App prüft es selbst (JWKS direkt von authentik), zeigt Name/Benutzername/E-Mail daraus und signiert dessen sub; ohne gültige Bindung nicht bestätigbar. Der Dienst prüft es ebenfalls selbst und nimmt den sub nur daraus; weicht der Server ab: ALARM `sub_abweichend`, nichts für das Konto | Grenze Erstzuordnung (Restrisiken oben): Zuordnungen von vor 0.8.5 bleiben ungeprüft; wer die authentik-Anmeldung einer Person hat, braucht trotzdem einen Admin |
+| S1 | hoch | Der Server ordnete Mallorys Konto Victors sub zu. Der Admin verglich ehrlich Mallorys Prüfcode und signierte (App) den sub, den ihm der Server nannte. Der Dienst übernahm Mallorys Schlüssel als Victors Pin und gab ihr Victors Tresore | **behoben**: Bindung durch authentik (`docs/krypto.md`). Die App holt beim Anlegen/Zurücksetzen ein ID-Token mit nonce über Konto und Schlüssel, der Server speichert es nur (Migration 012). Die Admin-App prüft es selbst (JWKS direkt von authentik), zeigt Name/Benutzername/E-Mail daraus und signiert dessen sub; ohne gültige Bindung nicht bestätigbar. Der Dienst prüft es ebenfalls selbst und nimmt den sub nur daraus; weicht der Server ab: ALARM `sub_abweichend`, nichts für das Konto | Grenze Erstzuordnung (Restrisiken oben): Zuordnungen von vor 0.8.5 bleiben ungeprüft, bis die Bindung nachgereicht ist (0.8.6); wer die authentik-Anmeldung einer Person hat, braucht trotzdem einen Admin |
 | S1b | hoch | Dasselbe mit dem sub eines Admins: die Bestätigung ersetzte dessen Admin-Anker durch Mallorys Schlüssel, Mallory konnte danach selbst bestätigen | **behoben**: wie S1, und einen verankerten Admin-Anker ersetzt nie mehr eine Bestätigung, nur `admin-verankern --ersetzen` am Dienst (sub auch dort nur aus Ablage oder Bindung). Abweichendes Konto/Schlüssel für einen verankerten Admin: ALARM, solange es besteht | Ein Admin, der sein Konto zurücksetzt, braucht jemanden am Dienst |
 | S2 | mittel | Alte Ablage ohne gemerkte Gruppe: Ein Mitglied mit Schlüssel schrieb (mit dem Server) den Tresornamen «r4»; der Dienst übernahm r4, warf die echten r3-Mitglieder hinaus und gab r4-Leuten mit Pin den Schlüssel | **behoben**: Übernahme nur, wenn Name und Server dieselbe Gruppe nennen **und** alle gemerkten Konten des Tresors laut authentik genau in dieser Gruppe sind; sonst `gruppe_unklar` (ALARM). Jede Übernahme ist zusätzlich ALARM `gruppe_uebernommen`, bis am Dienst `gruppe-bestaetigen` lief (zeigt die gemerkten Personen mit ihren authentik-Gruppen) | Zurückrollen auf ein Dienst-Image vor 0.8.4 verliert die gemerkten Gruppen – dann gilt der Übergang erneut (AUSROLLEN, Abschnitt 24) |
 | Still | niedrig | Abweichender Schlüssel eines verankerten Admins, `pin_ohne_sub` und «kein Admin verankert» meldete der Dienst nur einmal bzw. mit grünem Healthcheck; Anhänge, die der Server dauerhaft als «nicht gefunden» meldete, blieben unbemerkt offen | **behoben**: ALARM in jedem Lauf, solange der Zustand besteht; `ohneAnker` macht den Healthcheck rot; Anhänge mit 404 nach 5 Läufen nacheinander ALARM `anhaenge_404`. Ein ersetzter Pin (Konto zurückgesetzt) ist ALARM `pin_ersetzt` bis `ersatz-quittieren` | – |
@@ -563,6 +566,35 @@ neue App/Anmeldung» im Log, Admins sehen «nicht mit authentik verbunden»). Di
 Bindung nach dem Einrichten gleich (Android, Computer), an der Rosenweg-Station still beim
 Entsperren, sonst über Einstellungen → «Mit authentik verbinden» (im Browser verlässt das kurz die
 Seite, danach nochmals entsperren).
+
+### Nachtrag 0.8.6: Bindung nachfordern, Zurücksetzen ohne Dienst-Aufwand
+
+**Bindung für bestehende Konten.** Konten von vor 0.8.5 (Pins, Admin-Anker) holen die Bindung bei
+der nächsten Gelegenheit nach: in der App gleich nach jeder ohnehin stattfindenden
+authentik-Anmeldung ohne Eingabe, an der Rosenweg-Station still, sonst über den Hinweis oben in
+der Tresorliste («Bitte einmal mit authentik verbinden»). Der Dienst prüft eine nachgereichte
+Bindung eines **gemerkten** Kontos selbst (wie bei neuen Konten). Nennt sie den gemerkten sub,
+merkt er «Bindung bestätigt» (`ablage.bindungen`) – damit ist die Erstzuordnung von vor 0.8.5
+für dieses Konto nachträglich durch authentik bestätigt. Nennt sie einen anderen sub: ALARM
+`sub_abweichend`, dauerhaft in der Ablage, bis am Dienst `bindungen --quittieren` lief. Der
+gemerkte sub ändert sich durch ein Token **nie** (sonst könnte jeder, der die öffentlichen
+Schlüssel eines Kontos kennt – die nonce braucht nur sie –, mit seiner eigenen Anmeldung eine
+fremde Zuordnung kippen). Bis zur Klärung bekommt das Konto keine neuen Zugänge und wird nicht
+als Admin verankert; bestehende Zugänge bleiben (kein automatischer Austritt, sonst wäre das ein
+Hebel zum Hinauswerfen). Einmal je Lauf meldet der Dienst die Anzahl gemerkter Konten ohne
+Bindung (kein ALARM); `bindungen` listet sie.
+
+**Zurücksetzen.** Ein neuer Pin für eine Person mit Pin ist kein ALARM mehr, wenn beides vorliegt:
+eine gültige Bindung des **neuen** Kontos (nonce über neue Konto-ID und neue Schlüssel) mit
+**demselben sub** wie der gemerkte Pin, und die Bestätigung genau dieser Schlüssel durch einen
+verankerten Admin (Prüfcode verglichen, sub aus der Bindung signiert). Dann ersetzt der Dienst den
+Pin mit einer Info-Zeile. Fehlt eins davon, bleibt es ALARM `pin_ersetzt` bis
+`ersatz-quittieren`. Begründung: Wer die authentik-Anmeldung einer Person übernimmt, braucht für
+den Ersatz trotzdem einen Admin, der mit der Person den Prüfcode vergleicht – dieselbe Schwelle wie
+für ein neues Mitglied. Einen **Admin-Anker** ersetzt weiterhin nur `admin-verankern --ersetzen`
+am Dienst (ein Admin kann bestätigen; ein falscher Anker wöge schwerer).
+
+Tests: `server/test/bindung-nachfordern.test.js`, `app/test/pruefung6_test.dart` (Gruppe 0.8.6).
 
 ## Anhänge und Einmalcode beim Ausfüllen (Etappe 4b)
 
