@@ -146,7 +146,7 @@ class PasskeyActivity : FlutterFragmentActivity() {
         } catch (_: Exception) {
             null
         }
-        val a = PasskeyHerkunft.pruefen(info.packageName, packageName, privilegiert, zertifikate, signierer.hasMultipleSigners())
+        val a = PasskeyHerkunft.pruefen(info.packageName, packageName, privilegiert, zertifikate, signierer.hasMultipleSigners)
         val m = mutableMapOf<String, Any?>("modus" to modus)
         when (a) {
             is PasskeyAufrufer.Abgelehnt -> return mapOf("fehler" to when (a.grund) {
