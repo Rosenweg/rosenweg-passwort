@@ -293,7 +293,7 @@ test('Ohne Admin-Anker: Healthcheck rot', async () => {
   assert.ok(alarmZustand(e));
 });
 
-test('Pin-Ersatz (Konto zurückgesetzt): erlaubt mit Bindung + Bestätigung, ALARM bis ersatz-quittieren', async () => {
+test('Pin-Ersatz (Konto zurückgesetzt): mit Bindung + Bestätigung still (0.8.6); offener Ersatz ALARM bis ersatz-quittieren', async () => {
   const h = {};
   const x = await aufbau('pe', 'r6', ['bea'], h);
   const c2 = await K.neuerClient();
@@ -303,6 +303,10 @@ test('Pin-Ersatz (Konto zurückgesetzt): erlaubt mit Bindung + Bestätigung, ALA
   await bestaetigen(x.admin, c2.kontoId, KR.ZWECK_KONTO);
   let e = await x.d.lauf();
   assert.equal(x.d.ablage().freigegeben['pe-bea'].kontoId, c2.kontoId);
+  assert.ok(!hatAlarm(e, 'pin_ersetzt'), JSON.stringify(e.alarme));
+  // Ein Ersatz ohne Bindung/Bestätigung (Ablage von 0.8.5 oder anderer Weg): ALARM bis quittiert.
+  await ablageAendern(x, (j) => { j.quittieren['pin:pe-bea'] = { alt: x.bea.id, neu: c2.kontoId, zeit: new Date().toISOString() }; });
+  e = await x.d.lauf();
   assert.ok(hatAlarm(e, 'pin_ersetzt'), JSON.stringify(e.alarme));
   e = await x.d.lauf();
   assert.ok(hatAlarm(e, 'pin_ersetzt'), 'ALARM bleibt');
