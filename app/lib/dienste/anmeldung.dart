@@ -13,9 +13,8 @@ class OidcEinstellungen {
   final String clientId;
   final String scopes;
 
-  /// Android: Rücksprung über einen geprüften App-Link (https) statt über das
-  /// eigene Schema, das jede andere App auch anmelden könnte. Nur wenn der Server
-  /// ihn meldet (authentik kennt die Adresse dann) und nur genau [appLink].
+  /// Was der Server als App-Rücksprung meldet (nur noch zur Anzeige/Prüfung).
+  /// Android nimmt seit T6 (Prüfung 12/2026) immer [appLink], egal was hier steht.
   final String? appRuecksprung;
 
   /// Die einzige https-Rücksprungadresse, die die App annimmt (AndroidManifest:

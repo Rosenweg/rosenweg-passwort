@@ -12,11 +12,13 @@ import 'package:passwort_krypto/passwort_krypto.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart' show groesseText;
 import 'package:sodium/sodium_sumo.dart';
 
+import 'ablage_stand.dart';
 import 'anhaenge.dart';
 import 'anhang_dateien.dart';
 import 'anmeldung.dart';
 import 'api.dart';
 import 'app_schluessel.dart';
+import 'dienst_pin.dart';
 import 'geraeteschluessel.dart';
 import 'gesundheit.dart';
 import 'geteilt.dart';
@@ -95,11 +97,20 @@ class TresorDienst extends ChangeNotifier {
     this.signale,
     this.push,
     this.geteilt,
+    this.dienstPin = DienstPin.vorgabe,
+    AblageStandSpeicher? ablageStand,
   }) : geraeteSchluessel = geraeteSchluessel ?? GeraeteSchluessel(),
+       ablageStand = ablageStand ?? AblageStandImSpeicher(),
        _worte = worte { // ignore: prefer_initializing_formals
     signale?.signale.listen(signalEmpfangen);
     signale?.addListener(notifyListeners);
   }
+
+  /// Fest eingebauter Schlüssel des Tresor-Dienstes (N2); Tests setzen ihren eigenen.
+  final DienstPin dienstPin;
+
+  /// Höchste gesehene Ablage-Version und ihr Hash, im sicheren Speicher des Geräts (N3).
+  final AblageStandSpeicher ablageStand;
 
   /// Geteiltes Rosenweg-Telefon (Etappe 3e): angemeldet über Rosenweg Gerät,
   /// entsperrt mit der persönlichen PIN. null = eigenes Gerät.
@@ -275,6 +286,11 @@ class TresorDienst extends ChangeNotifier {
   /// Bekannte öffentliche Schlüssel anderer (verschlüsselte Ablage beim Server).
   BekannteSchluessel bekannte = BekannteSchluessel();
   int _ablageVersion = 0;
+
+  /// Die Ablage beim Server ist leer, älter oder anders als die, die dieses Gerät
+  /// zuletzt gesehen hat (N3): Gruppentresore bleiben zu, die App schreibt die
+  /// Ablage nicht neu, bis jemand das bewusst annimmt ([ablageAnnehmen]).
+  String? ablageAlarm;
 
   /// Personen, die auf Freischaltung warten und eine Bestätigung brauchen.
   List<Wartend> wartende = [];
@@ -513,7 +529,7 @@ class TresorDienst extends ChangeNotifier {
       'tresor': {
         'id': tId,
         'name': b64(krypto.tresornameVerschluesseln(t, 'Persönlich')),
-        'zugang': {'versiegelt': b64(zugang.versiegelt), 'signatur': b64(zugang.signatur)},
+        'zugang': zugangJson(zugang),
       },
     });
     t.vernichten();
@@ -911,6 +927,7 @@ class TresorDienst extends ChangeNotifier {
       }
       _pruefeEigeneSchluessel(k);
       _konto = k;
+      _pinSitzungMerken(id, ps.nachweis, r['sitzung'] as String?);
     } on GeraeteSchluesselFehlt {
       unawaited(api.geraetEntfernen(id).catchError((_) {}));
       kontoMeldung = 'Auf diesem Telefon fehlt der Schlüssel für deine PIN. Entsperre mit dem Wiederherstellungscode '
@@ -922,6 +939,31 @@ class TresorDienst extends ChangeNotifier {
     }
     kontoMeldung = null;
     await _nachEntsperren();
+  }
+
+  // N6: Schreibzugriffe mit dem Anlage-Token nur in einer Sitzung aus dem PIN-Nachweis.
+  // Den Nachweis behält die App, solange der Tresor offen ist (wie den Kontoschlüssel),
+  // um eine abgelaufene Sitzung ohne neue PIN-Eingabe zu erneuern.
+  Uint8List? _pinNachweis;
+
+  void _pinSitzungMerken(String geraetId, Uint8List nachweis, String? sitzung) {
+    _pinSitzungVergessen();
+    if (sitzung == null) return; // älterer Server ohne Sitzungen
+    final n = _pinNachweis = Uint8List.fromList(nachweis);
+    api.pinSitzungSetzen(sitzung, erneuern: () async {
+      if (_konto == null || !identical(_pinNachweis, n)) return null;
+      try {
+        return (await api.pinEntsperren(geraetId, b64(n)))['sitzung'] as String?;
+      } catch (_) {
+        return null;
+      }
+    });
+  }
+
+  void _pinSitzungVergessen() {
+    _pinNachweis?.fillRange(0, _pinNachweis!.length, 0);
+    _pinNachweis = null;
+    api.pinSitzungSetzen(null);
   }
 
   /// Frische authentik-Anmeldung derselben Person (Custom Tab), gebunden an
@@ -1005,6 +1047,14 @@ class TresorDienst extends ChangeNotifier {
         rethrow;
       }
       if (alt != null) await t.vergessen(alt);
+      // Gleich eine Schreib-Sitzung holen (N6), sonst könnte erst nach dem nächsten
+      // Entsperren mit PIN geschrieben werden.
+      try {
+        final r = await api.pinEntsperren(gId, b64(ps.nachweis));
+        _pinSitzungMerken(gId, ps.nachweis, r['sitzung'] as String?);
+      } catch (_) {
+        // ohne Sitzung: lesen geht, schreiben nach dem nächsten Entsperren mit PIN
+      }
     } catch (_) {
       if (eingepackt) await t.vergessen(gId);
       rethrow;
@@ -1267,6 +1317,8 @@ class TresorDienst extends ChangeNotifier {
     wartende = [];
     wechsel = [];
     gruppenHinweis = null;
+    ablageAlarm = null;
+    _pinSitzungVergessen();
     dienstMeldung = null;
     geraetFrage = false;
     pinFrage = false;
@@ -1395,12 +1447,14 @@ class TresorDienst extends ChangeNotifier {
   ///
   /// Wem die App einen Zugang glaubt (Sicherheitsprüfung 12/2026, H1):
   /// - persönlicher Tresor: nur sich selbst;
-  /// - verwaltete Tresore: immer nur dem Tresor-Dienst mit gültiger Kette
-  ///   Admin → Dienst, egal was der Server als Art des Ausstellers meldet;
-  /// - andere Tresore: nur Ausstellern, deren Schlüssel sie kennt (geprüft oder
-  ///   früher gesehen). Ein unbekannter Aussteller wird nicht still angenommen:
+  /// - verwaltete Tresore: immer nur dem eingebauten Tresor-Dienst
+  ///   ([DienstPin], N2), egal was der Server als Art des Ausstellers meldet;
+  /// - andere Tresore: nur Ausstellern, deren Prüfcode verglichen ist, oder
+  ///   demselben Aussteller wie beim letzten Öffnen (Marke in der Ablage). Ein
+  ///   nur «gesehener» oder unbekannter Aussteller wird nicht still angenommen:
   ///   Der Tresor wartet auf Prüfung (Prüfcode des Ausstellers vergleichen,
   ///   [ausstellerBestaetigen]).
+  /// - Ablage-Alarm (N3): alle Gruppentresore bleiben zu.
   /// Je Tresor merkt sich die App Aussteller und höchste Schlüsselversion
   /// (verschlüsselte Ablage). Eine ältere Version (Rollback) oder ein anderer
   /// Aussteller bei gleicher Version (untergeschobener Schlüssel) hält den Tresor zu.
@@ -1413,6 +1467,10 @@ class TresorDienst extends ChangeNotifier {
       final z = t.zugang!;
       final version = z['version'] as int;
       try {
+        if (ablageAlarm != null && !t.persoenlich) {
+          _schluessel.remove(t.id)?.vernichten();
+          throw KryptoFehler('Dieser Tresor bleibt zu, weil die Liste deiner geprüften Schlüssel beim Server nicht stimmt.');
+        }
         var schl = _schluessel[t.id];
         final marke = bekannte.marke(t.id);
         if (marke != null && version < marke.version) {
@@ -1426,12 +1484,12 @@ class TresorDienst extends ChangeNotifier {
             throw KryptoFehler('Der Zugang zu diesem Tresor kommt plötzlich von jemand anderem (gleiche Schlüsselversion). '
                 'Der Tresor bleibt zu.');
           }
-          final signierer = von == kontoId ? _meineOeffentlichen : await _ausstellerPruefen(t, von);
+          final signierer = von == kontoId ? _meineOeffentlichen : await _ausstellerPruefen(t, von, marke);
           if (marke != null && marke.version == version && marke.sign != hex(signierer.sign)) {
             throw KryptoFehler('Der Schlüssel des Ausstellers dieses Tresors hat sich geändert. Der Tresor bleibt zu.');
           }
           schl = krypto.zugangOeffnen(
-            zugang: TresorZugang(versiegelt: ausB64(z['versiegelt'] as String), signatur: ausB64(z['signatur'] as String), vonKonto: von),
+            zugang: TresorZugang(versiegelt: ausB64(z['versiegelt'] as String), signatur: ausB64(z['signatur'] as String), bindung: z['bindung'] == null ? null : ausB64(z['bindung'] as String), vonKonto: von),
             tresorId: t.id,
             version: version,
             ich: _konto!,
@@ -1473,9 +1531,12 @@ class TresorDienst extends ChangeNotifier {
 
   /// Aussteller eines fremden Zugangs zu Tresor [t] prüfen: Selbstsignatur,
   /// gleicher Schlüssel wie bekannt, und je nach Tresor (siehe [tresoreLaden]):
-  /// verwaltet → Kette Admin → Dienst (immer); sonst nur bekannte Aussteller,
-  /// ein unbekannter wartet auf Prüfung ([_WartetAufPruefung]).
-  Future<OeffentlicheSchluessel> _ausstellerPruefen(TresorInfo t, String id) async {
+  /// verwaltet → nur der eingebaute Dienstschlüssel ([DienstPin], N2); sonst nur
+  /// Aussteller, deren Prüfcode verglichen ist, oder derselbe Aussteller, von dem
+  /// dieser Tresor schon einmal geöffnet wurde ([marke]). «Gesehen» allein (etwa
+  /// als Aussteller eines Zugangs) reicht nicht (N2); ein solcher wartet auf
+  /// Prüfung ([_WartetAufPruefung]).
+  Future<OeffentlicheSchluessel> _ausstellerPruefen(TresorInfo t, String id, [TresorMarke? marke]) async {
     final j = await api.kontoSchluessel(id);
     final o = OeffentlicheSchluessel(
       kontoId: id,
@@ -1490,15 +1551,16 @@ class TresorDienst extends ChangeNotifier {
       throw KryptoFehler('Der Schlüssel von ${name.isEmpty ? 'einem Mitglied' : name} hat sich geändert. Der Tresor bleibt zu.');
     }
     if (t.verwaltet) {
-      // Verwaltete Tresore: Zugänge nur vom Tresor-Dienst mit gültiger Bestätigung durch
-      // einen Admin – auch wenn der Server den Aussteller als Person ausgibt.
-      await _dienstPruefen(o, j);
-      if (bekannte.merken(krypto, o, geprueft: false, name: name)) await _ablageSpeichern();
+      // Verwaltete Tresore: Zugänge nur vom eingebauten Tresor-Dienst – auch wenn
+      // der Server den Aussteller als Person ausgibt.
+      _dienstPruefen(o, j);
+      if (bekannte.merken(krypto, o, geprueft: true, name: name)) await _ablageSpeichern();
       return o;
     }
     if (j['art'] == 'dienst') throw KryptoFehler('Der Tresor-Dienst stellt nur in verwalteten Tresoren Zugänge aus. Der Tresor bleibt zu.');
-    if (stand == SchluesselStand.unbekannt) throw _WartetAufPruefung(Aussteller(schluessel: o, name: name));
-    return o;
+    if (stand == SchluesselStand.geprueft) return o;
+    if (marke != null && marke.von == id && marke.sign == hex(o.sign)) return o;
+    throw _WartetAufPruefung(Aussteller(schluessel: o, name: name));
   }
 
   /// Der Prüfcode des Ausstellers stimmt (mit der Person verglichen): Schlüssel als
@@ -1515,39 +1577,10 @@ class TresorDienst extends ChangeNotifier {
 
   String pruefcodeVonSchluessel(OeffentlicheSchluessel o) => krypto.pruefcodeVon(o);
 
-  /// Kette prüfen: Admin-Kontoschlüssel (der App bekannt) → Signatur über den
-  /// Dienstschlüssel. Wirft KryptoFehler, wenn etwas nicht stimmt.
-  Future<void> _dienstPruefen(OeffentlicheSchluessel o, Map<String, dynamic> j) async {
-    final b = j['bestaetigung'] as Map<String, dynamic>?;
-    final adminId = b?['vonKonto'] as String?;
-    final admin = adminId == null ? null : await _adminVerankern(adminId);
-    final f = dienstKetteFehler(krypto, o, j, admin);
+  /// Ist [o] der eingebaute Tresor-Dienst (N2)? Wirft KryptoFehler, wenn nicht.
+  void _dienstPruefen(OeffentlicheSchluessel o, Map<String, dynamic> j) {
+    final f = dienstKetteFehler(krypto, o, j, dienstPin);
     if (f != null) throw KryptoFehler(f);
-  }
-
-  /// Schlüssel eines Admins, dessen Bestätigung die App annimmt: das eigene
-  /// Konto, ein bekannter (geprüft oder gesehen) oder – beim ersten Mal – der
-  /// vom Server gelieferte, der dann gemerkt wird (TOFU). Ein geänderter
-  /// Schlüssel für eine bekannte Konto-ID wird nie angenommen.
-  Future<OeffentlicheSchluessel> _adminVerankern(String id) async {
-    if (id == kontoId) return _meineOeffentlichen;
-    final j = await api.kontoSchluessel(id);
-    if (j['art'] != null && j['art'] != 'person') throw KryptoFehler('Die Bestätigung stammt nicht von einer Person.');
-    final o = OeffentlicheSchluessel(
-      kontoId: id,
-      box: ausB64(j['boxPublic'] as String),
-      sign: ausB64(j['signPublic'] as String),
-      signatur: ausB64(j['signatur'] as String),
-    );
-    krypto.oeffentlichePruefen(o);
-    switch (bekannte.stand(krypto, o)) {
-      case SchluesselStand.geaendert:
-        throw KryptoFehler('Der Schlüssel des bestätigenden Admins (${j['name'] ?? ''}) hat sich geändert.');
-      case SchluesselStand.unbekannt:
-        if (bekannte.merken(krypto, o, geprueft: false, name: j['name'] as String? ?? '')) await _ablageSpeichern();
-      default:
-    }
-    return o;
   }
 
   /// Anderen Tresor anzeigen.
@@ -1562,29 +1595,88 @@ class TresorDienst extends ChangeNotifier {
 
   // ───────────────────────── Ablage (bekannte Schlüssel) ─────────────────────────
 
-  Future<void> _ablageLaden() async {
+  Future<void> _ablageLaden({bool annehmen = false}) async {
     final a = await api.ablage();
-    _ablageVersion = a['version'] as int;
+    final version = a['version'] as int;
     final u = a['umschlag'] as String?;
+    final roh = u == null ? null : ausB64(u);
+    _ablageVersion = version;
     bekannte = BekannteSchluessel();
-    if (u == null) return;
+    ablageAlarm = null;
+    AblageStand? lokal;
     try {
-      bekannte = BekannteSchluessel.ausJson(krypto.ablageEntschluesseln(_konto!, kontoId!, _ablageVersion, ausB64(u)));
-    } on Exception {
-      // Unlesbar (verändert?): mit leerer Liste weiter – dann fragt die App
-      // wieder nach Prüfcodes, sie vertraut nichts blind.
-      gruppenHinweis = 'Die Liste der bekannten Schlüssel liess sich nicht lesen.';
+      lokal = await ablageStand.lesen(kontoId!);
+    } catch (_) {
+      lokal = null; // Speicher nicht lesbar: wie ein neues Gerät (Restrisiko)
     }
+    if (lokal != null && !annehmen) {
+      final grund = roh == null
+          ? (lokal.hash.isEmpty ? null : 'ist leer')
+          : version < lokal.version
+          ? 'ist älter (Version $version statt ${lokal.version})'
+          : version == lokal.version && AblageStand.hashVon(roh) != lokal.hash
+          ? 'wurde verändert (gleiche Version, anderer Inhalt)'
+          : null;
+      if (grund != null) return _ablageSperren('Die Liste deiner geprüften Schlüssel beim Server $grund. ');
+    }
+    if (roh == null) {
+      // Bewusst angenommen: den leeren Stand merken, sonst gäbe es beim nächsten Mal wieder Alarm.
+      if (annehmen) await _ablageStandMerken(version, null, erzwingen: true);
+      return;
+    }
+    try {
+      bekannte = BekannteSchluessel.ausJson(krypto.ablageEntschluesseln(_konto!, kontoId!, version, roh));
+    } on Exception {
+      if (!annehmen) {
+        return _ablageSperren('Die Liste deiner geprüften Schlüssel beim Server lässt sich nicht lesen. ');
+      }
+      bekannte = BekannteSchluessel();
+    }
+    await _ablageStandMerken(version, roh, erzwingen: annehmen);
+  }
+
+  void _ablageSperren(String warum) {
+    bekannte = BekannteSchluessel();
+    ablageAlarm = '${warum}Das kann ein Angriff sein (der Server will vergessen machen, welche Schlüssel du geprüft hast). '
+        'Gruppentresore bleiben deshalb zu. Melde das einem Admin. Nur wenn ihr sicher wisst, warum das passiert ist, '
+        'kannst du den Stand des Servers annehmen; danach fragt die App bei allen wieder nach dem Prüfcode.';
+  }
+
+  /// Stand merken; nie zurück, ausser beim bewussten Annehmen ([erzwingen]). Ohne
+  /// [umschlag] (leer angenommen) mit leerem Hash.
+  Future<void> _ablageStandMerken(int version, Uint8List? umschlag, {bool erzwingen = false}) async {
+    if (_konto == null) return;
+    try {
+      final alt = await ablageStand.lesen(kontoId!);
+      if (!erzwingen && alt != null && alt.version > version) return;
+      await ablageStand.schreiben(kontoId!, AblageStand(version, umschlag == null ? '' : AblageStand.hashVon(umschlag)));
+    } catch (_) {
+      // Speicher nicht verfügbar: dann schützt nur der Rest (Restrisiko, docs/sicherheit.md)
+    }
+  }
+
+  /// Der Ablage-Alarm (N3) ist erklärt: den Stand des Servers bewusst annehmen.
+  /// Die App vergisst dabei geprüfte Schlüssel, die nur in der neueren Fassung
+  /// standen; Gruppentresore öffnen erst wieder nach dem Prüfcode-Vergleich.
+  Future<void> ablageAnnehmen() async {
+    if (_konto == null || ablageAlarm == null) return;
+    await _ablageLaden(annehmen: true);
+    await tresoreLaden();
+    notifyListeners();
+    unawaited(gruppenPflegen());
   }
 
   Future<void> _ablageSpeichern() async {
     // Geteiltes Telefon: Das Token der Anlage darf die Ablage nicht überschreiben
     // (server/lib/anlage.js); was die App hier lernt, gilt nur bis zum Sperren.
     if (geteiltesTelefon) return;
+    // Ablage-Alarm (N3): nichts still neu anlegen oder überschreiben.
+    if (ablageAlarm != null) return;
     for (var versuch = 0; versuch < 3; versuch++) {
       final u = krypto.ablageVerschluesseln(_konto!, kontoId!, _ablageVersion + 1, bekannte.toJson());
       try {
         _ablageVersion = (await api.ablageSpeichern(_ablageVersion, b64(u)))['version'] as int;
+        await _ablageStandMerken(_ablageVersion, u);
         return;
       } on AntwortFehler catch (f) {
         if (f.status != 409) rethrow;
@@ -1620,6 +1712,8 @@ class TresorDienst extends ChangeNotifier {
       } catch (_) {}
       return;
     }
+    // Ablage-Alarm (N3): kein Freischalten, kein Schlüsselwechsel.
+    if (ablageAlarm != null) return;
     try {
       // Verwaltete Tresore wechselt der Tresor-Dienst selbst.
       for (final t in tresore
@@ -1667,7 +1761,7 @@ class TresorDienst extends ChangeNotifier {
   }
 
   /// Wartender Dienst in einem verwalteten Tresor: dieselben Schlüssel wie
-  /// beim Server hinterlegt und von einem bekannten Admin bestätigt?
+  /// beim Server hinterlegt und der eingebaute Dienstschlüssel (N2)?
   Future<bool> _dienstGueltig(Mitglied m) async {
     try {
       final j = await api.kontoSchluessel(m.kontoId);
@@ -1679,8 +1773,8 @@ class TresorDienst extends ChangeNotifier {
       );
       if (!krypto.gleicheSchluessel(m.schluessel, o.box, o.sign)) return false;
       if (bekannte.stand(krypto, o) == SchluesselStand.geaendert) return false;
-      await _dienstPruefen(o, j);
-      if (bekannte.merken(krypto, o, geprueft: false, name: j['name'] as String? ?? '')) await _ablageSpeichern();
+      _dienstPruefen(o, j);
+      if (bekannte.merken(krypto, o, geprueft: true, name: j['name'] as String? ?? '')) await _ablageSpeichern();
       return true;
     } on KryptoFehler {
       return false;
@@ -1693,7 +1787,7 @@ class TresorDienst extends ChangeNotifier {
       for (final m in wer)
         () {
           final z = krypto.zugangErstellen(tresor: schl, fuer: m.schluessel, von: _konto!, vonKonto: kontoId!);
-          return {'kontoId': m.kontoId, 'versiegelt': b64(z.versiegelt), 'signatur': b64(z.signatur)};
+          return {'kontoId': m.kontoId, ...zugangJson(z)};
         }(),
     ]);
   }
@@ -1822,13 +1916,16 @@ class TresorDienst extends ChangeNotifier {
   }
 
   /// Bekommt Mitglied [m] beim Schlüsselwechsel von Tresor [t] den neuen
-  /// Schlüssel? Nur wenn die App seinem Schlüssel vertraut (K1, Prüfung 12/2026):
+  /// Schlüssel? Nur wenn die App genau seinem Schlüssel vertraut (K1/N1,
+  /// Prüfung 12/2026):
   /// - geprüft (Prüfcode verglichen), oder
-  /// - sein bisheriger Zugang (Version [alt]) ist nachweislich von einem
-  ///   vertrauten Schlüssel signiert: dem eigenen, einem geprüften, oder einem
-  ///   bekannten Mitglied dieses Tresors, das freischalten darf.
-  /// Alle anderen lässt die App aus; sie warten danach wieder auf Freischaltung
-  /// mit Prüfcode. Ein geänderter Schlüssel bricht ab.
+  /// - sein bisheriger Zugang (Version [alt]) trägt eine Empfängerbindung
+  ///   (Format 2) über genau diese Schlüssel, signiert vom eigenen oder einem
+  ///   geprüften Schlüssel (dazu zählt der eingebaute Tresor-Dienst).
+  /// Die alte v1-Signatur deckt den Empfängerschlüssel nicht ab (N1: der Server
+  /// kann ihn tauschen) und zählt hier nicht mehr; ebenso wenig ein nur
+  /// «gesehener» Aussteller. Alle anderen lässt die App aus; sie warten danach
+  /// wieder auf Freischaltung mit Prüfcode.
   bool _wechselVertraut(TresorInfo t, Tresorschluessel alt, Mitglied m, List<Mitglied> alle) {
     try {
       krypto.oeffentlichePruefen(m.schluessel);
@@ -1841,33 +1938,26 @@ class TresorDienst extends ChangeNotifier {
     if (st == SchluesselStand.geprueft) return true;
     final von = m.zugangVon;
     final versiegelt = m.zugangVersiegelt;
-    final signatur = m.zugangSignatur;
-    if (von == null || versiegelt == null || signatur == null || von == m.kontoId) return false;
+    if (von == null || versiegelt == null || m.zugangBindung == null || von == m.kontoId) return false;
     final OeffentlicheSchluessel signierer;
     if (von == kontoId) {
-      // Selbst freigeschaltet: dann kennt die App den Schlüssel (Ablage). Unbekannt heisst,
-      // der Server hat ihn inzwischen getauscht – die Signatur deckt den Empfänger nicht ab.
-      if (st == SchluesselStand.unbekannt) return false;
       signierer = _meineOeffentlichen;
     } else {
       final b = bekannte.schluesselVon(von);
-      if (b == null) return false;
-      final stVon = bekannte.stand(krypto, b);
-      final mitglied = alle.where((x) => x.kontoId == von).firstOrNull;
-      final bekanntesMitglied = stVon == SchluesselStand.gesehen &&
-          mitglied != null &&
-          mitglied.rolle.darfFreischalten &&
-          krypto.gleicheSchluessel(mitglied.schluessel, b.box, b.sign);
-      if (stVon != SchluesselStand.geprueft && !bekanntesMitglied) return false;
+      if (b == null || bekannte.stand(krypto, b) != SchluesselStand.geprueft) return false;
       signierer = b;
     }
-    if (!zugangSigniertVon(krypto,
-        tresorId: t.id, version: alt.version, kontoId: m.kontoId, versiegelt: versiegelt, signatur: signatur, signierer: signierer)) {
+    if (!zugangGebundenVon(krypto,
+        tresorId: t.id,
+        version: alt.version,
+        empfaenger: m.schluessel,
+        versiegelt: versiegelt,
+        bindung: m.zugangBindung,
+        signierer: signierer)) {
       return false;
     }
-    // Die Signatur zeigt nur, dass ein vertrautes Mitglied diesem Konto Zugang gab, nicht an
-    // welchen Schlüssel (versiegelt verrät den Empfänger nicht). Darum den Schlüssel jetzt
-    // merken: Ein späterer Tausch derselben Konto-ID fällt dann auf.
+    // Ein vertrauter Schlüssel gab genau diesem Schlüssel Zugang: merken, damit ein
+    // späterer Tausch derselben Konto-ID auffällt.
     if (st == SchluesselStand.unbekannt) bekannte.merken(krypto, m.schluessel, geprueft: false, name: m.name);
     return true;
   }
@@ -1925,7 +2015,7 @@ class TresorDienst extends ChangeNotifier {
         'id': id,
         'art': 'eigen',
         'name': b64(krypto.tresornameVerschluesseln(t, name)),
-        'zugang': {'versiegelt': b64(z.versiegelt), 'signatur': b64(z.signatur)},
+        'zugang': zugangJson(z),
       });
     } finally {
       t.vernichten();
@@ -2021,6 +2111,10 @@ class TresorDienst extends ChangeNotifier {
     if (b.selbst) throw StateError('Den eigenen Schlüssel muss ein anderer Admin bestätigen.');
     final o = b.schluessel;
     krypto.oeffentlichePruefen(o);
+    if (b.dienst && !dienstPin.passt(krypto, o)) {
+      throw KryptoFehler('Dieser Schlüssel ist nicht der in die App eingebaute Schlüssel des Tresor-Dienstes. '
+          'Nicht bestätigen – ein neuer Tresor-Dienst braucht eine neue App-Version.');
+    }
     final auftrag = jsonEncode({'konto': b.kontoId, 'zweck': b.zweck, 'name': b.name, 'box': hex(o.box), 'sign': hex(o.sign)});
     await _mitAnmeldung(() => anmeldung.frischAnmelden(nonce: bestaetigungNonce(b.kontoId, o.box, o.sign), auftrag: auftrag));
     // App: zurück von authentik, ohne Neuladen. Ist der Tresor noch offen, gleich
@@ -2049,6 +2143,9 @@ class TresorDienst extends ChangeNotifier {
       if (b == null || !b.offen) throw StateError('Diese Bestätigung ist nicht mehr offen.');
       if (hex(b.schluessel.box) != a['box'] || hex(b.schluessel.sign) != a['sign']) {
         throw KryptoFehler('Die Schlüssel haben sich seit dem Vergleich geändert. Bitte nochmals vergleichen.');
+      }
+      if (b.dienst && !dienstPin.passt(krypto, b.schluessel)) {
+        throw KryptoFehler('Dieser Schlüssel ist nicht der in die App eingebaute Schlüssel des Tresor-Dienstes.');
       }
       final sig = krypto.schluesselBestaetigen(_konto!, kontoId!, b.schluessel, zweck: b.kryptoZweck);
       await api.bestaetigen(b.kontoId, b64(sig), f.idToken);
@@ -2294,6 +2391,23 @@ class TresorDienst extends ChangeNotifier {
 
   /// Stand des Neu-Verschlüsselns für die Anzeige (null = nichts offen).
   AnhangUmschluesselung? umschluesselung;
+
+  /// Anhänge, die neu verschlüsselt werden müssten, deren Kopf sich aber nicht öffnen
+  /// lässt: nicht «offen», sondern «unlesbar» mit Löschknopf ([unlesbarenAnhangLoeschen]).
+  final anhaengeUnlesbar = <AnhangUnlesbar>[];
+
+  /// Unlesbaren Anhang endgültig löschen (Papierkorb, dann endgültig). Nur auf Wunsch.
+  Future<void> unlesbarenAnhangLoeschen(AnhangUnlesbar u) async {
+    try {
+      if (!u.imPapierkorb) await api.anhangLoeschen(u.tresorId, u.anhangId);
+      await api.anhangLoeschen(u.tresorId, u.anhangId, endgueltig: true);
+    } on AntwortFehler catch (f) {
+      if (f.status != 404) rethrow;
+    }
+    anhaengeUnlesbar.removeWhere((x) => x.anhangId == u.anhangId);
+    if (u.tresorId == tresorId && _konto != null) await _anhaengeLaden();
+    notifyListeners();
+  }
   Future<void>? _umschluesseln;
 
   /// Fertig, wenn das laufende Neu-Verschlüsseln durch ist (für Tests).
@@ -2337,6 +2451,8 @@ class TresorDienst extends ChangeNotifier {
         if (j['neuVerschluesseln'] == true && j['schluesselVersion'] == t.version) AnhangRoh.ausJson(j),
     ];
     var fertig = 0;
+    var unlesbar = 0;
+    anhaengeUnlesbar.removeWhere((u) => u.tresorId == tId);
     umschluesselung = AnhangUmschluesselung(tresorName: info.anzeigeName, fertig: 0, alle: liste.length);
     notifyListeners();
     for (final roh in liste) {
@@ -2345,7 +2461,12 @@ class TresorDienst extends ChangeNotifier {
       try {
         alt = _ak.kopfOeffnen(t, roh);
       } on Exception {
-        continue; // unlesbar: bleibt markiert, löschen kann man ihn von Hand
+        // Unlesbar: zählt nicht als offen; bleibt markiert, «Löschen» bietet die Oberfläche an.
+        unlesbar++;
+        anhaengeUnlesbar.add(AnhangUnlesbar(tresorId: tId, tresorName: info.anzeigeName, anhangId: roh.id, imPapierkorb: roh.geloescht != null));
+        umschluesselung = AnhangUmschluesselung(tresorName: info.anzeigeName, fertig: fertig, alle: liste.length - unlesbar);
+        notifyListeners();
+        continue;
       }
       try {
         final datei = _ak.inhaltOeffnen(tId, alt, await api.anhangHerunterladen(tId, roh.id));
@@ -2362,7 +2483,7 @@ class TresorDienst extends ChangeNotifier {
         alt.vernichten();
       }
       fertig++;
-      umschluesselung = AnhangUmschluesselung(tresorName: info.anzeigeName, fertig: fertig, alle: liste.length);
+      umschluesselung = AnhangUmschluesselung(tresorName: info.anzeigeName, fertig: fertig, alle: liste.length - unlesbar);
       notifyListeners();
     }
     if (tId == tresorId && _konto != null) await _anhaengeLaden();

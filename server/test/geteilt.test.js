@@ -262,3 +262,73 @@ test('Neu einrichten bzw. neue PIN: ersetzt das Gerät dieses Telefons nur mit f
     "INSERT INTO geraet (id, konto_id, art, umschlag, telefon_kennung, server_haelfte) VALUES ($1, $2, 'geteilt', '\\x01', '9', $3)",
     [uuid(), c.kontoId, crypto.randomBytes(32)]));
 });
+
+// ───── Nachprüfung 12/2026: N6 (Schreiben nur mit Sitzung nach PIN), T5 (sub statt E-Mail) ─────
+
+test('N6: Einträge schreiben mit dem Token der Anlage nur in einer Sitzung nach dem PIN-Nachweis (Gerät, Telefon, Sitzung der Anlage)', async () => {
+  const c = await K.neuerClient();
+  ak.benutzer.push({ uid: 'sub-jo', email: 'jo@rosenweg.test', gruppen: [] });
+  assert.equal((await (await u.als('sub-jo')).post('/konto', c.einrichtung)).status, 201);
+  const kopf = {};
+  const tel = await u.als(null, { anlage: { email: 'jo@rosenweg.test', ext: '207' }, kopf });
+  const tId = c.tresorId;
+  const eId = uuid();
+  const um = (txt) => c.eintragMit(tId, c.tresorSchl, 1, eId, { titel: txt });
+  // PBX allein (kein Gerät, keine PIN): kein Schreiben
+  let r = await tel.post(`/tresore/${tId}/eintraege`, { id: eId, umschlag: um('x'), schluesselVersion: 1 });
+  assert.deepEqual([r.status, r.body.fehler], [403, 'pin_sitzung']);
+  assert.equal((await tel.get(`/tresore/${tId}/eintraege`)).status, 200, 'Lesen geht');
+  const h = huelle(c, '5555');
+  assert.equal((await tel.post('/geraete', h.body)).status, 201);
+  r = await tel.post(`/geraete/${h.geraetId}/pin`, { nachweis: h.nachweisFuer('5555') });
+  assert.equal(r.status, 200);
+  assert.match(r.body.sitzung, /^[A-Za-z0-9_-]{43}$/);
+  const { rows: [roh] } = await u.pool.query('SELECT token_hash FROM geteilt_sitzung WHERE geraet_id = $1', [h.geraetId]);
+  assert.notEqual(roh.token_hash.toString('base64url'), r.body.sitzung, 'nur der Hash liegt beim Server');
+  kopf['x-pin-sitzung'] = r.body.sitzung;
+  r = await tel.post(`/tresore/${tId}/eintraege`, { id: eId, umschlag: um('am Telefon'), schluesselVersion: 1 });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  r = await tel.put(`/tresore/${tId}/eintraege/${eId}`, { umschlag: um('geändert'), schluesselVersion: 1, basisVersion: 1 });
+  assert.equal(r.status, 200);
+  const { rows: [e] } = await u.pool.query('SELECT geaendert_ueber FROM eintrag WHERE id = $1', [eId]);
+  assert.equal(e.geaendert_ueber, 'telefon:207');
+  // Dieselbe Sitzung gilt nicht an einem anderen Telefon, nicht für eine andere Anmeldung der Anlage, nicht für eine andere Person
+  for (const anders of [{ ext: '208' }, { sitzung: 'andere-marke' }]) {
+    const t2 = await u.als(null, { anlage: { email: 'jo@rosenweg.test', ext: '207', ...anders }, kopf });
+    r = await t2.put(`/tresore/${tId}/eintraege/${eId}`, { umschlag: um('fremd'), schluesselVersion: 1, basisVersion: 2 });
+    assert.deepEqual([r.status, r.body.fehler], [403, 'pin_sitzung'], JSON.stringify(anders));
+  }
+  const gina = await u.als(null, { anlage: { ...GINA, ext: '207' }, kopf });
+  r = await gina.post(`/tresore/${tId}/eintraege`, { id: uuid(), umschlag: um('x'), schluesselVersion: 1 });
+  assert.notEqual(r.status, 201);
+  // Leerlauf abgelaufen
+  await u.pool.query("UPDATE geteilt_sitzung SET zuletzt = now() - interval '2 hours' WHERE geraet_id = $1", [h.geraetId]);
+  r = await tel.del(`/tresore/${tId}/eintraege/${eId}?basisVersion=2`);
+  assert.deepEqual([r.status, r.body.fehler], [403, 'pin_sitzung']);
+  // Neue Sitzung; nach PIN-Sperre ist sie weg
+  kopf['x-pin-sitzung'] = (await tel.post(`/geraete/${h.geraetId}/pin`, { nachweis: h.nachweisFuer('5555') })).body.sitzung;
+  assert.equal((await tel.del(`/tresore/${tId}/eintraege/${eId}?basisVersion=2`)).status, 200);
+  for (let i = 0; i < 5; i++) await tel.post(`/geraete/${h.geraetId}/pin`, { nachweis: h.nachweisFuer('0000') });
+  r = await tel.post(`/tresore/${tId}/eintraege/${eId}/wiederherstellen`, { basisVersion: 3 });
+  assert.deepEqual([r.status, r.body.fehler], [403, 'pin_sitzung']);
+  // Mit authentik (eigenes Gerät) braucht es keine Sitzung
+  assert.equal((await (await u.als('sub-jo')).post(`/tresore/${tId}/eintraege/${eId}/wiederherstellen`, { basisVersion: 3 })).status, 200);
+});
+
+test('T5: Anlage-Token mit sub – Person über den sub, E-Mail muss passen; ohne sub wie bisher über die E-Mail', async () => {
+  ak.benutzer.push({ uid: 'sub-kim', email: 'kim@rosenweg.test', gruppen: [] });
+  ak.benutzer.push({ uid: 'sub-mia', email: 'mia@rosenweg.test', gruppen: [] });
+  const c = await K.neuerClient();
+  assert.equal((await (await u.als('sub-kim')).post('/konto', c.einrichtung)).status, 201);
+  let r = await (await u.als(null, { anlage: { email: 'kim@rosenweg.test', sub: 'sub-kim' } })).get('/ich');
+  assert.equal(r.status, 200);
+  assert.equal(r.body.konto.id, c.kontoId);
+  // sub und E-Mail passen nicht zusammen (z. B. E-Mail in authentik von jemandem geändert): nichts
+  r = await (await u.als(null, { anlage: { email: 'kim@rosenweg.test', sub: 'sub-mia' } })).get('/ich');
+  assert.deepEqual([r.status, r.body.grund], [401, 'anlage_person_unbekannt']);
+  r = await (await u.als(null, { anlage: { email: 'kim@rosenweg.test', sub: 42 } })).get('/ich');
+  assert.deepEqual([r.status, r.body.grund], [401, 'anlage_sub']);
+  // ohne sub: E-Mail (bisher)
+  r = await (await u.als(null, { anlage: { email: 'kim@rosenweg.test' } })).get('/ich');
+  assert.equal(r.body.konto.id, c.kontoId);
+});

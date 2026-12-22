@@ -93,6 +93,31 @@ void main() {
         zugang: zugang, tresorId: t['tresorId'], version: t['version'], ich: konto, meinKonto: kv['kontoId'], signierer: o);
       expect(hex(ts.schluessel.extractBytes()), t['schluessel']);
     });
+
+    test('Tresorzugang Format 2: Empfängerbindung (box ‖ sign des Empfängers)', () {
+      final kv = v['konto'], t = v['tresor'], z = v['zugang'];
+      final konto = k.kontoschluesselAus(ausHex(kv['geheimnis']));
+      final o = k.oeffentlich(konto, kv['kontoId']);
+      final versiegelt = ausHex(z['versiegelt']);
+      expect(hex(Krypto.zugangBindungText(t['tresorId'], t['version'], kv['kontoId'], o.box, o.sign, versiegelt)), z['bindungText']);
+      // Ed25519 ist deterministisch: gleiche Bindung wie im Vektor
+      expect(hex(sodium.crypto.sign.detached(message: ausHex(z['bindungText']), secretKey: konto.sign.secretKey)), z['bindung']);
+      expect(
+          k.zugangBindungPruefen(
+              tresorId: t['tresorId'], version: t['version'], empfaenger: o, versiegelt: versiegelt, bindung: ausHex(z['bindung']), signierer: o),
+          isTrue);
+      final mitBindung =
+          TresorZugang(versiegelt: versiegelt, signatur: ausHex(z['signatur']), vonKonto: z['vonKonto'], bindung: ausHex(z['bindung']));
+      final ts = k.zugangOeffnen(
+        zugang: mitBindung, tresorId: t['tresorId'], version: t['version'], ich: konto, meinKonto: kv['kontoId'], signierer: o);
+      expect(hex(ts.schluessel.extractBytes()), t['schluessel']);
+      // Andere Empfängerschlüssel (gleiche Konto-ID): Bindung passt nicht
+      final fremd = k.oeffentlich(k.neueKontoschluessel(), kv['kontoId']);
+      expect(
+          k.zugangBindungPruefen(
+              tresorId: t['tresorId'], version: t['version'], empfaenger: fremd, versiegelt: versiegelt, bindung: ausHex(z['bindung']), signierer: o),
+          isFalse);
+    });
   });
 
   group('Testvektoren Etappe 2', () {
@@ -119,8 +144,10 @@ void main() {
       expect(() => k.eintragEntschluesseln(alt, t['eintragId'], e), throwsA(isA<KryptoFehler>()));
       final name = mitZufall([ausHex(w['nameNonce'])]).tresornameVerschluesseln(neu, w['name']);
       expect(hex(name), w['nameUmschlag']);
-      final z = TresorZugang(versiegelt: ausHex(w['zugangVersiegelt']), signatur: ausHex(w['zugangSignatur']), vonKonto: kv['kontoId']);
+      final z = TresorZugang(
+          versiegelt: ausHex(w['zugangVersiegelt']), signatur: ausHex(w['zugangSignatur']), vonKonto: kv['kontoId'], bindung: ausHex(w['zugangBindung']));
       final o = k.oeffentlich(konto, kv['kontoId']);
+      expect(hex(Krypto.zugangBindungText(t['tresorId'], 2, kv['kontoId'], o.box, o.sign, z.versiegelt)), w['zugangBindungText']);
       final geoeffnet = k.zugangOeffnen(zugang: z, tresorId: t['tresorId'], version: 2, ich: konto, meinKonto: kv['kontoId'], signierer: o);
       expect(hex(geoeffnet.schluessel.extractBytes()), w['neuerSchluessel']);
       expect(() => k.zugangOeffnen(zugang: z, tresorId: t['tresorId'], version: 1, ich: konto, meinKonto: kv['kontoId'], signierer: o),
@@ -287,6 +314,12 @@ void main() {
           throwsA(isA<KryptoFehler>()));
       expect(() => k.zugangOeffnen(zugang: z, tresorId: k.neueId(), version: 1, ich: konto, meinKonto: kontoId, signierer: o),
           throwsA(isA<KryptoFehler>()));
+      // Format 2: veränderte Bindung hält den Zugang zu; ohne Bindung (ältere Apps) lesbar
+      final kaputt = TresorZugang(versiegelt: z.versiegelt, signatur: z.signatur, vonKonto: z.vonKonto, bindung: Uint8List.fromList(z.bindung!)..[3] ^= 1);
+      expect(() => k.zugangOeffnen(zugang: kaputt, tresorId: tresorId, version: 1, ich: konto, meinKonto: kontoId, signierer: o),
+          throwsA(isA<KryptoFehler>()));
+      final alt = TresorZugang(versiegelt: z.versiegelt, signatur: z.signatur, vonKonto: z.vonKonto);
+      expect(k.zugangOeffnen(zugang: alt, tresorId: tresorId, version: 1, ich: konto, meinKonto: kontoId, signierer: o).version, 1);
     });
 
     test('vertauschte öffentliche Schlüssel', () {

@@ -221,3 +221,14 @@ class AnhangUmschluesselung {
 
   AnhangUmschluesselung mitFehler(String f) => AnhangUmschluesselung(tresorName: tresorName, fertig: fertig, alle: alle, fehler: f);
 }
+
+/// Ein Anhang, der neu verschlüsselt werden müsste, dessen Kopf sich aber nicht
+/// öffnen lässt (kaputt oder vom Server verändert). Er zählt nicht als offen; die
+/// Oberfläche bietet «Löschen» an (nie automatisch).
+class AnhangUnlesbar {
+  const AnhangUnlesbar({required this.tresorId, required this.tresorName, required this.anhangId, required this.imPapierkorb});
+  final String tresorId;
+  final String tresorName;
+  final String anhangId;
+  final bool imPapierkorb;
+}

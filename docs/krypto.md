@@ -239,6 +239,13 @@ zweck = ersetzen  (neue Hülle, geraetId der neuen)   |   freigeben  (gesperrte 
 - **Fehlversuche** zählt der Server (`pin_fehler`); bei `PIN_VERSUCHE` (Standard 5) setzt er
   `pin_gesperrt`. Dann gibt er `S` auch für die richtige PIN nicht mehr heraus (423), bis
   `POST /geraete/:id/pin/freigeben` mit frischer Anmeldung (Zweck `freigeben`). Richtig → Zähler 0.
+- **Schreib-Sitzung (N6, seit Migration 009):** Ein richtiger Nachweis liefert neben `S` eine
+  Sitzung (32 Byte Zufall, base64url; der Server speichert nur SHA-256 in `geteilt_sitzung`),
+  gebunden an Konto, Telefon, `sitzung` des Anlage-Tokens und das Gerät. Schreibende Zugriffe mit
+  dem Token der Anlage auf Einträge und Anhänge nimmt der Server nur mit Header `x-pin-sitzung` an
+  (sonst 403 `pin_sitzung`). Sie gilt `PIN_SITZUNG_S` (Vorgabe 1800 s) ab der letzten Nutzung,
+  höchstens 12 h; eine PIN-Sperre löscht sie. Die App behält den Nachweis, solange der Tresor
+  offen ist, und holt bei `pin_sitzung` einmal eine neue.
 
 **Testvektor** (libsodium.js unabhängig geprüft; `server/test/geteilt.test.js`,
 `app/test/geteilt_test.dart`): PIN `4711`, Salz `01 02 … 10`, ops 2, mem 8 MiB,
@@ -292,6 +299,16 @@ Testvektoren: Abschnitte `kontoHuelle` und `freigabe`.
   plus Ed25519-Signatur des Ausstellers über `tresorzugang|<tresorId>|<version>|<kontoId>` ‖ versiegelt.
   Der Empfänger prüft Signatur, Tresor-ID, Version und eigene Konto-ID. So kann der Server keinen
   selbst erzeugten Schlüssel unterschieben (er könnte sonst später mitlesen).
+- **Format 2 (Empfängerbindung, seit App 0.7.1, N1):** Zusätzlich das Feld `bindung` =
+  Ed25519 des Ausstellers über `rwpw1|tresorzugang2|<tresorId>|<version>|<kontoId>` ‖ boxPk ‖
+  signPk ‖ versiegelt (boxPk/signPk = öffentliche Schlüssel des **Empfängers**). Die v1-Signatur
+  deckt den Empfängerschlüssel nicht ab (versiegelt verrät ihn nicht); damit konnte ein Server,
+  der den Schlüssel eines Mitglieds tauschte, sich beim nächsten Schlüsselwechsel einen Zugang
+  verschaffen. Die v1-Signatur bleibt daneben bestehen, damit ältere Apps und der Server weiter
+  prüfen können. Wer einen Zugang mit Bindung öffnet, prüft sie gegen die eigenen Schlüssel.
+  Server-Spalte `mitglied.zugang_bindung` (64 Byte oder NULL, Migration 009). Ein Server, der die
+  Bindung weglässt, kann nur das Vertrauen senken (dann zählt beim Wechsel nur «geprüft»).
+  Testvektoren: `zugang.bindung`, `wechsel.zugangBindung` (Dart und Node).
 - Tresorname: Umschlag mit `T`, aufgefüllt auf 64 Byte, AAD `tresorname|<tresorId>|<version>`.
 
 ## Gruppentresore (Etappe 2)
@@ -320,10 +337,11 @@ Neu sind nur die Ablage, das Umschlüsseln und die Regeln, wann die App wem vert
 - Der Server prüft die Signatur mit dem Schlüssel des hochladenden Kontos (Plausibilität) und die
   Rolle. Der Empfänger prüft beim Öffnen Signatur, Tresor-ID, Version und eigene Konto-ID.
 - Aussteller fremder Zugänge: Die App holt deren öffentliche Schlüssel und prüft die
-  Selbstsignatur. Einen Aussteller, den sie noch nicht kennt, nimmt sie erst nach dem Vergleich des
-  Prüfcodes an (danach «geprüft»; seit 12/2026, vorher still «gesehen» – solche bleiben gültig).
-  Ändert sich der Schlüssel später, bleibt der Tresor zu. In verwalteten Tresoren gilt immer die
-  Kette Admin → Dienst (unten).
+  Selbstsignatur. Einen Aussteller nimmt sie nur an, wenn sein Prüfcode verglichen ist
+  («geprüft») oder wenn er genau derjenige ist, von dem sie diesen Tresor schon einmal geöffnet
+  hat (Marke unten). «Gesehen» allein reicht seit 0.7.1 nicht mehr (N2): so gemerkte Schlüssel
+  stammten aus Vertrauen beim ersten Mal. Ändert sich der Schlüssel später, bleibt der Tresor zu.
+  In verwalteten Tresoren gilt nur der eingebaute Dienstschlüssel (unten).
 - Je Tresor merkt sich die App in der Ablage `tresore: {<tresorId>: {von, sign, v}}` (Aussteller,
   dessen Signaturschlüssel hex, höchste geöffnete Version). Eine kleinere Version oder bei gleicher
   Version ein anderer Aussteller/Schlüssel hält den Tresor zu; die Version sinkt nie (auch nicht
@@ -336,6 +354,15 @@ Neu sind nur die Ablage, das Umschlüsseln und die Regeln, wann die App wem vert
 - Die Version zählt der Server (`konto.ablage_version`); gespeichert wird mit `basisVersion`, bei
   einem Konflikt führt die App beide Stände zusammen (geprüft gewinnt, ein bekannter Schlüssel wird
   nie ersetzt).
+- **Lokaler Stand (N3, seit 0.7.1):** Jedes Gerät merkt sich die höchste gesehene Version und
+  SHA-256 des Umschlags (`<version>:<hex>`, Schlüssel `ablagestand|<kontoId>`) im sicheren
+  Speicher: Android flutter_secure_storage (Keystore), Computer Schlüsselbund/Secret Service,
+  Browser IndexedDB (`rosenweg-passwort`/`geraet`). Liefert der Server danach keine Ablage, eine
+  kleinere Version, bei gleicher Version einen anderen Umschlag oder einen unlesbaren, setzt die
+  App den Ablage-Alarm: Gruppentresore bleiben zu, sie speichert die Ablage nicht und pflegt keine
+  Gruppen (kein Freischalten, kein Wechsel). Nur ein ausdrückliches «Stand des Servers annehmen»
+  hebt das auf. Geteilte Telefone und Computer ohne Schlüsselbund halten den Stand nur im
+  Arbeitsspeicher; ein Gerät ohne Stand (erstes Gerät, neu installiert) erkennt nichts.
 
 ### Schlüsselwechsel
 
@@ -344,16 +371,22 @@ Neu sind nur die Ablage, das Umschlüsseln und die Regeln, wann die App wem vert
   `eintrag|<tresorId>|<eintragId>|<v>` entschlüsseln, den aufgefüllten Klartext unverändert mit
   `T'`, AAD `eintrag|<tresorId>|<eintragId>|<v+1>`, neu verschlüsseln (Felder neuerer Versionen
   bleiben so erhalten).
-- Neuer Tresorname mit `T'`, neue Zugänge mit Version `v + 1` für die aktiven Mitglieder, denen
-  die App vertraut: geprüft, oder ihr bisheriger Zugang (Version `v`) ist nachweislich signiert vom
-  eigenen Schlüssel, einem geprüften oder einem bekannten Mitglied mit Freischalt-Recht. Die
-  übrigen stehen in `ausgelassen` (Konto-IDs); der Server setzt sie auf «ausstehend» ohne Zugang.
+- Neuer Tresorname mit `T'`, neue Zugänge (Format 2) mit Version `v + 1` für die aktiven
+  Mitglieder, denen die App vertraut: geprüft, oder ihr bisheriger Zugang (Version `v`) trägt eine
+  Empfängerbindung über genau die Schlüssel, die der Server jetzt meldet, vom eigenen oder einem
+  geprüften Schlüssel (seit 0.7.1, N1; vorher genügte die v1-Signatur eines auch nur «gesehenen»
+  Mitglieds). Zugänge im alten Format zählen also nur bei geprüftem Schlüssel; diese Mitglieder
+  stehen in `ausgelassen` (Konto-IDs), der Server setzt sie auf «ausstehend» ohne Zugang, und
+  beim Freischalten bekommen sie einen Zugang im neuen Format.
 - Der Server übernimmt alles in einer Transaktion, nur wenn `basisVersion = v`, Zugänge und
   `ausgelassen` zusammen genau die aktiven Mitglieder abdecken (ohne Doppelte, nie das eigene
   Konto ausgelassen) und jeder Eintrag mit seiner aktuellen Version dabei ist. Danach weist er
   Schreiben mit Version `v` ab und löscht den Verlauf früherer Fassungen des Tresors.
 - Der Tresor-Dienst versiegelt beim Wechsel nur an Mitglieder, deren Schlüssel er in seiner
   Ablage gemerkt hat.
+- Verlauf (`eintrag_verlauf`, seit Migration 009, N6): 30 Tage alle Fassungen, dazu immer die
+  jüngste je anderem Schreiber (Konto, auf geteilten Telefonen Konto × Telefon in
+  `geaendert_ueber`); höchstens 200 je Eintrag, die ältesten zuerst, die jüngste je Schreiber nie.
 
 
 ## Verwaltete AD-Tresore (Tresor-Dienst)
@@ -389,40 +422,60 @@ höchstens `BESTAETIGUNG_FRISCH_S` (600 s) alt ist, und nie für das eigene Kont
 Betroffener). Die App prüft vor dem Signieren, dass die Schlüssel noch dieselben sind wie beim
 Vergleich vor der Anmeldung.
 
-### Kette, die die Apps prüfen
+### Eingebauter Dienstschlüssel (Apps, seit 0.7.1, N2)
 
-Ein Zugang mit Aussteller `art = 'dienst'` wird nur geöffnet, wenn
+Es gibt genau einen Tresor-Dienst. Die App hat seinen Schlüssel eingebaut
+(`app/lib/dienste/dienst_pin.dart`): als Vorgabe den Prüfcode
+`39069 24985 76392 83530 74797 40560` (BLAKE2b-240 über boxPk ‖ signPk, rund 100 Bit),
+beim Bauen überschreibbar mit `--dart-define=DIENST_SCHLUESSEL=pruefcode:<30 Ziffern>` oder
+`=<128 hex: boxPk ‖ signPk>`. Ein Zugang in einem verwalteten Tresor wird nur geöffnet, wenn
 
-1. das Dienst-Konto nicht ersetzt ist und seine Selbstsignatur stimmt,
-2. eine Bestätigung mit Zweck `dienstschluessel` vorliegt, die nicht widerrufen ist,
-3. der Schlüssel des bestätigenden Admins der App bekannt ist: das eigene Konto, ein Schlüssel aus
-   der Ablage (geprüft oder gesehen) oder – beim allerersten Mal – der vom Server gelieferte, den
-   die App dann als «gesehen» merkt (Vertrauen beim ersten Mal). Eine bekannte Konto-ID mit
-   anderem Schlüssel wird nie angenommen,
-4. die Signatur des Admins über die Dienstschlüssel stimmt.
+1. der Aussteller `art = 'dienst'` ist und seine Selbstsignatur stimmt,
+2. seine Schlüssel zum eingebauten passen,
+3. das Konto nicht ersetzt und die Bestätigung durch einen Admin (Zweck `dienstschluessel`)
+   gemeldet und nicht widerrufen ist. Diese Angaben kommen vom Server; sie sind ein
+   Betriebsschritt (der Dienst arbeitet erst nach der Bestätigung), kein Vertrauensanker.
 
-Dasselbe gilt, wenn ein neuer Dienstschlüssel in einem verwalteten Tresor auf Freischaltung
-wartet: Mitglieder schalten ihn nur frei, wenn die Kette stimmt (sonst gar nicht – Prüfcodes
-fragt die App in verwalteten Tresoren nicht).
+Die frühere Kette «Admin-Schlüssel (beim ersten Mal vom Server übernommen) → Signatur über den
+Dienst» gilt nicht mehr: Ein Server, der von Anfang an Admin und Dienst fälschte, kam damit durch,
+und der gefälschte Admin galt danach als «gesehen» auch für Gruppentresore. Ein Admin kann in der
+App nur einen Dienst bestätigen, dessen Schlüssel zum eingebauten passt. Ein neuer Dienstschlüssel
+(`einrichten --ersetzen`) braucht deshalb eine neue App-Version; bis dahin bleiben verwaltete
+Tresore in den Apps zu. Mitglieder schalten einen wartenden Dienst nur frei, wenn er der
+eingebaute ist.
 
 ### Was der Dienst prüft
 
-- **Admin-Schlüssel** (für Bestätigungen geänderter Schlüssel): Der Dienst merkt sich je Admin
-  (`sub` in einer Admin-Gruppe laut seinem eigenen authentik-Token) den Kontoschlüssel beim ersten
-  Sehen. Ein später anderer Schlüssel desselben Admins gilt nicht.
+- **Admin-Schlüssel** (für Bestätigungen geänderter Schlüssel, seit Migration 009/N4): Der Dienst
+  verankert je Admin (`sub` in einer Admin-Gruppe laut seinem eigenen authentik-Token) genau einen
+  Kontoschlüssel und überschreibt ihn nie. Verankert wird nur (a) beim allerersten Lauf ohne jeden
+  Anker der Admin, der den Dienst bestätigt hat (Prüfcode im Log), (b) ein neuer oder geänderter
+  Admin-Schlüssel, den ein **schon verankerter** anderer Admin bestätigt hat (Zweck
+  `kontoschluessel-bestaetigt`, Anfrage mit Grund `admin_neu` bzw. `admin_schluessel_geaendert`),
+  (c) am Dienst selbst: `tresor-dienst.js admin-verankern <konto|sub> [--ersetzen]` nach dem
+  Prüfcode-Vergleich. Bis dahin zählen Bestätigungen dieses Admins nicht.
 - **Schlüssel der Mitglieder:** Je `sub` merkt er sich den Kontoschlüssel, dem er Zugang gab.
   Einem Konto, das er noch nicht kennt (neues Mitglied, auch das erste eines neuen Tresors), oder
   einer bekannten Person mit anderem Schlüssel (Konto zurückgesetzt oder neues Konto mit gleichem
   `sub`) gibt er erst Zugang, wenn eine Bestätigung mit Zweck `kontoschluessel-bestaetigt`
   vorliegt: von einem Admin (laut authentik), der nicht die Person selbst ist, dessen Schlüssel er
-  schon vor der Anfrage kannte (oder der den Dienst selbst bestätigt hat), mit gültiger Signatur,
-  die er selbst prüft. Ohne Bestätigung fragt er eine an (Grund `neues_mitglied` bzw.
+  verankert hat, für genau die Schlüssel, um deren Bestätigung **er selbst** gebeten hat
+  (`anfragen` in seiner Ablage, nicht der Zeitstempel des Servers), mit gültiger Signatur, die er
+  selbst prüft. Ohne Bestätigung fragt er eine an (Grund `neues_mitglied` bzw.
   `schluessel_geaendert`). Ohne Rückfrage nur: derselbe Schlüssel wie bei der letzten Freigabe,
   oder der Admin, dessen Signatur über die Dienstschlüssel stimmt. Ein Konto, das in seiner Ablage
   unter einem anderen `sub` steht, nie.
-- **Ablage:** Beides liegt in seiner Ablage beim Server (Format wie oben, `v: 1`,
-  `{"freigegeben":{sub:{kontoId,box,sign}},"admins":{sub:{kontoId,box,sign,seit}}}`),
+- **Fremde Zugänge (N7):** Einen Zugang zu einem verwalteten Tresor, den nicht er selbst
+  ausgestellt hat (z. B. nach einem neuen Dienstschlüssel), nimmt er nur von einem Konto an, dem er
+  mit genau diesem Schlüssel schon Zugang gab (`freigegeben`), oder dessen Schlüssel ein
+  verankerter Admin auf seine eigene Anfrage bestätigt hat; sonst fragt er diese Bestätigung an.
+- **Ablage:** Alles liegt in seiner Ablage beim Server (Format wie oben, `v: 1`,
+  `{"freigegeben":{sub:{kontoId,box,sign}},"admins":{sub:{kontoId,box,sign,seit,quelle}},"anfragen":{kontoId:{box,sign,zeit,grund}}}`),
   verschlüsselt mit seinem Kontogeheimnis.
+- **Lokaler Stand (N5):** Version und SHA-256 des Umschlags der zuletzt gesehenen Ablage liegen
+  zusätzlich in `/daten/ablage-stand.json` (Volume). Leere, ältere oder bei gleicher Version
+  andere Ablage → Alarm im Log, der Dienst gibt keine Zugänge mehr (Healthcheck schlägt an), bis
+  `tresor-dienst.js ablage-annehmen` ausgeführt ist.
 
 ## Konto zurücksetzen (frische Anmeldung)
 

@@ -865,8 +865,8 @@ packages:
     dependency: "direct main"
     description:
       path: krypto
-      ref: "26656f7e4559d2b3db64fb6270b722724e5552fe"
-      resolved-ref: "26656f7e4559d2b3db64fb6270b722724e5552fe"
+      ref: "3caf1272da3db5d051f31505e22ea59519f6ff30"
+      resolved-ref: "3caf1272da3db5d051f31505e22ea59519f6ff30"
       url: "https://github.com/Rosenweg/rosenweg-passwort.git"
     source: git
     version: "0.1.0"

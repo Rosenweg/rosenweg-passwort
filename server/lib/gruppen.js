@@ -66,7 +66,17 @@ function zugangLesen(z, feld, { tresorId, version, signPublic }) {
   if (!P.signaturOk(signPublic, P.signText('tresorzugang', [tresorId, version, kontoId], versiegelt), signatur)) {
     throw new P.EingabeFehler(`${feld}.signatur`, 'signatur');
   }
-  return { kontoId, versiegelt, signatur };
+  return { kontoId, versiegelt, signatur, bindung: bindungLesen(z.bindung, `${feld}.bindung`) };
+}
+
+/**
+ * Empfängerbindung (Zugang Format 2, App 0.6.2, docs/krypto.md): optional, 64 Byte.
+ * Prüfen kann sie nur der Empfänger bzw. ein Mitglied mit dessen Schlüsseln; der
+ * Server speichert sie nur (ältere Apps schicken keine).
+ */
+function bindungLesen(b, feld) {
+  if (b === undefined || b === null) return null;
+  return P.bytes(b, feld, { genau: 64 });
 }
 
 /**
@@ -139,9 +149,9 @@ function einbinden(api, h) {
       [id, b.art, name, adGruppe, k.id]);
     if (!rowCount) return antwort(409, { fehler: 'id_vergeben' });
     await db.query(
-      `INSERT INTO mitglied (tresor_id, konto_id, rolle, status, quelle, zugang_versiegelt, zugang_signatur, zugang_von, schluessel_version)
-       VALUES ($1,$2,'verwalten','aktiv','manuell',$3,$4,$2,1)`,
-      [id, k.id, z.versiegelt, z.signatur]);
+      `INSERT INTO mitglied (tresor_id, konto_id, rolle, status, quelle, zugang_versiegelt, zugang_signatur, zugang_von, schluessel_version, zugang_bindung)
+       VALUES ($1,$2,'verwalten','aktiv','manuell',$3,$4,$2,1,$5)`,
+      [id, k.id, z.versiegelt, z.signatur, z.bindung]);
     await protokoll(db, k.id, 'tresor_angelegt', { tresor: id }, { art: b.art, adGruppe });
     return antwort(201, { id, abgleichen: b.art === 'ad' });
   }, abgleichAnstossen));
@@ -217,7 +227,11 @@ function einbinden(api, h) {
         // Zugang aktiver Mitglieder: Beim Schlüsselwechsel versiegelt die App nur an
         // Schlüssel, die sie geprüft hat oder deren bisheriger Zugang von einem ihr
         // vertrauten Schlüssel signiert ist (sie prüft die Signatur selbst).
-        zugang: m.status === 'aktiv' ? { versiegelt: b64(m.zugang_versiegelt), signatur: b64(m.zugang_signatur) } : null,
+        // bindung (Format 2) deckt auch die Schlüssel des Empfängers ab; ohne sie gilt der
+        // Zugang beim Schlüsselwechsel nicht als Nachweis (nur geprüfte Schlüssel).
+        zugang: m.status === 'aktiv'
+          ? { versiegelt: b64(m.zugang_versiegelt), signatur: b64(m.zugang_signatur), ...(m.zugang_bindung ? { bindung: b64(m.zugang_bindung) } : {}) }
+          : null,
       })),
     });
   }));
@@ -299,9 +313,9 @@ function einbinden(api, h) {
     for (const x of zugaenge) {
       const r = await db.query(
         `UPDATE mitglied SET status = 'aktiv', zugang_versiegelt = $3, zugang_signatur = $4, zugang_von = $5,
-                schluessel_version = $6, seit = now()
+                schluessel_version = $6, seit = now(), zugang_bindung = $7
           WHERE tresor_id = $1 AND konto_id = $2 AND status = 'ausstehend'`,
-        [z.tresor.id, x.kontoId, x.versiegelt, x.signatur, z.konto.id, version]);
+        [z.tresor.id, x.kontoId, x.versiegelt, x.signatur, z.konto.id, version, x.bindung]);
       if (!r.rowCount) {
         const e = new Error('nicht_ausstehend');
         e.antwort = antwort(409, { fehler: 'nicht_ausstehend', kontoId: x.kontoId });
@@ -362,19 +376,19 @@ function einbinden(api, h) {
     for (const e of eintraege) {
       await db.query(
         `UPDATE eintrag SET umschlag = $2, schluessel_version = $3, version = version + 1, aenderung = nextval('aenderung_seq'),
-                geaendert = now(), geaendert_von = $4 WHERE id = $1`,
+                geaendert = now(), geaendert_von = $4, geaendert_ueber = NULL WHERE id = $1`,
         [e.id, e.umschlag, neu, z.konto.id]);
     }
     for (const x of zugaenge) {
       await db.query(
-        `UPDATE mitglied SET zugang_versiegelt = $3, zugang_signatur = $4, zugang_von = $5, schluessel_version = $6
+        `UPDATE mitglied SET zugang_versiegelt = $3, zugang_signatur = $4, zugang_von = $5, schluessel_version = $6, zugang_bindung = $7
           WHERE tresor_id = $1 AND konto_id = $2`,
-        [t.id, x.kontoId, x.versiegelt, x.signatur, z.konto.id, neu]);
+        [t.id, x.kontoId, x.versiegelt, x.signatur, z.konto.id, neu, x.bindung]);
     }
     for (const id of ausgelassen) {
       await db.query(
         `UPDATE mitglied SET status = 'ausstehend', zugang_versiegelt = NULL, zugang_signatur = NULL, zugang_von = NULL,
-                schluessel_version = NULL WHERE tresor_id = $1 AND konto_id = $2`, [t.id, id]);
+                schluessel_version = NULL, zugang_bindung = NULL WHERE tresor_id = $1 AND konto_id = $2`, [t.id, id]);
       await protokoll(db, z.konto.id, 'zugang_ausgesetzt', { tresor: t.id }, { konto: id, version: neu, grund: 'nicht_geprueft' });
     }
     await anhaenge.wechselSchreiben(db, t.id, neueKoepfe, neu);
@@ -487,4 +501,4 @@ function einbinden(api, h) {
   }));
 }
 
-module.exports = { einbinden, mitgliedEntfernen, tresorSperren, aktiveVerwalter, RANG, ROLLEN };
+module.exports = { bindungLesen, einbinden, mitgliedEntfernen, tresorSperren, aktiveVerwalter, RANG, ROLLEN };

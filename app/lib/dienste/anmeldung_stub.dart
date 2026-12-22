@@ -14,7 +14,11 @@ Anmeldung erstellen(OidcEinstellungen e, {bool nurGespeichert = false}) {
   final kanal = GeraetKanal.android;
   if (kanal != null) {
     return AppAnmeldung(e,
-        rueckweg: KanalRueckweg(kanal, ruecksprung: e.appRuecksprung ?? AppAnmeldung.ruecksprung),
+        // T6 (Prüfung 12/2026): immer der geprüfte App-Link, unabhängig davon, was der
+        // Server meldet – sonst könnte ein böser Server die App auf das eigene
+        // Schema zurückstufen, das jede andere App auch anmelden kann. Das Schema
+        // bleibt im Manifest nur noch für ältere Anmeldungen registriert (nächster Schritt: entfernen).
+        rueckweg: KanalRueckweg(kanal, ruecksprung: OidcEinstellungen.appLink),
         ablage: SichereTokenAblage(),
         nurGespeichert: nurGespeichert);
   }

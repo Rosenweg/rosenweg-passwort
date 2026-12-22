@@ -4,6 +4,7 @@ import 'package:rosenweg_basis/rosenweg_basis.dart';
 
 import '../app_info.dart';
 import '../dienste/desktop_umgebung.dart';
+import '../dienste/anhaenge.dart';
 import '../dienste/gruppen.dart';
 import '../dienste/tresor_dienst.dart';
 import '../werkzeuge.dart';
@@ -49,6 +50,45 @@ class _TresorSeiteState extends State<TresorSeite> {
   void _oeffnenId(String id) {
     final z = d.eintraege().where((e) => e.id == id).firstOrNull;
     if (z != null) _oeffnen(z);
+  }
+
+  /// Ablage-Alarm (N3): den Stand des Servers nur nach ausdrücklicher Bestätigung annehmen.
+  Future<void> _ablageAnnehmen() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Stand des Servers annehmen?'),
+        content: const Text('Nur annehmen, wenn ein Admin weiss, warum die Liste beim Server leer oder älter ist '
+            '(z. B. Server aus einer Sicherung zurückgeholt). Danach musst du die Prüfcodes der anderen nochmals vergleichen.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
+          FilledButton(key: const Key('ablage-annehmen-ja'), onPressed: () => Navigator.pop(c, true), child: const Text('Annehmen')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await d.ablageAnnehmen();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _unlesbarLoeschen(AnhangUnlesbar u) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Unlesbaren Anhang löschen?'),
+        content: const Text('Der Anhang lässt sich nicht öffnen und wird endgültig gelöscht (auch aus dem Papierkorb).'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
+          FilledButton(key: const Key('anhang-unlesbar-ja'), onPressed: () => Navigator.pop(c, true), child: const Text('Löschen')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await d.unlesbarenAnhangLoeschen(u);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(TresorDienst.fehlerText(e))));
+    }
   }
 
   /// Zugang von einem Mitglied, dessen Schlüssel die App noch nicht kennt:
@@ -368,6 +408,18 @@ class _TresorSeiteState extends State<TresorSeite> {
             child: const Text('Liste ansehen'),
           ),
         )),
+      for (final u in d.anhaengeUnlesbar)
+        abstand(WarnKarte(
+          titel: 'Unlesbarer Anhang in «${u.tresorName}»',
+          text: 'Er müsste neu verschlüsselt werden, lässt sich aber nicht öffnen (beschädigt oder verändert). '
+              'Er zählt nicht als offen und wird nicht automatisch gelöscht.',
+          art: HinweisArt.warnung,
+          aktion: TextButton(
+            key: Key('anhang-unlesbar-loeschen-${u.anhangId}'),
+            onPressed: () => _unlesbarLoeschen(u),
+            child: const Text('Löschen'),
+          ),
+        )),
       if (d.umschluesselung case final u?)
         abstand(WarnKarte(
           art: u.fehler == null ? HinweisArt.info : HinweisArt.warnung,
@@ -394,6 +446,14 @@ class _TresorSeiteState extends State<TresorSeite> {
             : '$eigeneWarten Gruppentresore warten auf Freischaltung durch ein anderes Mitglied.')),
       if (warnung != null && a!.rolle.darfVerwalten) abstand(Hinweis(warnung, art: HinweisArt.warnung)),
       if (d.gruppenHinweis != null) abstand(Hinweis(d.gruppenHinweis!, art: HinweisArt.warnung)),
+      if (d.ablageAlarm != null)
+        abstand(WarnKarte(
+          art: HinweisArt.warnung,
+          symbol: Icons.gpp_maybe_outlined,
+          titel: 'Gruppentresore bleiben zu',
+          text: d.ablageAlarm!,
+          aktion: TextButton(key: const Key('ablage-annehmen'), onPressed: _ablageAnnehmen, child: const Text('Stand des Servers annehmen')),
+        )),
     ];
   }
 

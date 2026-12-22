@@ -18,7 +18,7 @@ const crypto = require('node:crypto');
 const P = require('./pruefen');
 const { transaktion } = require('./db');
 const { DIENST_SUB, AnmeldeFehler } = require('./auth');
-const { mitgliedEntfernen, tresorSperren } = require('./gruppen');
+const { mitgliedEntfernen, tresorSperren, bindungLesen } = require('./gruppen');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const DIENST_PFADE = [
@@ -214,16 +214,17 @@ function einbinden(api, h) {
     if (!P.signaturOk(d.sign_public, P.signText('tresorzugang', [t.id, 1, d.id], versiegelt), signatur)) {
       throw new P.EingabeFehler('zugang.signatur', 'signatur');
     }
+    const bindung = bindungLesen(req.body?.zugang?.bindung, 'zugang.bindung');
     await db.query('UPDATE tresor SET name_umschlag = $2 WHERE id = $1', [t.id, name]);
-    const werte = [t.id, d.id, versiegelt, signatur];
+    const werte = [t.id, d.id, versiegelt, signatur, bindung];
     if (m) {
       await db.query(
         `UPDATE mitglied SET status = 'aktiv', rolle = 'verwalten', zugang_versiegelt = $3, zugang_signatur = $4, zugang_von = $2,
-                schluessel_version = 1, seit = now() WHERE tresor_id = $1 AND konto_id = $2`, werte);
+                schluessel_version = 1, seit = now(), zugang_bindung = $5 WHERE tresor_id = $1 AND konto_id = $2`, werte);
     } else {
       await db.query(
-        `INSERT INTO mitglied (tresor_id, konto_id, rolle, status, quelle, zugang_versiegelt, zugang_signatur, zugang_von, schluessel_version)
-         VALUES ($1,$2,'verwalten','aktiv','dienst',$3,$4,$2,1)`, werte);
+        `INSERT INTO mitglied (tresor_id, konto_id, rolle, status, quelle, zugang_versiegelt, zugang_signatur, zugang_von, schluessel_version, zugang_bindung)
+         VALUES ($1,$2,'verwalten','aktiv','dienst',$3,$4,$2,1,$5)`, werte);
     }
     await protokoll(db, d.id, 'tresor_eingerichtet', { tresor: t.id }, { adGruppe: t.ad_gruppe });
     return antwort(200, { ok: true });
@@ -259,12 +260,13 @@ function einbinden(api, h) {
     if (!P.signaturOk(d.sign_public, P.signText('tresorzugang', [t.id, version, kontoId], versiegelt), signatur)) {
       throw new P.EingabeFehler('zugang.signatur', 'signatur');
     }
+    const bindung = bindungLesen(b.zugang.bindung, 'zugang.bindung');
     await db.query(
-      `INSERT INTO mitglied (tresor_id, konto_id, rolle, status, quelle, zugang_versiegelt, zugang_signatur, zugang_von, schluessel_version)
-       VALUES ($1,$2,'bearbeiten','aktiv','ad',$3,$4,$5,$6)
+      `INSERT INTO mitglied (tresor_id, konto_id, rolle, status, quelle, zugang_versiegelt, zugang_signatur, zugang_von, schluessel_version, zugang_bindung)
+       VALUES ($1,$2,'bearbeiten','aktiv','ad',$3,$4,$5,$6,$7)
        ON CONFLICT (tresor_id, konto_id) DO UPDATE SET status = 'aktiv', zugang_versiegelt = $3, zugang_signatur = $4,
-              zugang_von = $5, schluessel_version = $6, seit = now()`,
-      [t.id, kontoId, versiegelt, signatur, d.id, version]);
+              zugang_von = $5, schluessel_version = $6, seit = now(), zugang_bindung = $7`,
+      [t.id, kontoId, versiegelt, signatur, d.id, version, bindung]);
     await protokoll(db, d.id, 'automatisch_freigegeben', { tresor: t.id }, { konto: kontoId, version, grund });
     return antwort(200, { ok: true });
   }));

@@ -149,6 +149,7 @@ function einbinden(api, h) {
       const fehler = g.pin_fehler + 1;
       const gesperrt = fehler >= config.pinVersuche;
       await db.query('UPDATE geraet SET pin_fehler = $2, pin_gesperrt = CASE WHEN $3 THEN now() END WHERE id = $1', [g.id, fehler, gesperrt]);
+      if (gesperrt) await db.query('DELETE FROM geteilt_sitzung WHERE geraet_id = $1', [g.id]);
       await protokoll(db, k.id, gesperrt ? 'pin_gesperrt' : 'pin_falsch', { geraet: g.id }, { fehler, telefon: g.telefon_kennung });
       // Die Transaktion endet normal: der Zähler bleibt, auch bei 403/423.
       return gesperrt
@@ -157,7 +158,14 @@ function einbinden(api, h) {
     }
     await db.query('UPDATE geraet SET pin_fehler = 0, zuletzt_gesehen = now() WHERE id = $1', [g.id]);
     await protokoll(db, k.id, 'geteilt_entsperrt', { geraet: g.id }, { telefon: g.telefon_kennung });
-    return antwort(200, { serverHaelfte: b64(g.server_haelfte) });
+    // Sitzung nach dem PIN-Nachweis (N6): Nur damit darf das Token der Anlage Einträge
+    // schreiben. Gebunden an Gerät, Konto, Telefon und die Sitzung der Anlage.
+    const sitzung = crypto.randomBytes(32).toString('base64url');
+    await db.query("DELETE FROM geteilt_sitzung WHERE geraet_id = $1 AND (zuletzt < now() - interval '12 hours' OR erstellt < now() - interval '12 hours')", [g.id]);
+    await db.query(
+      'INSERT INTO geteilt_sitzung (token_hash, geraet_id, konto_id, telefon, anlage_sitzung) VALUES ($1,$2,$3,$4,$5)',
+      [sitzungHash(sitzung), g.id, k.id, g.telefon_kennung, req.nutzer.geteilt.sitzung || '']);
+    return antwort(200, { serverHaelfte: b64(g.server_haelfte), sitzung, sitzungSekunden: config.pinSitzungSekunden });
   }));
 
   // Nach zu vielen falschen PINs: frische authentik-Anmeldung setzt den Zähler zurück.
@@ -175,7 +183,36 @@ function einbinden(api, h) {
     return antwort(200, { ok: true, versuche: config.pinVersuche });
   }));
 
-  return { anmelden };
+  /**
+   * Gilt die Sitzung (Header x-pin-sitzung) für diese Anfrage des Tokens der Anlage?
+   * Gleiches Konto, Telefon und gleiche Sitzung der Anlage, nicht zu lange unbenutzt,
+   * höchstens 12 Stunden alt. Verlängert den Leerlauf. true = gültig.
+   */
+  async function sitzungPruefen(req) {
+    const t = req.get('x-pin-sitzung');
+    if (typeof t !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(t)) return false;
+    const { rowCount } = await pool.query(
+      `UPDATE geteilt_sitzung s SET zuletzt = now()
+         FROM konto k, geraet g
+        WHERE s.token_hash = $1 AND s.konto_id = k.id AND k.authentik_sub = $2 AND k.ersetzt_durch IS NULL
+          AND g.id = s.geraet_id AND g.konto_id = k.id AND g.pin_gesperrt IS NULL
+          AND s.telefon = $3 AND s.anlage_sitzung = $4
+          AND s.zuletzt > now() - make_interval(secs => $5) AND s.erstellt > now() - interval '12 hours'`,
+      [sitzungHash(t), req.nutzer.sub, req.nutzer.geteilt.telefon, req.nutzer.geteilt.sitzung || '', config.pinSitzungSekunden]);
+    return rowCount === 1;
+  }
+
+  return { anmelden, sitzungPruefen };
 }
 
-module.exports = { einbinden, geteiltNonce, pinLesen, geraetZusatz };
+const sitzungHash = (t) => crypto.createHash('sha256').update(String(t)).digest();
+
+/**
+ * Schreibende Anfragen eines Tokens der Anlage, die eine Sitzung nach dem
+ * PIN-Nachweis brauchen (N6): Einträge und Anhänge anlegen, ändern, in den
+ * Papierkorb und zurück (alles Schreibende unter /tresore/:t/eintraege bzw. /anhaenge).
+ */
+const MIT_SITZUNG = /^\/tresore\/[^/]+\/(eintraege|anhaenge)(\/|$)/;
+const brauchtSitzung = (methode, pfad) => methode !== 'GET' && MIT_SITZUNG.test(pfad);
+
+module.exports = { einbinden, geteiltNonce, pinLesen, geraetZusatz, brauchtSitzung };

@@ -5,9 +5,33 @@ import 'dart:js_interop_unsafe';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'ablage_stand.dart';
 import 'geraeteschluessel.dart';
 
 GeraeteSchluessel erstellen() => _WebGeraeteSchluessel();
+
+/// Lokaler Ablage-Stand (N3) in derselben IndexedDB wie die Konto-Hülle.
+AblageStandSpeicher? ablageStandSpeicher() {
+  final g = _WebGeraeteSchluessel();
+  return g.verfuegbar ? _WebAblageStand(g) : null;
+}
+
+class _WebAblageStand implements AblageStandSpeicher {
+  _WebAblageStand(this._g);
+  final _WebGeraeteSchluessel _g;
+
+  @override
+  Future<AblageStand?> lesen(String kontoId) async {
+    final r = await _g._mitAblage('readonly', (a) => a.callMethod<JSObject>('get'.toJS, AblageStandSpeicher.schluessel(kontoId).toJS));
+    if (r == null || r.isUndefinedOrNull || !r.isA<JSString>()) return null;
+    return AblageStand.aus((r as JSString).toDart);
+  }
+
+  @override
+  Future<void> schreiben(String kontoId, AblageStand stand) async {
+    await _g._mitAblage('readwrite', (a) => a.callMethod<JSObject>('put'.toJS, stand.text.toJS, AblageStandSpeicher.schluessel(kontoId).toJS));
+  }
+}
 
 const _datenbank = 'rosenweg-passwort';
 const _ablage = 'geraet';

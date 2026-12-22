@@ -29,6 +29,13 @@ class ViewKnoten(private val n: AssistStructure.ViewNode) : Knoten<AutofillId> {
     override val webDomain: String? get() = n.webDomain
     override val webScheme: String? get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) n.webScheme else null
     override val sichtbar: Boolean get() = n.visibility == View.VISIBLE
+    override val links: Int get() = n.left
+    override val oben: Int get() = n.top
+    override val breite: Int get() = n.width
+    override val hoehe: Int get() = n.height
+    override val scrollX: Int get() = n.scrollX
+    override val scrollY: Int get() = n.scrollY
+    override val deckkraft: Float get() = n.alpha
     override val ausgeschlossen: Boolean
         get() = n.importantForAutofill == View.IMPORTANT_FOR_AUTOFILL_NO ||
             n.importantForAutofill == View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS

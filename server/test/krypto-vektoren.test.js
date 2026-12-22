@@ -76,6 +76,10 @@ test('Tresorzugang: Signatur prüfen und Siegel öffnen', async () => {
   assert.ok(s.crypto_sign_verify_detached(h(z.signatur), h(z.signText), k.sign.publicKey));
   const inhalt = s.crypto_box_seal_open(h(z.versiegelt), k.box.publicKey, k.box.privateKey);
   assert.equal(hex(inhalt), z.inhalt);
+  // Format 2: Empfängerbindung ‖ box ‖ sign des Empfängers
+  assert.equal(hex(K.verbinden(K.zusatzdaten('tresorzugang2', [v.tresor.tresorId, v.tresor.version, v.konto.kontoId]),
+    k.box.publicKey, k.sign.publicKey, h(z.versiegelt))), z.bindungText);
+  assert.ok(s.crypto_sign_verify_detached(h(z.bindung), h(z.bindungText), k.sign.publicKey));
 });
 
 test('Etappe 2: Ablage der bekannten Schlüssel', async () => {
@@ -103,6 +107,7 @@ test('Etappe 2: Schlüsselwechsel (Eintrag umschlüsseln, Name, Zugang Version 2
   assert.equal(hex(name), w.nameUmschlag);
   assert.equal(hex(K.verbinden(K.zusatzdaten('tresorzugang', [t.tresorId, 2, v.konto.kontoId]), h(w.zugangVersiegelt))), w.zugangSignText);
   assert.ok(s.crypto_sign_verify_detached(h(w.zugangSignatur), h(w.zugangSignText), k.sign.publicKey));
+  assert.ok(s.crypto_sign_verify_detached(h(w.zugangBindung), h(w.zugangBindungText), k.sign.publicKey));
   assert.equal(hex(s.crypto_box_seal_open(h(w.zugangVersiegelt), k.box.publicKey, k.box.privateKey)), w.zugangInhalt);
 });
 
@@ -169,6 +174,15 @@ test('lib/krypto.js: Zugang, Name, Umschlüsseln, Ablage, Dienst-Bestätigung', 
   // eigener Zugang mit neuer Version und Rundreise
   const z = KR.zugangErstellen({ tresorId: t.tresorId, version: 2, schluessel: h(w.neuerSchluessel), fuer: o, von: k });
   assert.equal(hex(KR.zugangOeffnen({ ...z, tresorId: t.tresorId, version: 2, ich: k, meinKonto: v.konto.kontoId, signierer: o })), w.neuerSchluessel);
+  // Format 2: gemeinsamer Vektor mit der Dart-Schicht, Bindung an die Empfängerschlüssel
+  assert.equal(hex(KR.zugangBindungText(t.tresorId, 1, v.konto.kontoId, o.box, o.sign, h(v.zugang.versiegelt))), v.zugang.bindungText);
+  const zv = { versiegelt: h(v.zugang.versiegelt), bindung: h(v.zugang.bindung), tresorId: t.tresorId, version: 1 };
+  assert.ok(KR.zugangBindungPruefen({ ...zv, empfaenger: o, signierer: o }));
+  const fremd = KR.oeffentlich(KR.kontoschluesselAus(h(v.dienst.geheimnis)), v.konto.kontoId);
+  assert.ok(!KR.zugangBindungPruefen({ ...zv, empfaenger: fremd, signierer: o }), 'andere Empfängerschlüssel');
+  assert.ok(KR.zugangBindungPruefen({ ...z, tresorId: t.tresorId, version: 2, empfaenger: o, signierer: o }));
+  assert.equal(hex(KR.zugangOeffnen({ ...zv, signatur: h(v.zugang.signatur), ich: k, meinKonto: v.konto.kontoId, signierer: o })), t.schluessel);
+  assert.throws(() => KR.zugangOeffnen({ ...zv, bindung: Buffer.alloc(64), signatur: h(v.zugang.signatur), ich: k, meinKonto: v.konto.kontoId, signierer: o }), /Empfängerbindung/);
   const a = v.ablage;
   assert.equal(hex(KR.ablageSchluessel(k)), a.schluessel);
   assert.equal(JSON.stringify(KR.ablageEntschluesseln(k, v.konto.kontoId, 1, h(a.umschlag))), a.klartext);

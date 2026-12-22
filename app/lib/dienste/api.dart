@@ -32,6 +32,41 @@ class PasswortApi {
   final Future<String?> Function() token;
   final http.Client _http;
 
+  /// Geteiltes Telefon (N6): Sitzung aus dem PIN-Nachweis. Schreibzugriffe mit
+  /// dem Anlage-Token nimmt der Server nur damit an (Header `x-pin-sitzung`).
+  String? _pinSitzung;
+  Future<String?> Function()? _sitzungErneuern;
+
+  /// Sitzung setzen bzw. mit null löschen. [erneuern] holt eine neue, wenn der
+  /// Server `pin_sitzung` meldet (abgelaufen); dann wird einmal wiederholt.
+  void pinSitzungSetzen(String? sitzung, {Future<String?> Function()? erneuern}) {
+    _pinSitzung = sitzung;
+    _sitzungErneuern = sitzung == null ? null : erneuern;
+  }
+
+  Future<http.Response> _senden(http.Request Function() bauen) async {
+    for (var versuch = 0;; versuch++) {
+      final req = bauen();
+      final sitzung = _pinSitzung;
+      if (sitzung != null) req.headers['x-pin-sitzung'] = sitzung;
+      late http.Response r;
+      try {
+        r = await http.Response.fromStream(await _http.send(req));
+      } catch (e) {
+        throw ServerWeg(e);
+      }
+      final erneuern = _sitzungErneuern;
+      if (r.statusCode == 403 && versuch == 0 && erneuern != null && r.body.contains('"pin_sitzung"')) {
+        final neu = await erneuern();
+        if (neu != null) {
+          _pinSitzung = neu;
+          continue;
+        }
+      }
+      return r;
+    }
+  }
+
   static Future<Map<String, dynamic>> konfiguration(String basis, {http.Client? client}) async {
     final r = await (client ?? http.Client()).get(Uri.parse('$basis/konfiguration'));
     if (r.statusCode != 200) throw AntwortFehler(r.statusCode, const {});
@@ -41,17 +76,14 @@ class PasswortApi {
   Future<Map<String, dynamic>> _anfrage(String methode, String pfad, [Map<String, Object?>? body]) async {
     final t = await token();
     if (t == null) throw AnmeldungAbgelaufen();
-    final req = http.Request(methode, Uri.parse('$basis$pfad'))..headers['authorization'] = 'Bearer $t';
-    if (body != null) {
-      req.headers['content-type'] = 'application/json';
-      req.body = jsonEncode(body);
-    }
-    late http.Response r;
-    try {
-      r = await http.Response.fromStream(await _http.send(req));
-    } catch (e) {
-      throw ServerWeg(e);
-    }
+    final r = await _senden(() {
+      final req = http.Request(methode, Uri.parse('$basis$pfad'))..headers['authorization'] = 'Bearer $t';
+      if (body != null) {
+        req.headers['content-type'] = 'application/json';
+        req.body = jsonEncode(body);
+      }
+      return req;
+    });
     if (r.statusCode == 401) throw AnmeldungAbgelaufen();
     final j = r.body.isEmpty ? <String, dynamic>{} : jsonDecode(r.body) as Map<String, dynamic>;
     if (r.statusCode >= 400) throw AntwortFehler(r.statusCode, j);
@@ -62,17 +94,14 @@ class PasswortApi {
   Future<Uint8List> _roh(String methode, String pfad, [Uint8List? body]) async {
     final t = await token();
     if (t == null) throw AnmeldungAbgelaufen();
-    final req = http.Request(methode, Uri.parse('$basis$pfad'))..headers['authorization'] = 'Bearer $t';
-    if (body != null) {
-      req.headers['content-type'] = 'application/octet-stream';
-      req.bodyBytes = body;
-    }
-    late http.Response r;
-    try {
-      r = await http.Response.fromStream(await _http.send(req));
-    } catch (e) {
-      throw ServerWeg(e);
-    }
+    final r = await _senden(() {
+      final req = http.Request(methode, Uri.parse('$basis$pfad'))..headers['authorization'] = 'Bearer $t';
+      if (body != null) {
+        req.headers['content-type'] = 'application/octet-stream';
+        req.bodyBytes = body;
+      }
+      return req;
+    });
     if (r.statusCode == 401) throw AnmeldungAbgelaufen();
     if (r.statusCode >= 400) {
       Map<String, dynamic> j;
@@ -199,7 +228,8 @@ class PasswortApi {
 
   // ───── Geteilte Telefone (Etappe 3e) ─────
 
-  /// Serverhälfte gegen den PIN-Nachweis. 403 `pin_falsch` (mit `rest`), 423 `pin_gesperrt`.
+  /// Serverhälfte (und Schreib-Sitzung `sitzung`, N6) gegen den PIN-Nachweis.
+  /// 403 `pin_falsch` (mit `rest`), 423 `pin_gesperrt`.
   Future<Map<String, dynamic>> pinEntsperren(String geraetId, String nachweis) =>
       _anfrage('POST', '/geraete/$geraetId/pin', {'nachweis': nachweis});
 

@@ -783,6 +783,83 @@ Prüfen:
 6. Passwort-Gesundheit in einem verwalteten AD-Tresor mit Passwort und
    Einmalcode: Hinweis «Code und Passwort im selben Tresor».
 
+## 18. Nachprüfung 12/2026 (App 0.7.1, Migration 009)
+
+Behebt die Funde der Nachprüfung (`docs/sicherheit.md`, Abschnitt «Nachprüfung 12/2026»).
+Reihenfolge: **Voraussetzungen → Server → Tresor-Dienst → App.**
+
+**Voraussetzungen (vor der App):**
+
+- **App-Link in authentik (T6):** Die App 0.7.1 meldet sich auf Android **immer** über
+  `https://passwort.rosenweg4303.ch/app-anmeldung` zurück, egal was der Server meldet. Diese
+  Redirect-URI muss beim Provider «Passwort» in authentik (CT 114) eingetragen sein (Abschnitt 16,
+  Punkt 4) – sonst schlägt die Anmeldung auf Android fehl. Prüfen: `adb shell pm get-app-links
+  ch.rosenweg4303.passwort` zeigt `verified`. `OIDC_APP_RUECKSPRUNG` beim Server wird dafür nicht
+  mehr gebraucht, schadet aber nicht.
+- **Dienstschlüssel in der App (N2):** Die App hat den Prüfcode des Tresor-Dienstes eingebaut
+  (`39069 24985 76392 83530 74797 40560`, `app/lib/dienste/dienst_pin.dart`). Auf CT 153
+  vergleichen: `docker compose run --rm tresor-dienst node tresor-dienst.js pruefcode` muss genau
+  diesen Code zeigen. Die Ausgabe enthält auch den vollen öffentlichen Schlüssel (hex); soll die
+  App den vollen Schlüssel statt des Prüfcodes prüfen, beim Bauen
+  `--dart-define=DIENST_SCHLUESSEL=<hex>` setzen (bzw. die Vorgabe in `dienst_pin.dart` ersetzen).
+  **Ein neuer Dienstschlüssel (`einrichten --ersetzen`) braucht ab jetzt eine neue App-Version**
+  mit dem neuen Code; bis sie verteilt ist, bleiben verwaltete Tresore in den Apps zu.
+
+**1. Server** wie unter «Update» ausrollen. Die Migration `009_sicherheit_2.sql` läuft beim
+Start: Spalte `mitglied.zugang_bindung` (Empfängerbindung, N1), `geaendert_ueber` an Einträgen und
+Verlauf (N6), Tabelle `geteilt_sitzung` (PIN-Sitzungen, N6). Neue Einstellung (optional):
+`PIN_SITZUNG_S` (Vorgabe 1800, Leerlauf einer PIN-Sitzung; höchstens 12 h gilt fest).
+
+Was mit **älteren Apps** passiert, solange der Server neu ist:
+
+| App | Verhalten |
+|---|---|
+| bis 0.7.0 auf eigenen Geräten | läuft weiter. Ihre Zugänge haben keine Empfängerbindung (der Server speichert dann NULL); neue Apps lassen solche Mitglieder beim nächsten Schlüsselwechsel aus, wenn ihr Schlüssel nicht geprüft ist – sie warten dann auf Freischaltung mit Prüfcode |
+| bis 0.7.0 auf **geteilten Telefonen** | lesen geht, **Schreiben nicht mehr** (Einträge, Anhänge, Papierkorb → 403 `pin_sitzung`), weil die alte App keine PIN-Sitzung mitschickt. Darum die App auf den geteilten Telefonen gleich nach dem Server aktualisieren (Katalog) |
+| 0.7.1 mit altem Server | geht; ohne Sitzung im PIN-Ergebnis schickt sie keinen Header, Bindungen ignoriert der alte Server (dann gilt beim Wechsel nur «geprüft») |
+
+**2. Tresor-Dienst** (CT 153) mit demselben Image neu starten. Neu:
+
+- Lokaler Ablage-Stand in `/opt/tresor-dienst/daten/ablage-stand.json` (Volume `./daten:/daten`,
+  wie der Schlüssel; **mitsichern**). Beim ersten Lauf legt er ihn an. Liefert der Server später
+  eine leere, ältere oder andere Ablage, steht im Log «Tresor-Dienst: ALARM – der Server liefert … Ablage», der Dienst gibt keine
+  Zugänge mehr und der Healthcheck wird rot. Dann: klären, warum (Datenbank aus einer Sicherung
+  zurückgeholt? Angriff?). Nur wenn erklärt:
+  `docker compose run --rm tresor-dienst node tresor-dienst.js ablage-annehmen`, danach neu starten.
+- Admin-Schlüssel werden verankert und nie mehr überschrieben (N4). Gleich nach dem Ausrollen
+  prüfen: `docker compose run --rm tresor-dienst node tresor-dienst.js admins` listet die
+  verankerten Admins mit Prüfcode. Jeden Prüfcode mit «Mein Prüfcode» in der App dieses Admins
+  vergleichen. Stimmt einer nicht: Dienst anhalten und melden (die Anker aus der alten Ablage
+  stammen evtl. vom Server).
+- Neuer Admin oder Admin mit neuem Schlüssel (Konto zurückgesetzt): Der Dienst fragt eine
+  Bestätigung an (Grund «Admin neu» / «Admin-Schlüssel geändert»); ein **anderer**, schon
+  verankerter Admin bestätigt sie in der App. Gibt es keinen anderen: am Dienst nach
+  Prüfcode-Vergleich `node tresor-dienst.js admin-verankern <konto-id|sub>` (bei geändertem
+  Schlüssel zusätzlich `--ersetzen`).
+- Offene Bestätigungen, um die der Dienst nicht selbst gebeten hat (vor dem Update gestellt),
+  fragt er einmal neu an; Admins sehen sie dann nochmals.
+
+**3. App 0.7.1** verteilen (Katalog zuerst für die geteilten Telefone, dann Desktop-Pakete, Web
+kommt mit dem Server). Hinweise für die Leute:
+
+- Wer beim nächsten Schlüsselwechsel ausgelassen wird, wartet auf Freischaltung mit Prüfcode –
+  einmalig, danach haben die Zugänge die neue Bindung.
+- Gruppentresore, deren Aussteller nur «gesehen» war, fragen einmal nach dem Prüfcode.
+- Meldet die App «Gruppentresore bleiben zu» (Ablage beim Server leer/älter), **nicht** gleich
+  annehmen, sondern einem Admin melden. Annehmen nur, wenn der Grund klar ist (z. B. Datenbank aus
+  einer Sicherung zurückgeholt).
+
+**4. Anlage (T5, empfohlen, ausserhalb dieses Repos):**
+
+- Die Anlage (CT 220) sollte im Token für den Passwort-Server zusätzlich den Claim `sub` (authentik-uid
+  der Person) senden. Der Server prüft dann `sub` **und** E-Mail; ohne `sub` gilt weiter die E-Mail.
+- In authentik das Ändern der eigenen E-Mail für Nutzer abschalten (Benutzer-Einstellungen /
+  Flow «default-user-settings»), solange die Anlage kein `sub` sendet.
+
+**Zurückrollen:** Server und Dienst können auf den vorherigen Stand zurück (die neuen Spalten
+stören den alten Code nicht). Danach fehlen Sitzungspflicht, Bindungen und Admin-Anker-Schutz
+wieder. Die App 0.7.1 bleibt mit dem alten Server lauffähig.
+
 ## Update / Zurückrollen
 
 ```bash
