@@ -1548,6 +1548,7 @@ class TresorDienst extends ChangeNotifier {
     _konto = null;
     _freigabeKonto?.vernichten();
     _freigabeKonto = null;
+    _angenommen.clear();
     for (final t in _schluessel.values) {
       t.vernichten();
     }
@@ -1748,6 +1749,7 @@ class TresorDienst extends ChangeNotifier {
           _schluessel.remove(t.id)?.vernichten();
           _schluessel[t.id] = schl;
           if (bekannte.markeSetzen(t.id, TresorMarke(von: von, sign: hex(signierer.sign), version: version))) markeGeaendert = true;
+          _angenommen.remove(t.id); // gilt nur bis zum Öffnen, danach zählt die Marke
         }
         behalten.add(t.id);
         // Ein unlesbarer Name (z. B. vom Server überschrieben) hält den Tresor nicht zu.
@@ -1901,6 +1903,7 @@ class TresorDienst extends ChangeNotifier {
     final roh = u == null ? null : ausB64(u);
     _ablageVersion = version;
     bekannte = BekannteSchluessel();
+    _angenommen.clear();
     ablageAlarm = null;
     AblageStand? lokal;
     try {

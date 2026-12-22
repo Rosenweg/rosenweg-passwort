@@ -656,6 +656,30 @@ jetzt TLS mit fester Adresse. Ein Info-Log brächte nur Rauschen.
 **Was jetzt am Dienst anfällt:** nichts Neues beim normalen Zurücksetzen. `pin_zurueck` heisst immer:
 Der Server liefert ein Konto, das die Person schon ersetzt hat – Rücksicherung oder Angriff klären.
 
+## Achte Prüfung 12/2026 (App 0.9.0, Server mit Migration 014)
+
+Eine achte, breite Prüfung von `main` (c16492b) fand vor allem, dass in Gruppentresoren ohne
+Tresor-Dienst **der Server bestimmte, wer automatisch Zugang bekommt** (G1, G2): Die App schaltete
+jede Person frei, die der Server als wartend meldete, sobald ihr Schlüssel irgendwo geprüft war,
+und nahm eine neue Schlüsselversion von jedem geprüften Aussteller an – auch von einem entfernten
+Mitglied. Neu gilt:
+
+> Wer einen Gruppentresor ohne Dienst öffnen darf, sagen nur signierte Daten von Personen, denen
+> die App **in genau diesem Tresor** vertraut (eigenes Konto, gemerkter Aussteller, Kette über
+> Empfängerbindungen). Ein geprüfter Schlüssel sagt nur, wem er gehört. Wen man selbst entfernt
+> hat, kommt ohne neue Einladung nie zurück.
+
+Die PoCs sind als Regressionstests im Repo (`app/test/pruefung8_test.dart`,
+`server/test/pruefung8-gruppen.test.js`, F1 in `app/test/konto_test.dart`), Erwartung umgedreht.
+
+| Fund | Schwere | Was ging | Stand | Was bleibt |
+|---|---|---|---|---|
+| G1 | hoch | `wartendePruefen` schaltete jede vom Server als wartend gemeldete Person mit geprüftem Schlüssel automatisch frei. Der Server trug so ein entferntes Mitglied wieder ein (G1a) oder setzte eine Person aus «Allgemein» in «Vorstand» (G1b); ein Prüfcode-Vergleich in einem Tresor schaltete dieselbe Person zudem in allen anderen frei, in denen sie (angeblich) wartete | **behoben**: signierte Einladung beim Hinzufügen (`docs/krypto.md`, Migration 014). Automatisch nur mit geprüftem Schlüssel **und** gültiger Einladung eines Verwalters, dem die App im Tresor vertraut; sonst Prüfcode-Frage mit Warnung «niemand hat eingeladen». Ein Vergleich schaltet in anderen Tresoren nur dort frei, wo eine gültige Einladung liegt. Selbst entfernte Konten (Konto-ID oder Schlüssel, in der Ablage) nie wieder – nicht automatisch, nicht von Hand, nicht beim Schlüsselwechsel –, ausser mit einer Einladung, die nach dem Entfernen ausgestellt wurde | Wer von Hand freischaltet, ohne zu fragen, ob die Person in den Tresor gehört, gibt Zugang (Dialog warnt). Die Rolle des Einladenden («Verwalten») meldet der Server; ein Mitglied, dem die App im Tresor vertraut, kann mit dem Server als Verwalter auftreten – es kennt den Tresorschlüssel aber ohnehin. Von **anderen** entfernte Mitglieder mit bei mir geprüftem Schlüssel kann der Server beim Schlüsselwechsel weiter als aktiv melden (die App kennt nur die eigenen Entfernten) |
+| G2 | hoch | `_ausstellerPruefen` nahm eine höhere Schlüsselversion von jedem geprüften Aussteller an. Ein entferntes, geprüftes Mitglied stellte mit dem Server eine eigene Version aus und las danach alles Neue | **behoben**: höhere Version nur vom selben Aussteller wie die Marke oder von jemandem, dessen Zugang zur gemerkten Version eine Empfängerbindung eines dort vertrauten Ausstellers trägt (Server behält den Zugang zur Vorversion, `zugangVorher`). Selbst Entfernte nie. Sonst «wartet auf Prüfung»; der Vergleich gilt dann nur für diesen Tresor und diese Version. Beim Schlüsselwechsel zählen Empfängerbindungen nur noch von im Tresor vertrauten Ausstellern (vorher: jeder geprüfte) | Wer mehrere Wechsel verpasst hat (Marke älter als die Vorversion), wird einmal gefragt. Wechsel, die vor dem Update liefen, haben keinen gespeicherten Zugang zur Vorversion (einmal Prüfcode) |
+| F1 | mittel | Nach einer Geräte-Freigabe entsperrte das neue Gerät sofort. Ein Server, der dem neuen Gerät ein eigenes Konto unterschob und selbst «freigab», fiel nur über den 6-stelligen Code auf, den man mit einem Gerät vergleichen sollte, auf dem gar keine Anfrage erschien | **behoben**: Beide Geräte zeigen danach den Prüfcode des Kontos (30 Ziffern); das neue Gerät bleibt gesperrt und schreibt nichts (kein Geräteschlüssel, keine Einträge), bis «stimmt überein» bestätigt ist | Wer blind bestätigt, übernimmt das falsche Konto (Hinweis im Dialog) |
+
+<!-- ACHTE-PRUEFUNG-TEIL-B -->
+
 ## Anhänge und Einmalcode beim Ausfüllen (Etappe 4b)
 
 **Anhänge** sind Ende-zu-Ende verschlüsselt wie die Einträge (Format in

@@ -76,7 +76,10 @@ void main() {
       b.merken(k, a, geprueft: false);
       expect(freischaltungFuer(k, b, mitglied(a)), Freischaltung.bestaetigen, reason: 'nur gesehen reicht nicht');
       b.merken(k, a, geprueft: true);
-      expect(freischaltungFuer(k, b, mitglied(a)), Freischaltung.automatisch);
+      expect(freischaltungFuer(k, b, mitglied(a)), Freischaltung.bestaetigen, reason: 'achte Prüfung: ohne Einladung nicht automatisch');
+      expect(freischaltungFuer(k, b, mitglied(a), eingeladen: true, einladungZeit: 5), Freischaltung.automatisch);
+      expect(freischaltungFuer(k, b, mitglied(a), eingeladen: true, einladungZeit: 5, entferntSeit: 5), Freischaltung.entfernt);
+      expect(freischaltungFuer(k, b, mitglied(a), eingeladen: true, einladungZeit: 6, entferntSeit: 5), Freischaltung.automatisch);
       final neu = neuePerson();
       expect(freischaltungFuer(k, b, mitglied(neu, ersetzt: a.kontoId)), Freischaltung.warnungNeuerSchluessel);
       expect(freischaltungFuer(k, b, mitglied(neu, ersetzt: k.neueId())), Freischaltung.bestaetigen);
