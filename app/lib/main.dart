@@ -37,7 +37,9 @@ Future<TresorDienst> _dienstBauen(GeraetKanal? kanal, {bool nurAutofill = false,
   final sodium = await sodiumLaden();
   final krypto = Krypto(sodium);
   final konf = await PasswortApi.konfiguration(basis);
-  final oidc = OidcEinstellungen.fromJson(konf['oidc'] as Map<String, dynamic>);
+  // Issuer und Client fest in der App (T6-Nachtrag), nicht aus der Server-Konfiguration.
+  // Die Web-Oberfläche kommt ohnehin vom Server (vertraut ihm); dort weiter dessen Angaben.
+  final oidc = kIsWeb ? OidcEinstellungen.fromJson(konf['oidc'] as Map<String, dynamic>) : OidcEinstellungen.eingebaut;
   // Geteiltes Rosenweg-Telefon (Rosenweg Gerät installiert, wie rosenweg_basis es erkennt):
   // angemeldet über Rosenweg Gerät, entsperrt mit der persönlichen PIN (Etappe 3e).
   final geteilt = kanal != null && await RosenwegPlattform.geraetDa()

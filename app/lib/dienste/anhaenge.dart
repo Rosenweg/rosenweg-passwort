@@ -5,12 +5,20 @@
 // Je Anhang ein eigener zufälliger Dateischlüssel F. Zwei Umschläge (Format 1,
 // XChaCha20-Poly1305 aus libsodium, docs/krypto.md «Anhänge»):
 //
-//   kopf   = Umschlag(T, pad(JSON {v, schluessel: F, name, typ, groesse}, 256),
+//   kopf   = Umschlag(T, pad(JSON {v, schluessel: F, name, typ, groesse, kv, inhalt}, 256),
 //                     AAD 'anhang|<tresorId>|<eintragId>|<anhangId>|<version>')
 //   inhalt = Umschlag(F, pad(Datei, 4096), AAD 'anhang-datei|<tresorId>|<eintragId>|<anhangId>')
 //
+// Kopf v2 (dritte Prüfung 12/2026, A1): «inhalt» ist BLAKE2b-256 des
+// Inhalt-Umschlags; so passt nur genau diese Datei zum Kopf (wer F kennt, etwa
+// ein entferntes Mitglied, kann den Inhalt nicht mehr tauschen). «kv» ist die
+// Schlüsselversion beim Erstellen. Köpfe v1 (ohne «inhalt») öffnen weiter.
+//
 // Beim Schlüsselwechsel des Tresors wird nur der Kopf neu verschlüsselt; die
-// Datei bleibt, wie sie ist. Der Server sieht IDs und die aufgerundete Grösse.
+// Datei bleibt, wie sie ist. Mit Entfernten bekommt der Kopf dabei
+// «ersetzen: true»: Jedes Gerät mit Schreibrecht verschlüsselt ihn dann neu
+// (neuer F), egal was der Server meldet. Der Server sieht IDs und die
+// aufgerundete Grösse.
 //
 // Wie bei den geteilten Telefonen liegt die Schicht in der App, nicht in
 // krypto/ (dort ist das Paket auf einen Stand gepinnt); sie benutzt nur dessen
@@ -80,6 +88,8 @@ class AnhangKopf {
     this.kaputt = false,
     this.geloescht,
     this.neuVerschluesseln = false,
+    this.inhaltHash,
+    this.ersetzen = false,
   });
 
   /// Kopf liess sich nicht öffnen (falscher Schlüssel, verändert): nur löschen möglich.
@@ -104,8 +114,15 @@ class AnhangKopf {
   /// Im Papierkorb seit (null = nicht gelöscht); ändert sich mit Löschen und Zurückholen.
   DateTime? geloescht;
 
-  /// Ein entferntes Mitglied kannte den Dateischlüssel: neu verschlüsseln empfohlen.
+  /// Ein entferntes Mitglied kannte den Dateischlüssel: neu verschlüsseln empfohlen
+  /// (Markierung des Servers oder «ersetzen» im Kopf).
   final bool neuVerschluesseln;
+
+  /// BLAKE2b-256 des Inhalt-Umschlags (Kopf v2); null bei alten Köpfen.
+  final Uint8List? inhaltHash;
+
+  /// Im Kopf selbst vermerkt (Schlüsselwechsel mit Entfernten): neu verschlüsseln.
+  final bool ersetzen;
 
   bool get bild => typ.startsWith('image/') && typ != 'image/svg+xml';
 
@@ -131,15 +148,21 @@ class AnhangKrypto {
   static Uint8List inhaltAad(String tresorId, String eintragId, String anhangId) =>
       Krypto.zusatzdaten('anhang-datei', [tresorId, eintragId, anhangId]);
 
-  /// Datei verschlüsseln: eigener Dateischlüssel, Kopf mit dem Tresorschlüssel [t].
+  /// BLAKE2b-256 des Inhalt-Umschlags (Kopf v2).
+  Uint8List inhaltHash(Uint8List inhalt) => _s.crypto.genericHash(message: inhalt, outLen: 32);
+
+  /// Datei verschlüsseln: eigener Dateischlüssel, Kopf (v2, mit Hash des Inhalts) mit dem Tresorschlüssel [t].
   AnhangNeu erstellen(Tresorschluessel t, String eintragId, String anhangId, {required String name, required String typ, required Uint8List datei}) {
     final f = k.zufall(32);
     final fKey = SecureKey.fromList(_s, f);
     try {
-      final daten = {'v': 1, 'schluessel': base64.encode(f), 'name': name, 'typ': typ, 'groesse': datei.length};
-      // Erst den Kopf (Nonce 1), dann den Inhalt (Nonce 2): Reihenfolge wie im Testvektor.
-      final kopf = k.verschluesseln(t.schluessel, _s.pad(utf8Bytes(jsonEncode(daten)), anhangKopfBlock), kopfAad(t.tresorId, eintragId, anhangId, t.version));
+      // Erst den Inhalt (sein Hash steht im Kopf), dann den Kopf.
       final inhalt = k.verschluesseln(fKey, _s.pad(datei, anhangBlock), inhaltAad(t.tresorId, eintragId, anhangId));
+      final daten = {
+        'v': 2, 'schluessel': base64.encode(f), 'name': name, 'typ': typ, 'groesse': datei.length,
+        'kv': t.version, 'inhalt': base64.encode(inhaltHash(inhalt)),
+      };
+      final kopf = k.verschluesseln(t.schluessel, _s.pad(utf8Bytes(jsonEncode(daten)), anhangKopfBlock), kopfAad(t.tresorId, eintragId, anhangId, t.version));
       return AnhangNeu(anhangId, kopf, inhalt);
     } finally {
       fKey.dispose();
@@ -163,6 +186,13 @@ class AnhangKrypto {
     final s = j['schluessel'];
     final f = s is String ? base64.decode(s) : Uint8List(0);
     if (f.length != 32) throw KryptoFehler('Anhang: Dateischlüssel ungültig');
+    final h = j['inhalt'];
+    Uint8List? hash;
+    if (h != null) {
+      hash = h is String ? base64.decode(h) : Uint8List(0);
+      if (hash.length != 32) throw KryptoFehler('Anhang: Inhalt-Hash ungültig');
+    }
+    final ersetzen = j['ersetzen'] == true;
     return AnhangKopf(
       id: a.id,
       eintragId: a.eintragId,
@@ -173,12 +203,16 @@ class AnhangKrypto {
       erstellt: a.erstellt,
       chiffrat: a.groesse,
       geloescht: a.geloescht,
-      neuVerschluesseln: a.neuVerschluesseln,
+      neuVerschluesseln: a.neuVerschluesseln || ersetzen,
+      inhaltHash: hash,
+      ersetzen: ersetzen,
     );
   }
 
-  /// Datei entschlüsseln.
+  /// Datei entschlüsseln. Kopf v2: Der Inhalt muss genau zum Hash im Kopf passen (A1).
   Uint8List inhaltOeffnen(String tresorId, AnhangKopf kopf, Uint8List inhalt) {
+    final h = kopf.inhaltHash;
+    if (h != null && !_gleich(inhaltHash(inhalt), h)) throw KryptoFehler('Anhang: Inhalt passt nicht zum Kopf');
     final fKey = SecureKey.fromList(_s, kopf.schluessel);
     try {
       return _ungepolstert(k.entschluesseln(fKey, inhalt, inhaltAad(tresorId, kopf.eintragId, kopf.id)), anhangBlock);
@@ -187,17 +221,40 @@ class AnhangKrypto {
     }
   }
 
-  /// Kopf auf den neuen Tresorschlüssel umschlüsseln (Schlüsselwechsel). Der
-  /// aufgefüllte Klartext bleibt Byte für Byte gleich (Felder neuerer Versionen bleiben).
-  Uint8List kopfUmschluesseln(Tresorschluessel alt, Tresorschluessel neu, AnhangRoh a) {
+  /// Kopf auf den neuen Tresorschlüssel umschlüsseln (Schlüsselwechsel). Ohne
+  /// [ersetzen] bleibt der aufgefüllte Klartext Byte für Byte gleich (Felder neuerer
+  /// Versionen bleiben); mit [ersetzen] (Wechsel mit Entfernten) bekommt er
+  /// «ersetzen: true», damit jedes Gerät ihn neu verschlüsselt (A1).
+  Uint8List kopfUmschluesseln(Tresorschluessel alt, Tresorschluessel neu, AnhangRoh a, {bool ersetzen = false}) {
     if (alt.tresorId != neu.tresorId || neu.version <= alt.version) throw KryptoFehler('Schlüsselwechsel nur vorwärts');
     if (a.schluesselVersion != alt.version) throw KryptoFehler('Anhang mit fremder Schlüsselversion');
-    final roh = k.entschluesseln(alt.schluessel, a.kopf, kopfAad(alt.tresorId, a.eintragId, a.id, alt.version));
+    var roh = k.entschluesseln(alt.schluessel, a.kopf, kopfAad(alt.tresorId, a.eintragId, a.id, alt.version));
     try {
+      if (ersetzen) {
+        Object? j;
+        try {
+          j = jsonDecode(utf8.decode(_ungepolstert(roh, anhangKopfBlock)));
+        } on Exception {
+          j = null; // unlesbar: unverändert mitnehmen (erscheint als «unlesbar»)
+        }
+        if (j is Map<String, Object?>) {
+          roh.fillRange(0, roh.length, 0);
+          roh = _s.pad(utf8Bytes(jsonEncode({...j, 'ersetzen': true})), anhangKopfBlock);
+        }
+      }
       return k.verschluesseln(neu.schluessel, roh, kopfAad(neu.tresorId, a.eintragId, a.id, neu.version));
     } finally {
       roh.fillRange(0, roh.length, 0);
     }
+  }
+
+  bool _gleich(Uint8List a, Uint8List b) {
+    if (a.length != b.length) return false;
+    var d = 0;
+    for (var i = 0; i < a.length; i++) {
+      d |= a[i] ^ b[i];
+    }
+    return d == 0;
   }
 
   Uint8List _ungepolstert(Uint8List b, int block) {

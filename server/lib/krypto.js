@@ -280,20 +280,25 @@ function eintragUmschluesseln({ tresorId, eintragId, alt, altVersion, neu, neuVe
 }
 
 // ───── Anhänge (Etappe 4b, docs/krypto.md «Anhänge») ─────
-// Kopf = Umschlag(T, pad(JSON {v, schluessel, name, typ, groesse}, 256), AAD anhang|tresor|eintrag|anhang|version)
+// Kopf = Umschlag(T, pad(JSON {v, schluessel, name, typ, groesse, kv, inhalt}, 256), AAD anhang|tresor|eintrag|anhang|version)
 // Inhalt = Umschlag(F, pad(Datei, 4096), AAD anhang-datei|tresor|eintrag|anhang)
+// Kopf v2 (dritte Prüfung, A1): «inhalt» = BLAKE2b-256 des Inhalt-Umschlags (bindet die
+// Datei an den Kopf), «kv» = Schlüsselversion beim Erstellen, «ersetzen» = beim Wechsel
+// mit Entfernten gesetzt (neu verschlüsseln). Köpfe v1 (ohne «inhalt») öffnen weiter.
 const ANHANG_KOPF_BLOCK = 256;
 const ANHANG_BLOCK = 4096;
 const anhangKopfAad = (tresorId, eintragId, anhangId, version) => zusatzdaten('anhang', [tresorId, eintragId, anhangId, version]);
 const anhangInhaltAad = (tresorId, eintragId, anhangId) => zusatzdaten('anhang-datei', [tresorId, eintragId, anhangId]);
+/** BLAKE2b-256 des Inhalt-Umschlags (Base64), wie im Kopf v2. */
+const anhangInhaltHash = (inhalt) => buf(s().crypto_generichash(32, inhalt, null)).toString('base64');
 
 /** Neuer Anhang: eigener Dateischlüssel F; [zufall] nur für Testvektoren ({schluessel, nonceKopf, nonceInhalt}). */
 function anhangErstellen({ schl, tresorId, version, eintragId, anhangId, name, typ, datei, zufall = {} }) {
   const f = zufall.schluessel ? buf(zufall.schluessel) : buf(s().randombytes_buf(32));
-  const daten = { v: 1, schluessel: f.toString('base64'), name, typ, groesse: datei.length };
+  const inhalt = verschluesseln(f, s().pad(buf(datei), ANHANG_BLOCK), anhangInhaltAad(tresorId, eintragId, anhangId), zufall.nonceInhalt);
+  const daten = { v: 2, schluessel: f.toString('base64'), name, typ, groesse: datei.length, kv: version, inhalt: anhangInhaltHash(inhalt) };
   const kopf = verschluesseln(schl, s().pad(Buffer.from(JSON.stringify(daten), 'utf8'), ANHANG_KOPF_BLOCK),
     anhangKopfAad(tresorId, eintragId, anhangId, version), zufall.nonceKopf);
-  const inhalt = verschluesseln(f, s().pad(buf(datei), ANHANG_BLOCK), anhangInhaltAad(tresorId, eintragId, anhangId), zufall.nonceInhalt);
   return { kopf, inhalt, dateiSchluessel: f };
 }
 
@@ -301,18 +306,39 @@ function anhangKopfOeffnen({ schl, tresorId, version, eintragId, anhangId, kopf 
   const j = JSON.parse(ungepolstert(entschluesseln(schl, kopf, anhangKopfAad(tresorId, eintragId, anhangId, version)), ANHANG_KOPF_BLOCK).toString('utf8'));
   const f = Buffer.from(String(j.schluessel || ''), 'base64');
   if (f.length !== 32) throw new KryptoFehler('Dateischlüssel ungültig');
-  return { ...j, schluessel: f };
+  if (j.inhalt !== undefined && (typeof j.inhalt !== 'string' || Buffer.from(j.inhalt, 'base64').length !== 32)) throw new KryptoFehler('Inhalt-Hash ungültig');
+  return { ...j, schluessel: f, ersetzen: j.ersetzen === true };
 }
 
-function anhangInhaltOeffnen({ dateiSchluessel, tresorId, eintragId, anhangId, inhalt }) {
+/** Inhalt öffnen; mit [inhaltHash] (Kopf v2) muss der Umschlag genau dazu passen. */
+function anhangInhaltOeffnen({ dateiSchluessel, tresorId, eintragId, anhangId, inhalt, inhaltHash }) {
+  if (inhaltHash !== undefined && inhaltHash !== null && !gleich(Buffer.from(anhangInhaltHash(inhalt), 'base64'), Buffer.from(inhaltHash, 'base64'))) {
+    throw new KryptoFehler('Inhalt passt nicht zum Kopf');
+  }
   return ungepolstert(entschluesseln(dateiSchluessel, inhalt, anhangInhaltAad(tresorId, eintragId, anhangId)), ANHANG_BLOCK);
 }
 
-/** Kopf auf die neue Schlüsselversion umschlüsseln (aufgefüllter Klartext Byte für Byte gleich; Inhalt bleibt). */
-function anhangKopfUmschluesseln({ tresorId, eintragId, anhangId, alt, altVersion, neu, neuVersion, kopf }) {
+/**
+ * Kopf auf die neue Schlüsselversion umschlüsseln (Inhalt bleibt). Ohne [ersetzen] bleibt
+ * der aufgefüllte Klartext Byte für Byte gleich; mit [ersetzen] (Wechsel mit Entfernten)
+ * bekommt er «ersetzen: true».
+ */
+function anhangKopfUmschluesseln({ tresorId, eintragId, anhangId, alt, altVersion, neu, neuVersion, kopf, ersetzen = false }) {
   if (neuVersion <= altVersion) throw new KryptoFehler('Schlüsselwechsel nur vorwärts');
-  const roh = entschluesseln(alt, kopf, anhangKopfAad(tresorId, eintragId, anhangId, altVersion));
+  let roh = entschluesseln(alt, kopf, anhangKopfAad(tresorId, eintragId, anhangId, altVersion));
   try {
+    if (ersetzen) {
+      let j = null;
+      try {
+        j = JSON.parse(ungepolstert(roh, ANHANG_KOPF_BLOCK).toString('utf8'));
+      } catch {
+        // unlesbar: unverändert mitnehmen (die App zeigt ihn als «unlesbar»)
+      }
+      if (j && typeof j === 'object') {
+        s().memzero(roh);
+        roh = s().pad(Buffer.from(JSON.stringify({ ...j, ersetzen: true }), 'utf8'), ANHANG_KOPF_BLOCK);
+      }
+    }
     return verschluesseln(neu, roh, anhangKopfAad(tresorId, eintragId, anhangId, neuVersion));
   } finally {
     s().memzero(roh);
@@ -369,7 +395,7 @@ module.exports = {
   kontoschluesselAus, signieren, oeffentlich, oeffentlichePruefen, signaturOk, pruefcode, gleich,
   codeAus, codeLesen, codeSchluessel, wiederherstellungErstellen, wiederherstellen,
   zugangErstellen, zugangOeffnen, zugangBindungText, zugangBindungPruefen, neuerSchluessel, tresornameVerschluesseln, tresornameEntschluesseln, eintragUmschluesseln,
-  anhangErstellen, anhangKopfOeffnen, anhangInhaltOeffnen, anhangKopfUmschluesseln,
+  anhangErstellen, anhangKopfOeffnen, anhangInhaltOeffnen, anhangKopfUmschluesseln, anhangInhaltHash,
   ablageSchluessel, ablageVerschluesseln, ablageEntschluesseln,
   bestaetigungPruefen, schluesselBestaetigen,
   adminListeText, adminListeSignieren, adminListePruefen,

@@ -25,6 +25,8 @@ const DIENST_PFADE = [
   ['GET', new RegExp('^/tresore$')],
   ['GET', new RegExp(`^/tresore/${UUID}/eintraege$`)],
   ['POST', new RegExp(`^/tresore/${UUID}/schluesselwechsel$`)],
+  // Frühere Fassungen: beim Schlüsselwechsel umschlüsseln (dritte Prüfung, V2).
+  ['GET', new RegExp(`^/tresore/${UUID}/verlauf$`)],
   // Anhänge (Etappe 4b): Köpfe für den Schlüsselwechsel; nach dem Entfernen eines
   // Mitglieds herunterladen und mit neuem Dateischlüssel ersetzen. Sonst nichts.
   ['GET', new RegExp(`^/tresore/${UUID}/anhaenge$`)],

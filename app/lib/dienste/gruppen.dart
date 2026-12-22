@@ -440,6 +440,8 @@ Schluesselwechsel schluesselwechselVorbereiten({
   required String meinKonto,
   List<String> ausgelassen = const [],
   List<AnhangRoh>? anhaenge,
+  List<FassungRoh> verlauf = const [],
+  bool mitEntfernten = false,
 }) {
   final neu = k.neuerTresorschluessel(alt.tresorId, alt.version + 1);
   try {
@@ -462,21 +464,51 @@ Schluesselwechsel schluesselwechselVorbereiten({
     ];
     // Anhänge (Etappe 4b): nur der Kopf mit dem Dateischlüssel, die Dateien bleiben.
     final ak = AnhangKrypto(k);
+    // Mit Entfernten trägt der Kopf danach «ersetzen» (A1): neu verschlüsseln, egal was der Server meldet.
     final koepfe = anhaenge == null
         ? null
-        : [for (final a in anhaenge) {'id': a.id, 'kopf': b64(ak.kopfUmschluesseln(alt, neu, a))}];
+        : [for (final a in anhaenge) {'id': a.id, 'kopf': b64(ak.kopfUmschluesseln(alt, neu, a, ersetzen: mitEntfernten))}];
+    // Frühere Fassungen (dritte Prüfung, V2): gehören zum Tresor, werden umgeschlüsselt statt gelöscht.
+    final fassungen = [
+      for (final f in verlauf)
+        {
+          'eintragId': f.eintragId,
+          'version': f.version,
+          'umschlag': b64(f.schluesselVersion == alt.version
+              ? k.eintragUmschluesseln(alt, neu, f.eintragId, f.umschlag)
+              : throw KryptoFehler('Fassung mit fremder Schlüsselversion')),
+        },
+    ];
     return Schluesselwechsel(neu, {
       'basisVersion': alt.version,
       'name': b64(k.tresornameVerschluesseln(neu, name)),
       'zugaenge': zugaenge,
       if (ausgelassen.isNotEmpty) 'ausgelassen': ausgelassen,
       'eintraege': umgeschluesselt,
+      'verlauf': fassungen,
       'anhaenge': ?koepfe,
+      if (mitEntfernten) 'neuVerschluesseln': true,
     });
   } catch (_) {
     neu.vernichten();
     rethrow;
   }
+}
+
+/// Eine frühere Fassung, wie sie der Server für den Schlüsselwechsel liefert.
+class FassungRoh {
+  FassungRoh({required this.eintragId, required this.version, required this.umschlag, required this.schluesselVersion});
+  final String eintragId;
+  final int version;
+  final Uint8List umschlag;
+  final int schluesselVersion;
+
+  static FassungRoh ausJson(Map<String, dynamic> j) => FassungRoh(
+    eintragId: j['eintragId'] as String,
+    version: j['version'] as int,
+    umschlag: ausB64(j['umschlag'] as String),
+    schluesselVersion: j['schluesselVersion'] as int,
+  );
 }
 
 /// Ergebnis eines Schlüsselwechsels für die Anzeige «diese Passwörter ändern».

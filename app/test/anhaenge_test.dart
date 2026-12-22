@@ -38,7 +38,8 @@ void main() {
 
   group('Krypto', () {
     test('Testvektor wie libsodium.js im Server (Dateischlüssel, Nonce Kopf, Nonce Inhalt)', () {
-      final folge = [gleich(0x55, 32), gleich(0x66, 24), gleich(0x77, 24)];
+      // Seit Kopf v2 zuerst der Inhalt (sein Hash steht im Kopf): Nonce Inhalt vor Nonce Kopf.
+      final folge = [gleich(0x55, 32), gleich(0x77, 24), gleich(0x66, 24)];
       final kv = Krypto(sodium, zufall: (n) {
         final z = folge.removeAt(0);
         expect(z.length, n);
@@ -51,7 +52,7 @@ void main() {
       final a = AnhangKrypto(kv).erstellen(t, eId, aId, name: 'notiz.txt', typ: 'text/plain', datei: utf8.encode('Hallo Anhang'));
       expect(a.kopf.length, 1 + 24 + 256 + 16);
       expect(a.inhalt.length, 1 + 24 + 4096 + 16);
-      expect(fp(a.kopf), '2946ace5643615da7c63805d48c5410692b689034562035feb6aa70c3f716712');
+      expect(fp(a.kopf), 'dfdf3eaccbfefb298c5a332a349ac4a291754a41bc677f0fc6520f3f5f2ada25');
       expect(fp(a.inhalt), '7f09d2cce020928d40fe2e618c8b0b39fd4d5f21f7df7a55a4963f71824dbc5e');
       t.vernichten();
     });

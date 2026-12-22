@@ -89,14 +89,18 @@ test('Krypto: Testvektor und Rundlauf (Kopf mit Tresorschlüssel, Inhalt mit Dat
   // Fingerabdrücke (BLAKE2b-256) statt der 4 KiB Inhalt; app/test/anhaenge_test.dart prüft dieselben Werte.
   const sodium = require('libsodium-wrappers-sumo');
   const fp = (b) => Buffer.from(sodium.crypto_generichash(32, b)).toString('hex');
-  assert.equal(fp(a.kopf), '2946ace5643615da7c63805d48c5410692b689034562035feb6aa70c3f716712');
+  assert.equal(fp(a.kopf), 'dfdf3eaccbfefb298c5a332a349ac4a291754a41bc677f0fc6520f3f5f2ada25'); // Kopf v2 (mit Inhalt-Hash, dritte Prüfung)
   assert.equal(fp(a.inhalt), '7f09d2cce020928d40fe2e618c8b0b39fd4d5f21f7df7a55a4963f71824dbc5e');
 
   const k = KD.anhangKopfOeffnen({ schl: h(v.tresorSchluessel), tresorId: v.tresorId, version: v.version, eintragId: v.eintragId, anhangId: v.anhangId, kopf: a.kopf });
-  assert.deepEqual({ name: k.name, typ: k.typ, groesse: k.groesse, v: k.v }, { name: v.name, typ: v.typ, groesse: 12, v: 1 });
+  assert.deepEqual({ name: k.name, typ: k.typ, groesse: k.groesse, v: k.v, kv: k.kv, ersetzen: k.ersetzen }, { name: v.name, typ: v.typ, groesse: 12, v: 2, kv: 3, ersetzen: false });
+  assert.equal(k.inhalt, Buffer.from('7f09d2cce020928d40fe2e618c8b0b39fd4d5f21f7df7a55a4963f71824dbc5e', 'hex').toString('base64'), 'Kopf v2 bindet den Inhalt (BLAKE2b-256)');
   assert.ok(k.schluessel.equals(h(v.dateiSchluessel)));
-  const d = KD.anhangInhaltOeffnen({ dateiSchluessel: k.schluessel, tresorId: v.tresorId, eintragId: v.eintragId, anhangId: v.anhangId, inhalt: a.inhalt });
+  const d = KD.anhangInhaltOeffnen({ dateiSchluessel: k.schluessel, tresorId: v.tresorId, eintragId: v.eintragId, anhangId: v.anhangId, inhalt: a.inhalt, inhaltHash: k.inhalt });
   assert.equal(d.toString(), v.datei);
+  // A1: anderer Inhalt mit demselben Dateischlüssel passt nicht zum Kopf
+  const anders = KD.verschluesseln(k.schluessel, require('libsodium-wrappers-sumo').pad(Buffer.from('gefälscht'), 4096), KD.zusatzdaten('anhang-datei', [v.tresorId, v.eintragId, v.anhangId]));
+  assert.throws(() => KD.anhangInhaltOeffnen({ dateiSchluessel: k.schluessel, tresorId: v.tresorId, eintragId: v.eintragId, anhangId: v.anhangId, inhalt: anders, inhaltHash: k.inhalt }), /passt nicht/);
 
   // Gebunden an Eintrag, Anhang und Version: woanders hin verschoben lässt er sich nicht öffnen.
   assert.throws(() => KD.anhangKopfOeffnen({ schl: h(v.tresorSchluessel), tresorId: v.tresorId, version: v.version, eintragId: uuid(), anhangId: v.anhangId, kopf: a.kopf }));
@@ -110,6 +114,13 @@ test('Krypto: Testvektor und Rundlauf (Kopf mit Tresorschlüssel, Inhalt mit Dat
   });
   const k2 = KD.anhangKopfOeffnen({ schl: neu, tresorId: v.tresorId, version: v.version + 1, eintragId: v.eintragId, anhangId: v.anhangId, kopf: kopf2 });
   assert.ok(k2.schluessel.equals(h(v.dateiSchluessel)));
+  assert.equal(k2.ersetzen, false);
+  // Mit Entfernten: «ersetzen» im Kopf, Rest gleich
+  const kopf3 = KD.anhangKopfUmschluesseln({
+    tresorId: v.tresorId, eintragId: v.eintragId, anhangId: v.anhangId, alt: h(v.tresorSchluessel), altVersion: v.version, neu, neuVersion: v.version + 1, kopf: a.kopf, ersetzen: true,
+  });
+  const k3 = KD.anhangKopfOeffnen({ schl: neu, tresorId: v.tresorId, version: v.version + 1, eintragId: v.eintragId, anhangId: v.anhangId, kopf: kopf3 });
+  assert.deepEqual([k3.ersetzen, k3.inhalt, k3.kv, k3.name], [true, k.inhalt, 3, v.name]);
 });
 
 test('Hochladen, auflisten, herunterladen, löschen im persönlichen Tresor; Signal über den Änderungszähler', async () => {
@@ -124,7 +135,7 @@ test('Hochladen, auflisten, herunterladen, löschen im persönlichen Tresor; Sig
   let r = await hochladen(p, t.id, e, id, a);
   assert.equal(r.status, 201, JSON.stringify(r.body));
   assert.equal(r.body.eintragId, e);
-  assert.equal(r.body.groesse, a.inhalt.length);
+  assert.equal(r.body.groesse, a.kopf.length + a.inhalt.length, 'Quote zählt den Kopf mit');
   assert.equal(r.body.quote, 2 * MB);
   assert.equal(r.body.max, MB);
   assert.equal((await hochladen(p, t.id, e, id, a)).body.fehler, 'id_vergeben');
@@ -136,7 +147,7 @@ test('Hochladen, auflisten, herunterladen, löschen im persönlichen Tresor; Sig
   r = await p.api.get(`/tresore/${t.id}/anhaenge`);
   assert.equal(r.status, 200);
   assert.equal(r.body.anhaenge.length, 1);
-  assert.equal(r.body.belegt, a.inhalt.length);
+  assert.equal(r.body.belegt, a.kopf.length + a.inhalt.length);
   const k = KD.anhangKopfOeffnen({ schl: t.schl, tresorId: t.id, version: 1, eintragId: e, anhangId: id, kopf: Buffer.from(r.body.anhaenge[0].kopf, 'base64') });
   assert.equal(k.name, 'ausweis.pdf');
   assert.equal((await p.api.get(`/tresore/${t.id}/anhaenge?eintrag=${uuid()}`)).body.anhaenge.length, 0);
@@ -160,7 +171,7 @@ test('Hochladen, auflisten, herunterladen, löschen im persönlichen Tresor; Sig
   assert.equal((await p.api.del(`/tresore/${t.id}/anhaenge/${id}`)).status, 200, 'nochmals löschen ändert nichts');
   r = await p.api.get(`/tresore/${t.id}/anhaenge`);
   assert.ok(r.body.anhaenge[0].geloescht);
-  assert.equal(r.body.belegt, a.inhalt.length, 'Papierkorb zählt für die Quote');
+  assert.equal(r.body.belegt, a.kopf.length + a.inhalt.length, 'Papierkorb zählt für die Quote');
   assert.equal(r.body.papierkorbTage, 30);
   assert.equal((await herunterladen(p, t.id, id)).status, 200, 'im Papierkorb noch lesbar');
   r = await p.api.post(`/tresore/${t.id}/anhaenge/${id}/wiederherstellen`, {});
@@ -264,6 +275,9 @@ test('Nach dem Entfernen: Schlüsselwechsel markiert alte Anhänge (auch Papierk
     });
     return { status: res.status, body: await res.json() };
   };
+  // Nur markierte Anhänge lassen sich ersetzen (sonst Austausch an der Versionsprüfung vorbei)
+  r = await ersetzen(admin, spaeter, uuid(), anhang(t2, e, uuid(), Buffer.from('anders')));
+  assert.deepEqual([r.status, r.body.fehler], [409, 'nicht_markiert']);
   const n0 = uuid();
   r = await ersetzen(leser, alt[0], n0, anhang(t2, e, n0, Buffer.from('Vertrag')));
   assert.equal(r.status, 403, 'Lesen darf nicht ersetzen');

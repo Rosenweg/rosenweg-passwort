@@ -509,6 +509,7 @@ class FakeApi implements PasswortApi {
     if (s.ersetzenFehler != null && s.ersetzt >= s.ersetzenFehler!) throw _fehler(503, 'nicht_erreichbar');
     if (sv != s.tresore[t]!['version']) throw _fehler(409, 'schluessel_veraltet');
     final x = (s.anhaenge[t] ?? {})[alt] ?? (throw _fehler(404, 'unbekannt'));
+    if (x['neuVerschluesseln'] != true) throw _fehler(409, 'nicht_markiert');
     if (_belegt(t) - (x['groesse'] as int) + inhalt.length > s.anhangQuote) throw _fehler(413, 'quote');
     final a = <String, dynamic>{
       'id': id, 'eintragId': x['eintragId'], 'kopf': base64.encode(kopf), 'schluesselVersion': sv, 'groesse': inhalt.length,
@@ -524,6 +525,17 @@ class FakeApi implements PasswortApi {
   }
 
   @override
+  Future<Map<String, dynamic>> tresorVerlauf(String t) async {
+    _mitglied(t);
+    return {
+      'fassungen': [
+        for (final e in (s.eintraege[t] ?? {}).keys)
+          for (final f in s.verlauf[e] ?? const <Map<String, dynamic>>[]) {'eintragId': e, ...f},
+      ],
+    };
+  }
+
+  @override
   Future<Map<String, dynamic>> eintragVerlauf(String t, String id) async {
     _mitglied(t);
     if ((s.eintraege[t] ?? {})[id] == null) throw _fehler(404, 'nicht_gefunden');
@@ -532,8 +544,16 @@ class FakeApi implements PasswortApi {
 
   @override
   Future<Map<String, dynamic>> schluesselwechsel(String t, Map<String, Object?> d) async {
-    _mitglied(t, min: 'bearbeiten');
+    final ich = _mitglied(t, min: 'bearbeiten');
     final tr = s.tresore[t]!;
+    // V2 (dritte Prüfung): freiwillig nur Verwalter; sonst nur nach dem Entfernen, und dann
+    // keine Verwalter und keine Mitglieder mit Empfängerbindung auslassen.
+    final verwalter = ich['rolle'] == 'verwalten';
+    if (!verwalter && (s.entfernt[t] ?? const []).isEmpty) throw _fehler(403, 'keine_berechtigung');
+    if (!verwalter &&
+        (d['ausgelassen'] as List? ?? const []).any((k) => s.mitglieder[t]![k]?['rolle'] == 'verwalten' || s.mitglieder[t]![k]?['bindung'] != null)) {
+      throw _fehler(403, 'auslassen_verboten');
+    }
     if (d['basisVersion'] != tr['version']) throw _fehler(409, 'schluessel_veraltet');
     final aktive = {for (final MapEntry(:key, :value) in s.mitglieder[t]!.entries) if (value['status'] == 'aktiv') key};
     final zugaenge = (d['zugaenge'] as List).cast<Map<String, Object?>>();
@@ -551,10 +571,11 @@ class FakeApi implements PasswortApi {
         ..remove('bindung')
         ..remove('von');
     }
-    for (final e in (s.eintraege[t] ?? {}).keys) {
-      s.verlauf.remove(e);
-    }
     final alle = s.eintraege[t] ?? {};
+    final fassungen = (d['verlauf'] as List? ?? const []).cast<Map<String, Object?>>();
+    final soll = {for (final e in alle.keys) for (final f in s.verlauf[e] ?? const <Map<String, dynamic>>[]) '$e|${f['version']}'};
+    final ist = {for (final f in fassungen) '${f['eintragId']}|${f['version']}'};
+    if (soll.length != ist.length || ist.length != fassungen.length || !soll.containsAll(ist)) throw _fehler(409, 'verlauf_geaendert');
     final neu = (d['eintraege'] as List).cast<Map<String, Object?>>();
     if (neu.length != alle.length || !neu.every((e) => alle[e['id']]?['version'] == e['basisVersion'])) {
       throw _fehler(409, 'eintraege_geaendert');
@@ -563,6 +584,15 @@ class FakeApi implements PasswortApi {
     final koepfe = (d['anhaenge'] as List?)?.cast<Map<String, Object?>>() ?? const [];
     if (koepfe.length != anh.length || !koepfe.every((a) => anh.containsKey(a['id']))) throw _fehler(409, 'anhaenge_geaendert');
     final v = (tr['version'] as int) + 1;
+    for (final f in fassungen) {
+      s.verlauf[f['eintragId']]!.firstWhere((x) => x['version'] == f['version']).addAll({'umschlag': f['umschlag'], 'schluesselVersion': v});
+    }
+    final warEntfernt = (s.entfernt.remove(t) ?? const []).isNotEmpty;
+    if (warEntfernt || d['neuVerschluesseln'] == true) {
+      for (final a in anh.values) {
+        a['neuVerschluesseln'] = true;
+      }
+    }
     for (final a in koepfe) {
       anh[a['id']]!.addAll({'kopf': a['kopf'], 'schluesselVersion': v});
     }
@@ -574,11 +604,7 @@ class FakeApi implements PasswortApi {
     }
     tr['version'] = v;
     tr['name'] = d['name'];
-    final warEntfernt = (s.entfernt.remove(t) ?? const []).isNotEmpty;
     if (warEntfernt) {
-      for (final a in anh.values) {
-        a['neuVerschluesseln'] = true;
-      }
       for (final k in aktive.where((k) => k != _ich)) {
         s.hinweisFuer(k, t, {'version': v, 'eintraege': alle.keys.toList(), 'entfernt': <String>[]});
       }

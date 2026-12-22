@@ -139,6 +139,8 @@ class PasswortApi {
       _anfrage('POST', '/tresore/$tresor/eintraege/$id/wiederherstellen', {'basisVersion': basisVersion});
   /// Frühere Fassungen eines Eintrags (die letzten fünf, neueste zuerst).
   Future<Map<String, dynamic>> eintragVerlauf(String tresor, String id) => _anfrage('GET', '/tresore/$tresor/eintraege/$id/verlauf');
+  /// Alle früheren Fassungen eines Tresors (Schlüsselwechsel: umschlüsseln statt löschen).
+  Future<Map<String, dynamic>> tresorVerlauf(String tresor) => _anfrage('GET', '/tresore/$tresor/verlauf');
 
   // ───── Anhänge (Etappe 4b) ─────
 

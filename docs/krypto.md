@@ -381,9 +381,21 @@ Neu sind nur die Ablage, das Umschlüsseln und die Regeln, wann die App wem vert
 - Der Server übernimmt alles in einer Transaktion, nur wenn `basisVersion = v`, Zugänge und
   `ausgelassen` zusammen genau die aktiven Mitglieder abdecken (ohne Doppelte, nie das eigene
   Konto ausgelassen) und jeder Eintrag mit seiner aktuellen Version dabei ist. Danach weist er
-  Schreiben mit Version `v` ab und löscht den Verlauf früherer Fassungen des Tresors.
-- Der Tresor-Dienst versiegelt beim Wechsel nur an Mitglieder, deren Schlüssel er in seiner
-  Ablage gemerkt hat.
+  Schreiben mit Version `v` ab.
+- **Frühere Fassungen** (seit der dritten Prüfung, V2): werden wie Einträge umgeschlüsselt und im
+  Feld `verlauf: [{eintragId, version, umschlag}]` mitgeschickt (`GET /tresore/<id>/verlauf`
+  liefert alle). Der Server nimmt den Wechsel nur an, wenn jede Fassung genau einmal dabei ist
+  (sonst 409 `verlauf_geaendert`); er löscht keine mehr. Umschlüsseln ändert Autor und Zeit
+  weder des Eintrags noch der Fassungen.
+- **Wer wechseln darf** (V2): Freiwillig (ohne vorheriges Entfernen) nur Rolle *Verwalten*. Nach
+  dem Entfernen jedes Mitglied mit Schreibrecht; wer nicht verwaltet, darf in `ausgelassen` nur
+  Mitglieder ohne Empfängerbindung und keine Verwalter angeben (sonst 403 `auslassen_verboten`).
+- **Entfernte** (E1): Die App nimmt Konten, die sie gerade entfernt hat oder die der Server als
+  entfernt meldet, nie auf. Meldet der Server eines davon weiter als aktiv, bricht sie ab. Ein
+  Wechsel mit Entfernten schickt `neuVerschluesseln: true` und markiert die Anhang-Köpfe
+  (`ersetzen`, siehe Anhänge).
+- Der Tresor-Dienst versiegelt beim Wechsel nur an Konten in der AD-Gruppe, denen er in diesem
+  Tresor Zugang gab, mit genau dem gemerkten Schlüssel (D1, unten).
 - Verlauf (`eintrag_verlauf`, seit Migration 009, N6): 30 Tage alle Fassungen, dazu immer die
   jüngste je anderem Schreiber (Konto, auf geteilten Telefonen Konto × Telefon in
   `geaendert_ueber`); höchstens 200 je Eintrag, die ältesten zuerst, die jüngste je Schreiber nie.
@@ -448,8 +460,9 @@ eingebaute ist.
 
 - **Admin-Schlüssel** (für Bestätigungen geänderter Schlüssel, seit Migration 009/N4): Der Dienst
   verankert je Admin (`sub` in einer Admin-Gruppe laut seinem eigenen authentik-Token) genau einen
-  Kontoschlüssel und überschreibt ihn nie. Verankert wird nur (a) beim allerersten Lauf ohne jeden
-  Anker der Admin, der den Dienst bestätigt hat (Prüfcode im Log), (b) ein neuer oder geänderter
+  Kontoschlüssel und überschreibt ihn nie. Verankert wird nur (a) bis zur dritten Prüfung: beim
+  allerersten Lauf ohne jeden Anker der Admin, der den Dienst bestätigt hat (seither nicht mehr,
+  nur noch (c)), (b) ein neuer oder geänderter
   Admin-Schlüssel, den ein **schon verankerter** anderer Admin bestätigt hat (Zweck
   `kontoschluessel-bestaetigt`, Anfrage mit Grund `admin_neu` bzw. `admin_schluessel_geaendert`),
   (c) am Dienst selbst: `tresor-dienst.js admin-verankern <konto|sub> [--ersetzen]` nach dem
@@ -471,8 +484,21 @@ eingebaute ist.
   ausgestellt hat (z. B. nach einem neuen Dienstschlüssel), nimmt er nur von einem Konto an, dem er
   mit genau diesem Schlüssel schon Zugang gab (`freigegeben`), oder dessen Schlüssel ein
   verankerter Admin auf seine eigene Anfrage bestätigt hat; sonst fragt er diese Bestätigung an.
+- **Je Tresor** (dritte Prüfung, D1/D2): `tresore[<id>] = {version, fp, konten, ersetzen}` –
+  höchste Schlüsselversion, `fp` = SHA-256(`rosenweg-tresorschluessel|<id>|<v>|` ‖ T), die Konten
+  (Konto-ID → `sub`), denen er Zugang gab, und ob Anhänge noch zu ersetzen sind. Einen eigenen
+  Zugang mit kleinerer Version oder bei gleicher Version anderem Schlüssel nimmt er nicht an
+  (Alarm im Log, keine Zugänge in diesem Tresor). Ist ein gemerktes Konto laut authentik nicht
+  mehr in der AD-Gruppe, entfernt er es und wechselt den Schlüssel – auch wenn der Server es nicht
+  mehr als Mitglied führt. Den neuen Schlüssel bekommen nur (AD-Gruppe ∩ gemerkte Konten mit
+  genau dem Schlüssel aus `freigegeben`) und er selbst; wen der Server sonst als aktiv meldet,
+  steht in `ausgelassen`. Gelingt der Wechsel nicht, gibt er in diesem Tresor niemandem mehr
+  Zugang, bis er gelingt. Alte Ablagen ohne `konten` übernimmt er einmal aus der
+  Mitgliederliste des Servers (nur Konten aus `freigegeben` mit passendem Schlüssel).
+- **Ohne Anker** (dritte Prüfung, N4): Ist kein Admin verankert, verankert er niemanden selbst
+  und gibt keine Zugänge, bis `tresor-dienst.js admin-verankern` lief.
 - **Ablage:** Alles liegt in seiner Ablage beim Server (Format wie oben, `v: 1`,
-  `{"freigegeben":{sub:{kontoId,box,sign}},"admins":{sub:{kontoId,box,sign,seit,quelle}},"anfragen":{kontoId:{box,sign,zeit,grund}}}`),
+  `{"freigegeben":{sub:{kontoId,box,sign}},"admins":{sub:{kontoId,box,sign,seit,quelle}},"anfragen":{kontoId:{box,sign,zeit,grund}},"tresore":{…},"adminListeVersion":n}`),
   verschlüsselt mit seinem Kontogeheimnis.
 - **Lokaler Stand (N5):** Version und SHA-256 des Umschlags der zuletzt gesehenen Ablage liegen
   zusätzlich in `/daten/ablage-stand.json` (Volume). Leere, ältere oder bei gleicher Version
@@ -483,7 +509,10 @@ eingebaute ist.
 
 Nach jedem Lauf veröffentlicht der Dienst die bei ihm verankerten Admin-Schlüssel, signiert mit
 seinem Dienstschlüssel – nur wenn sie sich geändert haben oder die Liste beim Server fehlt, nicht
-stimmt oder falsch signiert ist (`PUT /dienst/admin-liste`, Version jeweils +1). JSON:
+stimmt oder falsch signiert ist (`PUT /dienst/admin-liste`, Version jeweils +1; seit der dritten
+Prüfung über der höchsten Version, die er selbst je signiert hat, gemerkt in seiner Ablage – ein
+Server, der eine alte Liste einspielt, bringt ihn nicht dazu, eine schon gesehene Version neu zu
+vergeben). JSON:
 
 ```json
 {"dienstKonto": "<uuid>", "version": 3, "zeit": "2026-12-22T10:15:30.123Z",
@@ -513,6 +542,10 @@ Die App eines Admins (Seite «Tresor-Dienst», Abschnitt «Dein Admin-Schlüssel
    dem eigenen Kontoschlüssel ableitet. Gleiche Konto-ID mit anderen Schlüsseln, oder (laut
    Server) dieselbe Person unter einem anderen Konto: rot «anderer Schlüssel». Sonst rot «nicht
    hinterlegt».
+
+4. (Dritte Prüfung) Die App merkt sich die höchste gesehene Version und SHA-256 der Signatur im
+   sicheren Speicher (wie den Ablage-Stand, N3; Schlüssel `adminliste|<dienstKonto>`). Eine
+   ältere Liste, oder bei gleicher Version eine andere: rot «Veraltete Liste».
 
 Namen und die Angabe «das bist du» liefert der Server dazu, unsigniert und nur zur Anzeige; Grün
 hängt nie davon ab. Der Server prüft die Signatur nur als Plausibilität und nimmt nur höhere
@@ -564,9 +597,17 @@ Umsetzung: `app/lib/dienste/anhaenge.dart` (App) und `server/lib/krypto.js` (`an
 Das Paket `passwort_krypto` ändert sich nicht; Format 1 bleibt.
 
 - Je Anhang ein neuer Zufallsschlüssel `F` (32 Byte) und eine Anhang-ID (UUID v4, vom Client).
-- **Kopf:** JSON (UTF-8) `{"v":1,"schluessel":"<F, Base64>","name":…,"typ":…,"groesse":<Bytes>}`,
+- **Kopf v2** (seit der dritten Prüfung, A1): JSON (UTF-8)
+  `{"v":2,"schluessel":"<F, Base64>","name":…,"typ":…,"groesse":<Bytes>,"kv":<Schlüsselversion beim Erstellen>,"inhalt":"<BLAKE2b-256 des Inhalt-Umschlags, Base64>"}`,
   `sodium_pad` auf 256 Byte, Umschlag mit dem Tresorschlüssel `T`,
   AAD `anhang|<tresorId>|<eintragId>|<anhangId>|<schlüsselversion>`. Höchstens 4096 Byte.
+  Erst der Inhalt, dann der Kopf. Beim Öffnen muss der Inhalt-Umschlag genau zum Hash passen
+  (sonst «Inhalt passt nicht zum Kopf»): Wer `F` kennt (ein entferntes Mitglied), kann so keinen
+  eigenen Inhalt unterschieben. **Köpfe v1** (ohne `inhalt`, bis App 0.7.2) öffnen weiter ohne
+  diese Prüfung; beim nächsten Neu-Verschlüsseln bekommen sie einen Kopf v2.
+- **`ersetzen: true`** im Kopf setzt das wechselnde Gerät bzw. der Dienst bei einem Wechsel mit
+  Entfernten. Jedes Gerät mit Schreibrecht verschlüsselt solche Anhänge neu – unabhängig von der
+  Markierung des Servers (die kann er verschweigen, den Kopf nicht ändern).
 - **Inhalt:** die Datei, `sodium_pad` auf 4096 Byte, Umschlag mit `F`,
   AAD `anhang-datei|<tresorId>|<eintragId>|<anhangId>` (ohne Schlüsselversion, weil der Inhalt
   beim Wechsel bleibt).
@@ -580,8 +621,9 @@ Das Paket `passwort_krypto` ändert sich nicht; Format 1 bleibt.
   im Schlüsselwechsel). Der Inhalt und `F` bleiben. Der Server nimmt den Wechsel nur an, wenn
   `anhaenge` genau die Anhänge des Tresors abdeckt (sonst 409 `anhaenge_geaendert`).
 - **Neu verschlüsseln nach dem Entfernen:** Ein früheres Mitglied kannte `T` und damit jedes `F`.
-  Der Server markiert beim Schlüsselwechsel mit Entfernten alle Anhänge mit `erstellt` ≤ Zeitpunkt
-  des Entfernens (`neu_verschluesseln`). Das wechselnde Gerät (bzw. bei verwalteten Tresoren der
+  Der Server markiert beim Schlüsselwechsel mit Entfernten (oder `neuVerschluesseln: true` vom
+  Client) alle Anhänge mit `schluessel_version` < neuer Version (`neu_verschluesseln`); nur
+  markierte lassen sich ersetzen (sonst 409 `nicht_markiert`). Das wechselnde Gerät (bzw. bei verwalteten Tresoren der
   Tresor-Dienst) lädt jeden markierten Anhang, öffnet ihn mit dem alten `F`, erzeugt mit `T'` und
   neuem `F'` einen neuen Anhang mit neuer ID (gleiches Format, gleicher Eintrag) und schickt ihn an
   `…/anhaenge/<alt>/ersetzen/<neu>`. Der Server fügt den neuen ein (mit dem Stand im Papierkorb des
@@ -591,5 +633,5 @@ Das Paket `passwort_krypto` ändert sich nicht; Format 1 bleibt.
   tresorId `11111111-1111-4111-8111-111111111111`, eintragId `22222222-…`, anhangId
   `33333333-…`, Version 3, `T = 0x44 × 32`, `F = 0x55 × 32`, Nonce Kopf `0x66 × 24`, Nonce Inhalt
   `0x77 × 24`, Name `notiz.txt`, Typ `text/plain`, Datei `Hallo Anhang` →
-  BLAKE2b-256(Kopf) `2946ace5643615da7c63805d48c5410692b689034562035feb6aa70c3f716712`,
+  BLAKE2b-256(Kopf v2) `dfdf3eaccbfefb298c5a332a349ac4a291754a41bc677f0fc6520f3f5f2ada25`,
   BLAKE2b-256(Inhalt) `7f09d2cce020928d40fe2e618c8b0b39fd4d5f21f7df7a55a4963f71824dbc5e`.

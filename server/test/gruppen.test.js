@@ -309,10 +309,18 @@ test('Schlüsselwechsel: atomar, Versionen geprüft, alte Version danach gesperr
     umschlag: admin.c.eintragMit(t.id, neu, 2, e.id, admin.c.eintragLesenMit(t.id, t.schl, 1, e.id, e.umschlag)),
   }));
   r = await admin.api.post(`/tresore/${t.id}/schluesselwechsel`, body);
+  assert.equal(r.body.fehler, 'verlauf_geaendert', 'frühere Fassungen gehören dazu (V2)');
+  const { body: { fassungen } } = await admin.api.get(`/tresore/${t.id}/verlauf`);
+  body.verlauf = fassungen.map((f) => ({
+    eintragId: f.eintragId, version: f.version,
+    umschlag: admin.c.eintragMit(t.id, neu, 2, f.eintragId, admin.c.eintragLesenMit(t.id, t.schl, 1, f.eintragId, f.umschlag)),
+  }));
+  r = await admin.api.post(`/tresore/${t.id}/schluesselwechsel`, body);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.schluesselVersion, 2);
-  assert.deepEqual(r.body.zuAendern.sort(), [e1, e2].sort(), 'was es vor dem Entfernen gab');
-  assert.ok(!r.body.zuAendern.includes(neuVorher));
+  // Dritte Prüfung: Der Entfernte kannte den alten Schlüssel, also alles, was damit verschlüsselt war –
+  // auch was nach dem Entfernen angelegt wurde (ein böswilliger Server reicht es ihm weiter).
+  assert.deepEqual(r.body.zuAendern.sort(), [e1, e2, neuVorher].sort(), 'alles mit dem alten Schlüssel');
 
   // zwei öffnet den neuen Zugang und liest; alte Version wird abgewiesen
   const tz = await tresorVon(zwei, t.id);

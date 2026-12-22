@@ -334,6 +334,13 @@ function einbinden(api, h) {
     const t = z.tresor;
     if (t.art === 'verwaltet' && z.konto.art !== 'dienst') return VERWALTET;
     if (t.art !== 'verwaltet' && z.konto.art === 'dienst') return antwort(403, { fehler: 'nicht_fuer_dienst' });
+    // V2 (dritte Prüfung): Freiwillig (ohne vorheriges Entfernen) wechselt nur, wer verwaltet.
+    // Nach dem Entfernen darf jedes Mitglied mit Schreibrecht den offenen Wechsel erledigen.
+    const verwalter = z.rolle === 'verwalten';
+    if (!verwalter) {
+      const { rows: [o] } = await db.query('SELECT EXISTS (SELECT 1 FROM tresor_entfernt WHERE tresor_id = $1) AS offen', [t.id]);
+      if (!o.offen) return antwort(403, { fehler: 'keine_berechtigung', noetig: 'verwalten' });
+    }
     const b = req.body || {};
     const basis = P.ganzzahl(b.basisVersion, 'basisVersion', { min: 1 });
     if (basis !== t.schluessel_version) return antwort(409, { fehler: 'schluessel_veraltet', schluesselVersion: t.schluessel_version });
@@ -355,6 +362,16 @@ function einbinden(api, h) {
     }));
     // Anhänge (Etappe 4b): nur die Köpfe mit dem Dateischlüssel werden neu verschlüsselt.
     const neueKoepfe = anhaenge.wechselLesen(b);
+    // Frühere Fassungen (V2): umgeschlüsselt mitschicken statt löschen.
+    if (b.verlauf !== undefined && (!Array.isArray(b.verlauf) || b.verlauf.length > 200000)) throw new P.EingabeFehler('verlauf');
+    const verlauf = (b.verlauf || []).map((v, i) => ({
+      eintragId: P.uuid(v?.eintragId, `verlauf.${i}.eintragId`),
+      version: P.ganzzahl(v?.version, `verlauf.${i}.version`, { min: 1 }),
+      umschlag: P.umschlag(v?.umschlag, `verlauf.${i}.umschlag`, 64 * 1024),
+    }));
+    // Client entscheidet selbst, dass Anhänge neu verschlüsselt werden (A1): z. B. der Dienst
+    // nach einem AD-Austritt, den der Server nicht als Entfernen führt.
+    const neuVerschluesseln = b.neuVerschluesseln === true;
 
     // Alle aktiven Mitglieder brauchen einen neuen Zugang – nicht mehr, nicht weniger.
     const { rows: aktive } = await db.query("SELECT konto_id FROM mitglied WHERE tresor_id = $1 AND status = 'aktiv'", [t.id]);
@@ -362,6 +379,14 @@ function einbinden(api, h) {
     const ist = new Set([...zugaenge.map((x) => x.kontoId), ...ausgelassen]);
     if (ist.size !== zugaenge.length + ausgelassen.length || soll.size !== ist.size || [...soll].some((id) => !ist.has(id))) {
       return antwort(409, { fehler: 'mitglieder_geaendert', aktiv: [...soll] });
+    }
+    // V2: Wer nicht verwaltet, lässt nur Mitglieder aus, deren Zugang keine Empfängerbindung
+    // hat (alte Apps), und nie Verwalter. Verwalter (und der Dienst) können ohnehin entfernen.
+    if (!verwalter && ausgelassen.length) {
+      const { rows: verboten } = await db.query(
+        `SELECT konto_id FROM mitglied WHERE tresor_id = $1 AND konto_id = ANY($2::uuid[])
+            AND (rolle = 'verwalten' OR zugang_bindung IS NOT NULL)`, [t.id, ausgelassen]);
+      if (verboten.length) return antwort(403, { fehler: 'auslassen_verboten', konten: verboten.map((r) => r.konto_id) });
     }
     // Alle Einträge (auch im Papierkorb) mit ihrer aktuellen Version.
     const { rows: alle } = await db.query('SELECT id, version, erstellt FROM eintrag WHERE tresor_id = $1 FOR UPDATE', [t.id]);
@@ -372,12 +397,24 @@ function einbinden(api, h) {
     }
     const anhangFehler = await anhaenge.wechselPruefen(db, t.id, neueKoepfe);
     if (anhangFehler) return anhangFehler;
+    // Jede frühere Fassung genau einmal.
+    const { rows: fassungen } = await db.query('SELECT eintrag_id, version FROM eintrag_verlauf WHERE tresor_id = $1 FOR UPDATE', [t.id]);
+    const fassungSoll = new Set(fassungen.map((f) => `${f.eintrag_id}|${f.version}`));
+    const fassungIst = new Set(verlauf.map((f) => `${f.eintragId}|${f.version}`));
+    if (fassungIst.size !== verlauf.length || fassungSoll.size !== fassungIst.size || [...fassungIst].some((x) => !fassungSoll.has(x))) {
+      return antwort(409, { fehler: 'verlauf_geaendert', fassungen: fassungSoll.size });
+    }
 
+    // Umschlüsseln ändert den Inhalt nicht: Autor und Zeit der Fassung bleiben (V1).
     for (const e of eintraege) {
       await db.query(
-        `UPDATE eintrag SET umschlag = $2, schluessel_version = $3, version = version + 1, aenderung = nextval('aenderung_seq'),
-                geaendert = now(), geaendert_von = $4, geaendert_ueber = NULL WHERE id = $1`,
-        [e.id, e.umschlag, neu, z.konto.id]);
+        `UPDATE eintrag SET umschlag = $2, schluessel_version = $3, version = version + 1, aenderung = nextval('aenderung_seq')
+          WHERE id = $1`,
+        [e.id, e.umschlag, neu]);
+    }
+    for (const f of verlauf) {
+      await db.query('UPDATE eintrag_verlauf SET umschlag = $3, schluessel_version = $4 WHERE eintrag_id = $1 AND version = $2',
+        [f.eintragId, f.version, f.umschlag, neu]);
     }
     for (const x of zugaenge) {
       await db.query(
@@ -391,18 +428,16 @@ function einbinden(api, h) {
                 schluessel_version = NULL, zugang_bindung = NULL WHERE tresor_id = $1 AND konto_id = $2`, [t.id, id]);
       await protokoll(db, z.konto.id, 'zugang_ausgesetzt', { tresor: t.id }, { konto: id, version: neu, grund: 'nicht_geprueft' });
     }
-    await anhaenge.wechselSchreiben(db, t.id, neueKoepfe, neu);
-    await db.query('UPDATE tresor SET schluessel_version = $2, name_umschlag = $3 WHERE id = $1', [t.id, neu, name]);
-    // Frühere Fassungen sind mit dem alten Schlüssel verschlüsselt: weg damit.
-    await db.query('DELETE FROM eintrag_verlauf WHERE tresor_id = $1', [t.id]);
-
-    // Wer entfernt wurde, könnte alle Einträge gesehen haben, die es vor dem Entfernen gab.
+    // Wer entfernt wurde, kannte den alten Schlüssel: Mit einem böswilligen Server kann er
+    // alles lesen, was damit verschlüsselt ist – alle Einträge und Anhänge dieser Version,
+    // nicht nur die bis zum Entfernen erstellten.
     const { rows: entfernt } = await db.query(
       `DELETE FROM tresor_entfernt WHERE tresor_id = $1 RETURNING konto_id, entfernt, grund`, [t.id]);
-    const bis = entfernt.reduce((m, e) => (e.entfernt > m ? e.entfernt : m), new Date(0));
-    const zuAendern = entfernt.length ? alle.filter((e) => e.erstellt <= bis).map((e) => e.id) : [];
-    // Anhänge, deren Dateischlüssel ein Entfernter kannte: die App bietet an, sie neu zu verschlüsseln.
-    const anhaengeNeu = entfernt.length ? await anhaenge.nachEntfernenMarkieren(db, t.id, bis) : 0;
+    const zuAendern = entfernt.length ? alle.map((e) => e.id) : [];
+    // Anhänge, deren Dateischlüssel ein Entfernter kannte (vor dem Umschreiben der Köpfe markieren).
+    const anhaengeNeu = entfernt.length || neuVerschluesseln ? await anhaenge.nachEntfernenMarkieren(db, t.id, neu) : 0;
+    await anhaenge.wechselSchreiben(db, t.id, neueKoepfe, neu);
+    await db.query('UPDATE tresor SET schluessel_version = $2, name_umschlag = $3 WHERE id = $1', [t.id, neu, name]);
     await protokoll(db, z.konto.id, 'schluessel_gewechselt', { tresor: t.id }, {
       version: neu,
       entfernt: entfernt.map((e) => ({ konto: e.konto_id, grund: e.grund, entfernt: e.entfernt })),

@@ -21,6 +21,18 @@ class OidcEinstellungen {
   /// autoVerify für diesen Rechner und Pfad).
   static const appLink = 'https://passwort.rosenweg4303.ch/app-anmeldung';
 
+  /// authentik-Anwendung, fest in der App (dritte Prüfung 12/2026, T6-Nachtrag):
+  /// Issuer und Client kommen nicht mehr aus `/konfiguration` des Servers, sonst
+  /// könnte ein böswilliger Server die Anmeldung an einen eigenen Anbieter
+  /// schicken. Für Tests und andere Installationen per `--dart-define`
+  /// (OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_SCOPES) überschreibbar.
+  static const eingebaut = OidcEinstellungen(
+    issuer: String.fromEnvironment('OIDC_ISSUER', defaultValue: 'https://authentik.rosenweg4303.ch/application/o/passwort/'),
+    clientId: String.fromEnvironment('OIDC_CLIENT_ID', defaultValue: 'passwort'),
+    scopes: String.fromEnvironment('OIDC_SCOPES', defaultValue: 'openid email profile offline_access'),
+    appRuecksprung: appLink,
+  );
+
   factory OidcEinstellungen.fromJson(Map<String, dynamic> j) => OidcEinstellungen(
         issuer: j['issuer'] as String,
         clientId: j['clientId'] as String,

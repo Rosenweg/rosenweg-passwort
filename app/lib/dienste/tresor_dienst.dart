@@ -1830,17 +1830,29 @@ class TresorDienst extends ChangeNotifier {
   /// Neuer Tresorschlüssel (Version + 1), alle Einträge neu verschlüsselt,
   /// neue Zugänge für alle aktiven Mitglieder – in einem Schritt beim Server.
   /// Liefert die Liste der Passwörter, die entfernte Personen gesehen haben könnten.
-  Future<WechselErgebnis> schluesselWechseln(String tId) async {
+  ///
+  /// [entfernt]: Konten, die dieses Gerät gerade entfernt hat (dritte Prüfung, E1). Sie
+  /// und alle, die der Server als entfernt meldet, bekommen nie einen neuen Zugang;
+  /// führt der Server eines davon weiter als aktiv, bricht der Wechsel ab.
+  Future<WechselErgebnis> schluesselWechseln(String tId, {Set<String> entfernt = const {}}) async {
     for (var versuch = 0; versuch < 3; versuch++) {
       final t = tresore.firstWhere((t) => t.id == tId);
       final alt = _schluessel[tId];
       if (alt == null) throw KryptoFehler('Der Tresor ist nicht geöffnet.');
       final info = await api.mitglieder(tId);
-      final entfernte = [for (final e in ((info['tresor'] as Map)['entfernt'] as List).cast<Map<String, dynamic>>()) e['name'] as String? ?? ''];
+      final entferntListe = ((info['tresor'] as Map)['entfernt'] as List).cast<Map<String, dynamic>>();
+      final entfernte = [for (final e in entferntListe) e['name'] as String? ?? ''];
+      final draussen = {...entfernt, for (final e in entferntListe) ?(e['kontoId'] as String?)};
+      final mitEntfernten = draussen.isNotEmpty;
       final aktive = <OeffentlicheSchluessel>[];
       final ausgelassen = <Mitglied>[];
       final bekannteVorher = bekannte.anzahl;
       final alle = (info['mitglieder'] as List).cast<Map<String, dynamic>>().map(Mitglied.ausJson).where((m) => m.aktiv).toList();
+      final nochDa = alle.where((m) => m.kontoId != kontoId && draussen.contains(m.kontoId)).toList();
+      if (nochDa.isNotEmpty) {
+        throw StateError('Der Server führt ${nochDa.map((m) => m.name).join(', ')} nach dem Entfernen weiter als Mitglied. '
+            'Der Schlüssel wurde nicht gewechselt – bitte den Betrieb informieren.');
+      }
       for (final m in alle) {
         if (m.kontoId == kontoId) {
           aktive.add(_meineOeffentlichen);
@@ -1866,6 +1878,9 @@ class TresorDienst extends ChangeNotifier {
         }
       }
       final anhaenge = await _anhaengeFuerWechsel(tId);
+      final verlauf = [
+        for (final f in ((await api.tresorVerlauf(tId))['fassungen'] as List).cast<Map<String, dynamic>>()) FassungRoh.ausJson(f),
+      ];
       final w = schluesselwechselVorbereiten(
           k: krypto,
           alt: alt,
@@ -1875,7 +1890,9 @@ class TresorDienst extends ChangeNotifier {
           ich: _konto!,
           meinKonto: kontoId!,
           ausgelassen: [for (final m in ausgelassen) m.kontoId],
-          anhaenge: anhaenge);
+          anhaenge: anhaenge,
+          verlauf: verlauf,
+          mitEntfernten: mitEntfernten);
       final Map<String, dynamic> r;
       try {
         r = await api.schluesselwechsel(tId, w.body);
@@ -1908,8 +1925,10 @@ class TresorDienst extends ChangeNotifier {
         ausgelassen: [for (final m in ausgelassen) m.name],
       );
       if (ergebnis.zuAendern.isNotEmpty || entfernte.isNotEmpty || ausgelassen.isNotEmpty) wechsel.add(ergebnis);
-      // Anhänge, die ein Entfernter kannte: gleich im Hintergrund neu verschlüsseln.
-      if ((r['anhaengeNeuVerschluesseln'] as int? ?? 0) > 0) anhaengeNeuVerschluesselnStarten();
+      // Anhänge, die ein Entfernter kannte: gleich im Hintergrund neu verschlüsseln – das
+      // entscheidet die App selbst (A1), nicht die Zahl, die der Server zurückmeldet.
+      if (mitEntfernten && (anhaenge?.isNotEmpty ?? false)) _ersetzenOffen.add(tId);
+      if (mitEntfernten || (r['anhaengeNeuVerschluesseln'] as int? ?? 0) > 0) anhaengeNeuVerschluesselnStarten();
       notifyListeners();
       return ergebnis;
     }
@@ -2043,9 +2062,12 @@ class TresorDienst extends ChangeNotifier {
 
   /// Entfernen; war die Person aktiv, gleich danach Schlüssel wechseln.
   Future<WechselErgebnis?> mitgliedEntfernen(String tId, String wer) async {
+    // War das Mitglied aktiv (kannte es den Schlüssel)? Nicht allein auf die Antwort des Servers verlassen.
+    final vorher = (((await api.mitglieder(tId))['mitglieder'] as List).cast<Map<String, dynamic>>())
+        .any((m) => m['kontoId'] == wer && m['status'] == 'aktiv');
     final r = await api.mitgliedEntfernen(tId, wer);
     await tresoreLaden();
-    if (r['wechselNoetig'] == true) return schluesselWechseln(tId);
+    if (r['wechselNoetig'] == true || vorher) return schluesselWechseln(tId, entfernt: {wer});
     return null;
   }
 
@@ -2103,7 +2125,7 @@ class TresorDienst extends ChangeNotifier {
     final antwort = await api.dienstAdminListe();
     final k = _konto;
     final id = kontoId;
-    return adminListePruefen(
+    final p = adminListePruefen(
       krypto,
       dienst: dienst,
       antwort: antwort,
@@ -2111,6 +2133,18 @@ class TresorDienst extends ChangeNotifier {
       meinKonto: id,
       meine: k == null || id == null ? null : krypto.oeffentlich(k, id),
     );
+    // Rollback der Liste (dritte Prüfung): höchste gesehene Version im sicheren Speicher
+    // merken (wie den Ablage-Stand, N3); eine ältere – oder bei gleicher Version eine
+    // andere – gilt als «veraltete Liste».
+    final v = p.version;
+    final dienstKonto = dienst?['kontoId'] as String?;
+    if (v == null || dienstKonto == null || p.stand == AdminPruefStand.signatur) return p;
+    final schluessel = 'adminliste|$dienstKonto';
+    final hash = AblageStand.hashVon(utf8Bytes(p.signatur ?? ''));
+    final alt = await ablageStand.lesen(schluessel);
+    if (alt != null && (alt.version > v || (alt.version == v && alt.hash != hash))) return p.veraltetGegen(alt.version);
+    if (alt == null || alt.version < v) await ablageStand.schreiben(schluessel, AblageStand(v, hash));
+    return p;
   }
 
   /// Passt der Dienst beim Server zum in die App eingebauten Schlüssel (N2)?
@@ -2455,8 +2489,12 @@ class TresorDienst extends ChangeNotifier {
   /// Fertig, wenn das laufende Neu-Verschlüsseln durch ist (für Tests).
   Future<void> get anhaengeUmschluesselnFertig => _umschluesseln ?? Future<void>.value();
 
+  /// Tresore, in denen dieses Gerät mit Entfernten gewechselt hat und noch nicht alle
+  /// Anhänge ersetzt sind (A1: unabhängig von der Zahl des Servers).
+  final _ersetzenOffen = <String>{};
+
   bool _umschluesselnNoetig(TresorInfo t) =>
-      t.aktiv && !t.verwaltet && t.rolle.darfSchreiben && t.anhaengeNeuVerschluesseln > 0 && _schluessel[t.id] != null;
+      t.aktiv && !t.verwaltet && t.rolle.darfSchreiben && (t.anhaengeNeuVerschluesseln > 0 || _ersetzenOffen.contains(t.id)) && _schluessel[t.id] != null;
 
   /// Offene Anhänge aller Tresore im Hintergrund neu verschlüsseln (nicht doppelt,
   /// nicht am geteilten Telefon). Auch der Knopf «Erneut versuchen».
@@ -2488,20 +2526,34 @@ class TresorDienst extends ChangeNotifier {
     final tId = info.id;
     final t = _schluessel[tId];
     if (t == null) return;
-    final liste = [
-      for (final j in ((await api.anhaenge(tId))['anhaenge'] as List).cast<Map<String, dynamic>>())
-        if (j['neuVerschluesseln'] == true && j['schluesselVersion'] == t.version) AnhangRoh.ausJson(j),
-    ];
+    // Zu ersetzen: was der Server markiert hat oder was im Kopf «ersetzen» trägt (A1; der
+    // Server kann eine Markierung verschweigen, den Kopf nicht ändern).
+    final liste = <(AnhangRoh, AnhangKopf?)>[];
+    for (final j in ((await api.anhaenge(tId))['anhaenge'] as List).cast<Map<String, dynamic>>()) {
+      if (j['schluesselVersion'] != t.version) continue;
+      final roh = AnhangRoh.ausJson(j);
+      AnhangKopf? kopf;
+      try {
+        kopf = _ak.kopfOeffnen(t, roh);
+      } on Exception {
+        kopf = null;
+      }
+      if (roh.neuVerschluesseln || (kopf?.ersetzen ?? false)) {
+        liste.add((roh, kopf));
+      } else {
+        kopf?.vernichten();
+      }
+    }
     var fertig = 0;
     var unlesbar = 0;
     anhaengeUnlesbar.removeWhere((u) => u.tresorId == tId);
     umschluesselung = AnhangUmschluesselung(tresorName: info.anzeigeName, fertig: 0, alle: liste.length);
     notifyListeners();
-    for (final roh in liste) {
+    for (final (roh, kopf) in liste) {
       if (_konto == null || _schluessel[tId] != t) return; // gesperrt oder inzwischen neuer Schlüssel
       final AnhangKopf alt;
       try {
-        alt = _ak.kopfOeffnen(t, roh);
+        alt = kopf ?? (throw KryptoFehler('Kopf unlesbar'));
       } on Exception {
         // Unlesbar: zählt nicht als offen; bleibt markiert, «Löschen» bietet die Oberfläche an.
         unlesbar++;
@@ -2511,7 +2563,17 @@ class TresorDienst extends ChangeNotifier {
         continue;
       }
       try {
-        final datei = _ak.inhaltOeffnen(tId, alt, await api.anhangHerunterladen(tId, roh.id));
+        final Uint8List datei;
+        try {
+          datei = _ak.inhaltOeffnen(tId, alt, await api.anhangHerunterladen(tId, roh.id));
+        } on KryptoFehler {
+          // Inhalt passt nicht zum Kopf (A1: verändert): nicht übernehmen, als «unlesbar» anbieten.
+          unlesbar++;
+          anhaengeUnlesbar.add(AnhangUnlesbar(tresorId: tId, tresorName: info.anzeigeName, anhangId: roh.id, imPapierkorb: roh.geloescht != null));
+          umschluesselung = AnhangUmschluesselung(tresorName: info.anzeigeName, fertig: fertig, alle: liste.length - unlesbar);
+          notifyListeners();
+          continue;
+        }
         final AnhangNeu neu;
         try {
           neu = _ak.erstellen(t, roh.eintragId, krypto.neueId(), name: alt.name, typ: alt.typ, datei: datei);
@@ -2528,6 +2590,7 @@ class TresorDienst extends ChangeNotifier {
       umschluesselung = AnhangUmschluesselung(tresorName: info.anzeigeName, fertig: fertig, alle: liste.length - unlesbar);
       notifyListeners();
     }
+    _ersetzenOffen.remove(tId);
     if (tId == tresorId && _konto != null) await _anhaengeLaden();
   }
 

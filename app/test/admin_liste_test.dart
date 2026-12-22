@@ -213,12 +213,12 @@ void main() {
     }
 
     /// Wie der Tresor-Dienst: Liste signieren und beim Server ablegen.
-    void veroeffentlichen(List<(String, OeffentlicheSchluessel)> admins, {Kontoschluessel? mit}) {
+    void veroeffentlichen(List<(String, OeffentlicheSchluessel)> admins, {Kontoschluessel? mit, int version = 1}) {
       final l = <String, dynamic>{
-        'dienstKonto': dienstO.kontoId, 'version': 1, 'zeit': '2026-12-22T10:00:00.000Z',
+        'dienstKonto': dienstO.kontoId, 'version': version, 'zeit': '2026-12-22T10:00:00.000Z',
         'admins': [for (final (sub, o) in admins) {'sub': sub, 'kontoId': o.kontoId, 'box': b64(o.box), 'sign': b64(o.sign)}],
       };
-      final text = adminListeText(dienstKonto: dienstO.kontoId, version: 1, zeit: l['zeit'] as String, admins: [
+      final text = adminListeText(dienstKonto: dienstO.kontoId, version: version, zeit: l['zeit'] as String, admins: [
         for (final (sub, o) in admins) VerankerterAdmin(sub: sub, kontoId: o.kontoId, box: o.box, sign: o.sign),
       ]);
       l['signatur'] = b64(sodium.crypto.sign.detached(message: text, secretKey: (mit ?? dienstK).sign.secretKey));
@@ -237,15 +237,35 @@ void main() {
       expect((await bert.adminPruefungLaden(status)).stand, AdminPruefStand.nichtVerankert);
       // Für bert ist ein anderer Schlüssel verankert (z. B. vom Server untergeschoben, bevor N4 behoben war)
       final falsch = k.oeffentlich(k.neueKontoschluessel(), bert.kontoId!);
-      veroeffentlichen([('anna', schluessel(anna)), ('bert', falsch)]);
+      veroeffentlichen([('anna', schluessel(anna)), ('bert', falsch)], version: 2);
       expect((await bert.adminPruefungLaden(status)).stand, AdminPruefStand.anderer);
       // Liste mit einem fremden Schlüssel signiert
-      veroeffentlichen([('anna', schluessel(anna))], mit: k.neueKontoschluessel());
+      veroeffentlichen([('anna', schluessel(anna))], mit: k.neueKontoschluessel(), version: 3);
       expect((await anna.adminPruefungLaden(status)).stand, AdminPruefStand.signatur);
       // Gesperrt: kein eigener Schlüssel zur Hand
       veroeffentlichen([('anna', schluessel(anna))]);
       anna.sperren();
       expect((await anna.adminPruefungLaden(status)).stand, AdminPruefStand.gesperrt);
+    });
+
+    test('Dritte Prüfung: ältere (gültig signierte) Liste als «veraltete Liste» rot', () async {
+      final anna = await admin('anna');
+      final status = await server.als('anna').dienstStatus();
+      veroeffentlichen([('anna', schluessel(anna))], version: 3);
+      expect((await anna.adminPruefungLaden(status!)).stand, AdminPruefStand.gut);
+      // Server spielt Version 2 ein (z. B. vor dem Entzug eines Admins)
+      final falsch = k.oeffentlich(k.neueKontoschluessel(), k.neueId());
+      veroeffentlichen([('anna', schluessel(anna)), ('mallory', falsch)], version: 2);
+      final p = await anna.adminPruefungLaden(status);
+      expect(p.stand, AdminPruefStand.veraltet);
+      expect(p.text, contains('Veraltete Liste'));
+      expect(p.text, contains('Version 3'));
+      // Gleiche Version, anderer Inhalt: ebenfalls verdächtig
+      veroeffentlichen([('anna', schluessel(anna)), ('mallory', falsch)], version: 3);
+      expect((await anna.adminPruefungLaden(status)).stand, AdminPruefStand.veraltet);
+      // Neuere Liste: wieder gut
+      veroeffentlichen([('anna', schluessel(anna))], version: 4);
+      expect((await anna.adminPruefungLaden(status)).stand, AdminPruefStand.gut);
     });
 
     testWidgets('Seite zeigt das grüne Häkchen, die Admins mit Namen und den Dienst-Code klar beschriftet', (tester) async {

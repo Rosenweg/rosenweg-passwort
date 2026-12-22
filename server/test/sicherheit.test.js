@@ -140,7 +140,7 @@ test('PoC M1: Name des persönlichen Tresors lässt sich nicht überschreiben', 
   assert.equal((await p.api.get('/tresore')).body.tresore[0].name, tr.name);
 });
 
-test('M1: Server behält frühere Fassungen eines Eintrags (N6: 30 Tage alle); Schlüsselwechsel räumt sie weg', async () => {
+test('M1: Server behält frühere Fassungen eines Eintrags (N6: 30 Tage alle); Schlüsselwechsel schlüsselt sie um (V2)', async () => {
   const admin = await person('m1-admin', ['technik']);
   const zwei = await person('m1-zwei');
   const t = await gruppe(admin);
@@ -164,16 +164,29 @@ test('M1: Server behält frühere Fassungen eines Eintrags (N6: 30 Tage alle); S
   const eigen = (await fremd.api.get('/tresore')).body.tresore[0];
   assert.deepEqual((await fremd.api.get(`/tresore/${eigen.id}/eintraege/${eId}/verlauf`)).body.fassungen, []);
 
-  // Schlüsselwechsel: frühere Fassungen (alter Schlüssel) weg
+  // Schlüsselwechsel: frühere Fassungen werden umgeschlüsselt, nicht gelöscht (dritte Prüfung, V2)
   const neu = admin.c.s.randombytes_buf(32);
   const { body: { eintraege } } = await admin.api.get(`/tresore/${t.id}/eintraege`);
-  r = await admin.api.post(`/tresore/${t.id}/schluesselwechsel`, {
+  const body = {
     basisVersion: 1, name: admin.c.name(t.id, 2, neu, 'Vorstand'),
     zugaenge: [admin.c.zugang(t.id, 2, neu, admin.c.ich), admin.c.zugang(t.id, 2, neu, zwei.c.ich)],
     eintraege: eintraege.map((e) => ({ id: e.id, basisVersion: e.version, umschlag: admin.c.eintragMit(t.id, neu, 2, e.id, admin.c.eintragLesenMit(t.id, t.schl, 1, e.id, e.umschlag)) })),
-  });
+  };
+  r = await admin.api.post(`/tresore/${t.id}/schluesselwechsel`, body);
+  assert.equal(r.body.fehler, 'verlauf_geaendert', 'ohne Fassungen kein Wechsel');
+  const { body: { fassungen } } = await admin.api.get(`/tresore/${t.id}/verlauf`);
+  assert.equal(fassungen.length, 7);
+  const umV = (x) => ({ eintragId: x.eintragId, version: x.version, umschlag: admin.c.eintragMit(t.id, neu, 2, x.eintragId, admin.c.eintragLesenMit(t.id, t.schl, 1, x.eintragId, x.umschlag)) });
+  r = await admin.api.post(`/tresore/${t.id}/schluesselwechsel`, { ...body, verlauf: fassungen.slice(1).map(umV) });
+  assert.equal(r.body.fehler, 'verlauf_geaendert', 'alle Fassungen, nicht weniger');
+  r = await admin.api.post(`/tresore/${t.id}/schluesselwechsel`, { ...body, verlauf: fassungen.map(umV) });
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.deepEqual((await admin.api.get(`/tresore/${t.id}/eintraege/${eId}/verlauf`)).body.fassungen, []);
+  const danach = (await admin.api.get(`/tresore/${t.id}/eintraege/${eId}/verlauf`)).body.fassungen;
+  assert.deepEqual(danach.map((x) => [x.version, x.schluesselVersion]), [7, 6, 5, 4, 3, 2, 1].map((v) => [v, 2]));
+  assert.equal(admin.c.eintragLesenMit(t.id, neu, 2, eId, danach[6].umschlag).passwort, 'pw-1');
+  assert.equal(danach[6].geaendertVon, admin.id, 'Autor der Fassung bleibt');
+  const { rows: [e] } = await u.pool.query('SELECT geaendert_von FROM eintrag WHERE id = $1', [eId]);
+  assert.equal(e.geaendert_von, zwei.id, 'Umschlüsseln macht den Wechselnden nicht zum Autor');
 });
 
 // ───── K1 (Server-Teil): Mitglieder ohne nachweisbaren Schlüssel auslassen ─────

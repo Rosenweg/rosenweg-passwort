@@ -74,6 +74,8 @@ void main() {
 
     // Bösartiger Server: mallory «aktiv» (nie freigeschaltet), dazu «Wechsel nötig».
     server.mitglieder[tId]![mallory.kontoId!] = {'rolle': 'lesen', 'status': 'aktiv', 'quelle': 'manuell', 'version': 0};
+    // bert ist wirklich entfernt (dritte Prüfung, E1: sonst bricht der Wechsel ab)
+    server.mitglieder[tId]!.remove(bert.kontoId!);
     server.entfernt[tId] = [bert.kontoId!];
 
     await anna.tresoreLaden();
@@ -93,6 +95,8 @@ void main() {
     final (clara, _) = await person('clara');
     await anna.mitgliedHinzufuegen(tId, clara.kontoId!, Rolle.lesen);
     await anna.freischalten(anna.wartende.single);
+    // Freiwilliger Wechsel nur mit «verwalten» (dritte Prüfung, V2)
+    server.mitglieder[tId]![bert.kontoId!]!['rolle'] = 'verwalten';
     // bert wechselt: anna (geprüft) und clara (Zugang von anna signiert) bekommen den neuen Schlüssel
     final w = await bert.schluesselWechseln(tId);
     expect(w.ausgelassen, isEmpty);
