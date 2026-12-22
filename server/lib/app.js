@@ -11,6 +11,7 @@ const { transaktion, protokollieren: protokoll } = require('./db');
 const P = require('./pruefen');
 const { middleware, AnmeldeFehler } = require('./auth');
 const gruppen = require('./gruppen');
+const { bindungLesen } = gruppen;
 const dienst = require('./dienst');
 const kontoEntsperren = require('./konto');
 const geteilt = require('./geteilt');
@@ -114,6 +115,15 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
   api.use((req, res, next) => {
     if (!req.nutzer.geteilt || erlaubtAmTelefon(req.method, req.path)) return next();
     res.status(403).json({ fehler: 'nicht_am_geteilten_telefon' });
+  });
+  // … und Einträge schreiben nur mit einer Sitzung nach dem PIN-Nachweis (N6): Das
+  // Token allein (das die Anlage selbst ausstellen kann) überschreibt nichts.
+  api.use((req, res, next) => {
+    if (!req.nutzer.geteilt || !geteilt.brauchtSitzung(req.method, req.path)) return next();
+    geteiltApi.sitzungPruefen(req).then((ok) => {
+      if (ok) return next();
+      res.status(403).json({ fehler: 'pin_sitzung' });
+    }, next);
   });
 
   const asynchron = (fn) => (req, res, next) => fn(req, res, next).catch(next);
@@ -235,8 +245,9 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
     if (!P.signaturOk(sign, P.signText('tresorzugang', [tresorId, 1, id], versiegelt), zSignatur)) {
       throw new P.EingabeFehler('tresor.zugang.signatur', 'signatur');
     }
+    const zBindung = bindungLesen(t.zugang?.bindung, 'tresor.zugang.bindung');
     const geraet = b.geraet ? geraetLesen(b.geraet, id, sign) : null;
-    return { id, box, sign, signatur, salz, ops, mem, whUmschlag, tresorId, name, versiegelt, zSignatur, geraet };
+    return { id, box, sign, signatur, salz, ops, mem, whUmschlag, tresorId, name, versiegelt, zSignatur, zBindung, geraet };
   }
 
   async function kontoAnlegen(db, req, e) {
@@ -250,9 +261,9 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
       [e.tresorId, e.name, e.id],
     );
     await db.query(
-      `INSERT INTO mitglied (tresor_id, konto_id, rolle, status, quelle, zugang_versiegelt, zugang_signatur, zugang_von, schluessel_version)
-       VALUES ($1,$2,'verwalten','aktiv','besitzer',$3,$4,$2,1)`,
-      [e.tresorId, e.id, e.versiegelt, e.zSignatur],
+      `INSERT INTO mitglied (tresor_id, konto_id, rolle, status, quelle, zugang_versiegelt, zugang_signatur, zugang_von, schluessel_version, zugang_bindung)
+       VALUES ($1,$2,'verwalten','aktiv','besitzer',$3,$4,$2,1,$5)`,
+      [e.tresorId, e.id, e.versiegelt, e.zSignatur, e.zBindung],
     );
   }
 
@@ -441,7 +452,7 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
     if (!k) return;
     const { rows } = await pool.query(
       `SELECT t.id, t.art, t.name_umschlag, t.schluessel_version, t.ad_gruppe,
-              m.rolle, m.status, m.zugang_versiegelt, m.zugang_signatur, m.zugang_von, m.schluessel_version AS zugang_version,
+              m.rolle, m.status, m.zugang_versiegelt, m.zugang_signatur, m.zugang_bindung, m.zugang_von, m.schluessel_version AS zugang_version,
               (SELECT count(*)::int FROM mitglied w WHERE w.tresor_id = t.id AND w.status = 'ausstehend') AS wartend,
               (SELECT count(*)::int FROM mitglied v WHERE v.tresor_id = t.id AND v.status = 'aktiv' AND v.rolle = 'verwalten') AS verwalter,
               (SELECT count(*)::int FROM mitglied a WHERE a.tresor_id = t.id) AS mitglieder,
@@ -470,7 +481,10 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
           anhaengeNeuVerschluesseln: r.anhaenge_offen,
         } : {}),
         zugang: r.status === 'aktiv'
-          ? { versiegelt: b64(r.zugang_versiegelt), signatur: b64(r.zugang_signatur), vonKonto: r.zugang_von, version: r.zugang_version }
+          ? {
+            versiegelt: b64(r.zugang_versiegelt), signatur: b64(r.zugang_signatur), vonKonto: r.zugang_von, version: r.zugang_version,
+            ...(r.zugang_bindung ? { bindung: b64(r.zugang_bindung) } : {}),
+          }
           : null,
       })),
     });
@@ -528,8 +542,33 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
   }));
 
   const MAX_EINTRAG = 64 * 1024;
-  /** So viele frühere Fassungen je Eintrag behält der Server (Wiederherstellen nach Überschreiben). */
-  const VERLAUF_BEHALTEN = 5;
+  /**
+   * Frühere Fassungen je Eintrag (Wiederherstellen nach Überschreiben, N6): alle der
+   * letzten VERLAUF_TAGE, dazu immer die jüngste Fassung jedes Schreibers (Konto und
+   * Weg, siehe schreiber()), höchstens VERLAUF_HOECHSTENS (die ältesten fallen zuerst
+   * weg, nie aber die jüngste eines Schreibers). So kann niemand mit vielen
+   * Änderungen die Fassungen eines anderen aus dem Verlauf drängen.
+   */
+  const VERLAUF_TAGE = 30;
+  const VERLAUF_HOECHSTENS = 200;
+
+  /** Über welchen Weg geschrieben wird: null = eigenes Token, 'telefon:<ext>' = Token der Anlage. */
+  const schreiber = (req) => (req.nutzer.geteilt ? `telefon:${req.nutzer.geteilt.telefon}` : null);
+
+  async function verlaufAufraeumen(db, eintragId) {
+    await db.query(
+      `WITH juengste AS (
+         SELECT DISTINCT ON (geaendert_von, COALESCE(geaendert_ueber, '')) id
+           FROM eintrag_verlauf WHERE eintrag_id = $1
+          ORDER BY geaendert_von, COALESCE(geaendert_ueber, ''), version DESC
+       ), rang AS (
+         SELECT id, ersetzt, row_number() OVER (ORDER BY version DESC) AS n FROM eintrag_verlauf WHERE eintrag_id = $1
+       )
+       DELETE FROM eintrag_verlauf v USING rang r
+        WHERE v.id = r.id AND v.id NOT IN (SELECT id FROM juengste)
+          AND (r.ersetzt < now() - make_interval(days => $2) OR r.n > $3)`,
+      [eintragId, VERLAUF_TAGE, VERLAUF_HOECHSTENS]);
+  }
 
   api.post('/tresore/:tresor/eintraege', asynchron(async (req, res) => {
     const b = req.body || {};
@@ -541,9 +580,9 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
       if (!m) return null;
       if (sv !== m.schluesselVersion) return { status: 409, body: { fehler: 'schluessel_veraltet', schluesselVersion: m.schluesselVersion } };
       const r = await db.query(
-        `INSERT INTO eintrag (id, tresor_id, umschlag, schluessel_version, geaendert_von)
-         VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING RETURNING *`,
-        [id, m.tresorId, umschlag, sv, m.konto.id],
+        `INSERT INTO eintrag (id, tresor_id, umschlag, schluessel_version, geaendert_von, geaendert_ueber)
+         VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO NOTHING RETURNING *`,
+        [id, m.tresorId, umschlag, sv, m.konto.id, schreiber(req)],
       );
       if (!r.rowCount) return { status: 409, body: { fehler: 'id_vergeben' } };
       await protokoll(db, m.konto.id, 'eintrag_angelegt', { tresor: m.tresorId, eintrag: id }, { groesse: umschlag.length });
@@ -571,18 +610,16 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
       if (!alt) return { status: 404, body: { fehler: 'unbekannt' } };
       if (alt.version !== basis) return { status: 409, body: { fehler: 'konflikt', aktuell: eintragJson(alt) } };
       if (alt.geloescht) return { status: 409, body: { fehler: 'geloescht', aktuell: eintragJson(alt) } };
-      // Bisherige Fassung behalten (die letzten VERLAUF_BEHALTEN je Eintrag).
+      // Bisherige Fassung behalten (siehe verlaufAufraeumen).
       await db.query(
-        `INSERT INTO eintrag_verlauf (eintrag_id, tresor_id, version, umschlag, schluessel_version, geaendert, geaendert_von, ersetzt_von)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (eintrag_id, version) DO NOTHING`,
-        [alt.id, alt.tresor_id, alt.version, alt.umschlag, alt.schluessel_version, alt.geaendert, alt.geaendert_von, m.konto.id]);
-      await db.query(
-        `DELETE FROM eintrag_verlauf WHERE eintrag_id = $1 AND id NOT IN
-           (SELECT id FROM eintrag_verlauf WHERE eintrag_id = $1 ORDER BY version DESC LIMIT $2)`, [alt.id, VERLAUF_BEHALTEN]);
+        `INSERT INTO eintrag_verlauf (eintrag_id, tresor_id, version, umschlag, schluessel_version, geaendert, geaendert_von, ersetzt_von, geaendert_ueber)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (eintrag_id, version) DO NOTHING`,
+        [alt.id, alt.tresor_id, alt.version, alt.umschlag, alt.schluessel_version, alt.geaendert, alt.geaendert_von, m.konto.id, alt.geaendert_ueber]);
+      await verlaufAufraeumen(db, alt.id);
       const { rows: [neu] } = await db.query(
         `UPDATE eintrag SET umschlag=$3, schluessel_version=$4, version=version+1, aenderung=nextval('aenderung_seq'),
-                geaendert=now(), geaendert_von=$5 WHERE id=$1 AND tresor_id=$2 RETURNING *`,
-        [id, m.tresorId, umschlag, sv, m.konto.id],
+                geaendert=now(), geaendert_von=$5, geaendert_ueber=$6 WHERE id=$1 AND tresor_id=$2 RETURNING *`,
+        [id, m.tresorId, umschlag, sv, m.konto.id, schreiber(req)],
       );
       await protokoll(db, m.konto.id, 'eintrag_geaendert', { tresor: m.tresorId, eintrag: id }, { version: neu.version });
       return { status: 200, body: eintragJson(neu) };
@@ -625,8 +662,8 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
         if (alt.version !== basis) return { status: 409, body: { fehler: 'konflikt', aktuell: eintragJson(alt) } };
         const { rows: [neu] } = await db.query(
           `UPDATE eintrag SET geloescht=${geloescht ? 'now()' : 'NULL'}, version=version+1, aenderung=nextval('aenderung_seq'),
-                  geaendert=now(), geaendert_von=$3 WHERE id=$1 AND tresor_id=$2 RETURNING *`,
-          [id, m.tresorId, m.konto.id],
+                  geaendert=now(), geaendert_von=$3, geaendert_ueber=$4 WHERE id=$1 AND tresor_id=$2 RETURNING *`,
+          [id, m.tresorId, m.konto.id, schreiber(req)],
         );
         await protokoll(db, m.konto.id, geloescht ? 'eintrag_geloescht' : 'eintrag_wiederhergestellt', { tresor: m.tresorId, eintrag: id });
         return { status: 200, body: eintragJson(neu) };

@@ -4,7 +4,11 @@
 //
 //   node tresor-dienst.js einrichten [--ersetzen]   neues Dienst-Konto, zeigt den Wiederherstellungscode
 //   node tresor-dienst.js wiederherstellen          Schlüssel mit dem Code vom Papier zurückholen
-//   node tresor-dienst.js pruefcode                 Prüfcode und Stand der Bestätigung zeigen
+//   node tresor-dienst.js pruefcode                 Prüfcode, öffentlicher Schlüssel (für den Pin in der App) und Stand
+//   node tresor-dienst.js admins                    verankerte Admin-Schlüssel zeigen
+//   node tresor-dienst.js admin-verankern <konto-id|sub> [--ersetzen]
+//                                                   Admin-Schlüssel nach Vergleich des Prüfcodes verankern
+//   node tresor-dienst.js ablage-annehmen           nach einem Ablage-Alarm den Stand des Servers bewusst annehmen
 //   node tresor-dienst.js gesund                    für den Healthcheck
 //   node tresor-dienst.js                           laufen (Standard)
 //
@@ -15,12 +19,14 @@ const path = require('node:path');
 const readline = require('node:readline/promises');
 const K = require('./lib/krypto');
 const authentik = require('./lib/authentik');
-const { dienst, apiKlient, ApiFehler } = require('./lib/tresordienst');
+const { dienst, apiKlient, ApiFehler, lokalerStand } = require('./lib/tresordienst');
 const { signalWecker } = require('./lib/dienstsignale');
 
 const env = process.env;
 const DATEN = env.DIENST_DATEN || '/daten';
 const SCHLUESSEL = path.join(DATEN, 'dienst-schluessel.json');
+// Version und Hash der zuletzt gesehenen Ablage (Rollback-Schutz, N5): im selben Volume.
+const ABLAGE_STAND = path.join(DATEN, 'ablage-stand.json');
 const LEBT = path.join(env.DIENST_LEBT_VERZEICHNIS || '/tmp', 'tresor-dienst.lebt');
 // Rückfall: so oft läuft der Dienst auch ohne Signal (AD-Änderungen in authentik, Strom weg).
 const SEKUNDEN = Number(env.DIENST_SEKUNDEN || 600);
@@ -111,6 +117,8 @@ async function pruefcode() {
   const { kontoId, konto } = schluesselLesen();
   const o = K.oeffentlich(konto, kontoId);
   console.log(`Konto: ${kontoId}\nPrüfcode: ${K.pruefcode(o.box, o.sign)}`);
+  // Öffentlich, kein Geheimnis: fest in der App (app/lib/dienste/dienst_pin.dart, DIENST_SCHLUESSEL).
+  console.log(`Öffentlicher Schlüssel (box ‖ sign, hex): ${Buffer.concat([o.box, o.sign]).toString('hex')}`);
   try {
     const d = await api().get('/dienst/konto');
     const stand = d.kontoId !== kontoId ? 'anderes Konto beim Server!' : d.widerrufen ? 'widerrufen' : d.bestaetigt ? `bestätigt (${d.bestaetigt})` : 'wartet auf Bestätigung';
@@ -129,13 +137,55 @@ function gesund() {
   }
 }
 
-async function laufen() {
+function dienstBauen() {
   const { kontoId, konto } = schluesselLesen();
   const a = api();
   const { apiUrl, apiToken } = { apiUrl: env.AUTHENTIK_API_URL || '', apiToken: env.AUTHENTIK_API_TOKEN || '' };
   if (!apiUrl || !apiToken) throw new Error('AUTHENTIK_API_URL und AUTHENTIK_API_TOKEN fehlen (nur lesendes Token, siehe AUSROLLEN.md).');
   const adminGruppen = (env.ADMIN_GRUPPEN || 'technik,präsident,praesident').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
-  const d = dienst({ api: a, authentik: authentik.klient({ apiUrl, apiToken }), konto, kontoId, adminGruppen });
+  const d = dienst({ api: a, authentik: authentik.klient({ apiUrl, apiToken }), konto, kontoId, adminGruppen, lokal: lokalerStand(ABLAGE_STAND) });
+  return { d, a, kontoId };
+}
+
+async function frage(text) {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return (await rl.question(text)).trim().toLowerCase();
+  } finally {
+    rl.close();
+  }
+}
+
+async function admins() {
+  const { d } = dienstBauen();
+  const liste = await d.admins();
+  if (!liste.length) console.log('Noch kein Admin verankert (beim ersten Lauf nach der Bestätigung: der bestätigende Admin).');
+  for (const x of liste) console.log(`${x.sub}  Konto ${x.kontoId}  Prüfcode ${x.pruefcode}  seit ${x.seit} (${x.quelle})`);
+}
+
+async function adminVerankern(wer, ersetzen) {
+  if (!wer) throw new Error('admin-verankern <konto-id|sub> [--ersetzen]');
+  const { d } = dienstBauen();
+  const r = await d.adminManuellVerankern(wer, async (a) => {
+    console.log(`\n${a.ersetzt ? 'ERSETZEN – ' : ''}Admin ${a.name} (${a.sub}, Konto ${a.kontoId})\n  Prüfcode laut Server: ${a.pruefcode}\n`);
+    console.log('Vergleiche ihn mit «Mein Prüfcode» in der App dieser Person (persönlich oder am Telefon).');
+    return (await frage('Stimmt er genau überein? (ja/nein) ')) === 'ja';
+  }, { ersetzen });
+  console.log(r.schon ? 'Schon verankert.' : r.verankert ? 'Verankert.' : 'Nichts geändert.');
+}
+
+async function ablageAnnehmen() {
+  const { d } = dienstBauen();
+  console.log('Nach einem Ablage-Alarm den Stand des Servers annehmen. Nur, wenn klar ist, warum er sich geändert hat');
+  console.log('(z. B. Datenbank aus einer Sicherung zurückgeholt). Bei einer leeren Ablage lernt der Dienst alle Personen neu');
+  console.log('(jede braucht wieder die Bestätigung eines Admins).');
+  if ((await frage('Stand des Servers annehmen? (ja/nein) ')) !== 'ja') return console.log('Nichts geändert.');
+  const r = await d.ablageAnnehmen();
+  console.log(`Angenommen: Version ${r.version}${r.leer ? ' (leer)' : ''}.`);
+}
+
+async function laufen() {
+  const { d, a, kontoId } = dienstBauen();
   // Gehört der Schlüssel zum Dienst-Konto beim Server?
   const server = await a.get('/dienst/konto');
   if (server.kontoId !== kontoId || server.boxPublic !== b64(d.ich.box)) {
@@ -161,7 +211,8 @@ async function laufen() {
   while (weiter) {
     try {
       const e = await d.lauf();
-      fs.writeFileSync(LEBT, new Date().toISOString());
+      // Bei Ablage-Alarm nicht «gesund» melden: der Healthcheck schlägt an.
+      if (e.status !== 'ablage_alarm') fs.writeFileSync(LEBT, new Date().toISOString());
       if (e.eingerichtet || e.freigegeben || e.entfernt || e.gewechselt || e.wartet.length) {
         console.log(`Tresor-Dienst: ${e.tresore} Tresore, ${e.eingerichtet} eingerichtet, ${e.freigegeben} freigegeben, `
           + `${e.entfernt} entfernt, ${e.gewechselt} Schlüsselwechsel${e.wartet.length ? `, warten auf Admin: ${e.wartet.join(', ')}` : ''}`);
@@ -189,6 +240,9 @@ async function main() {
     case 'einrichten': return einrichten(rest.includes('--ersetzen'));
     case 'wiederherstellen': return wiederherstellen();
     case 'pruefcode': return pruefcode();
+    case 'admins': return admins();
+    case 'admin-verankern': return adminVerankern(rest.find((x) => !x.startsWith('--')), rest.includes('--ersetzen'));
+    case 'ablage-annehmen': return ablageAnnehmen();
     case 'gesund': return gesund();
     case 'laufen': return laufen();
     default: throw new Error(`Unbekannter Befehl «${befehl}»`);

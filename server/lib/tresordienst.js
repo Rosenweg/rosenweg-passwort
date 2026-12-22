@@ -22,8 +22,24 @@
 // Schlüssel dieser Person (Konto zurückgesetzt), braucht es wieder eine
 // Bestätigung – nie durch die Person selbst. Ein Konto, das der Dienst schon
 // einer anderen Person (authentik-sub) zugeordnet hat, bekommt nie Zugang.
+//
+// Admin-Schlüssel (Nachprüfung 12/2026, N4): Der Dienst verankert sie selbst
+// und überschreibt einen verankerten Schlüssel nie. Ein neuer oder geänderter
+// Admin-Schlüssel gilt erst mit der Bestätigung eines schon verankerten Admins
+// (nicht der Person selbst) oder nach «tresor-dienst.js admin-verankern» am
+// Dienst (Prüfcode vergleichen). Nur beim allerersten Lauf ohne verankerte
+// Admins verankert er den Admin, der ihn selbst bestätigt hat (Signatur über
+// die Dienstschlüssel; Prüfcode steht im Log). Wann er um eine Bestätigung
+// gebeten hat, merkt er sich selbst (Ablage), nicht der Server.
+//
+// Rollback der Ablage (N5): Version und Hash der zuletzt gesehenen Ablage
+// liegen zusätzlich lokal im Volume (lokalerStand). Liefert der Server eine
+// leere, ältere oder andere Ablage, schlägt der Dienst Alarm und gibt keine
+// Zugänge mehr, bis jemand am Dienst «ablage-annehmen» ausführt.
 'use strict';
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 const K = require('./krypto');
 
 const B = (x) => Buffer.from(x, 'base64');
@@ -79,6 +95,36 @@ function apiKlient({ basis, token, holen = fetch }) {
 }
 
 const oeffentlichAus = (k) => ({ kontoId: k.id ?? k.kontoId, box: B(k.boxPublic), sign: B(k.signPublic), signatur: B(k.signatur) });
+const sha256 = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
+
+/**
+ * Lokaler Stand der Ablage (N5): Version und SHA-256 des Umschlags, den der Dienst
+ * zuletzt gesehen oder geschrieben hat. Datei im Volume (neben dem Schlüssel).
+ */
+function lokalerStand(datei) {
+  return {
+    lesen() {
+      try {
+        return JSON.parse(fs.readFileSync(datei, 'utf8'));
+      } catch (e) {
+        if (e.code === 'ENOENT') return null;
+        throw new Error(`${datei} unlesbar (${e.message}) – Dienst hält an.`);
+      }
+    },
+    schreiben(j) {
+      fs.mkdirSync(path.dirname(datei), { recursive: true, mode: 0o700 });
+      const neu = `${datei}.neu`;
+      fs.writeFileSync(neu, `${JSON.stringify(j)}\n`, { mode: 0o600 });
+      fs.renameSync(neu, datei);
+    },
+  };
+}
+
+/** Für Tests: lokaler Stand im Speicher. */
+function speicherStand() {
+  let j = null;
+  return { lesen: () => j, schreiben: (x) => { j = x; } };
+}
 
 /**
  * @param {object} o
@@ -88,51 +134,157 @@ const oeffentlichAus = (k) => ({ kontoId: k.id ?? k.kontoId, box: B(k.boxPublic)
  * @param {string} o.kontoId
  * @param {string[]} o.adminGruppen  klein geschrieben
  */
-function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console }) {
+function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, lokal = speicherStand() }) {
   const ich = K.oeffentlich(konto, kontoId);
   let ablage = null;
   let ablageVersion = 0;
   let letzterStatus = '';
+  /** Grund, warum der Dienst angehalten hat (Ablage leer/zurückgerollt), sonst null. */
+  let alarm = null;
+  /** Admins, deren abweichenden Schlüssel der Dienst schon gemeldet hat (Log nicht fluten). */
+  const gemeldet = new Set();
+  const selbstAngefragt = (k, o) => {
+    const f = ablage.anfragen[k.id];
+    return Boolean(f && f.box === hex(o.box) && f.sign === hex(o.sign));
+  };
 
+  const ablageLeer = () => ({ v: 1, freigegeben: {}, admins: {}, anfragen: {} });
+
+  /**
+   * Ablage laden und gegen den lokalen Stand prüfen (N5). Leer, ältere Version oder
+   * gleiche Version mit anderem Inhalt: Alarm, der Dienst gibt nichts mehr frei.
+   */
   async function ablageLaden() {
     const a = await api.get('/konto/ablage');
+    const l = lokal.lesen();
+    if (l && l.kontoId === kontoId) {
+      const hash = a.umschlag ? sha256(a.umschlag) : null;
+      const grund = !a.umschlag && l.hash ? 'leer'
+        : a.version < l.version ? 'zurueck'
+          : a.version === l.version && hash !== l.hash ? 'veraendert' : null;
+      if (grund) {
+        if (alarm !== grund) {
+          log.error(`Tresor-Dienst: ALARM – der Server liefert ${grund === 'leer' ? 'eine leere' : grund === 'zurueck' ? 'eine ältere' : 'eine veränderte'} `
+            + `Ablage (Server Version ${a.version}, hier zuletzt ${l.version}). Es gibt keine Zugänge mehr, bis das geklärt ist `
+            + '(betrieb/AUSROLLEN.md, «Ablage-Alarm»; danach «node tresor-dienst.js ablage-annehmen»).');
+        }
+        alarm = grund;
+        return false;
+      }
+    }
+    alarm = null;
     ablageVersion = a.version;
-    ablage = { v: 1, freigegeben: {}, admins: {} };
+    ablage = ablageLeer();
     if (a.umschlag) {
       // Unlesbar = verändert: dann lieber nichts tun, als Schlüssel neu zu lernen.
       const j = K.ablageEntschluesseln(konto, kontoId, a.version, B(a.umschlag));
-      ablage = { v: 1, freigegeben: j.freigegeben || {}, admins: j.admins || {} };
+      ablage = { v: 1, freigegeben: j.freigegeben || {}, admins: j.admins || {}, anfragen: j.anfragen || {} };
+      if (!l || l.kontoId !== kontoId || l.version !== a.version) lokal.schreiben({ kontoId, version: a.version, hash: sha256(a.umschlag) });
     }
+    return true;
   }
 
   async function ablageSpeichern() {
-    const u = K.ablageVerschluesseln(konto, kontoId, ablageVersion + 1, ablage);
-    const r = await api.put('/konto/ablage', { basisVersion: ablageVersion, umschlag: b64(u) });
+    const u = b64(K.ablageVerschluesseln(konto, kontoId, ablageVersion + 1, ablage));
+    const r = await api.put('/konto/ablage', { basisVersion: ablageVersion, umschlag: u });
     ablageVersion = r.version;
+    lokal.schreiben({ kontoId, version: r.version, hash: sha256(u) });
+  }
+
+  /** Am Dienst bewusst den Stand des Servers annehmen (nach einem geklärten Alarm). */
+  async function ablageAnnehmen() {
+    const a = await api.get('/konto/ablage');
+    if (a.umschlag) K.ablageEntschluesseln(konto, kontoId, a.version, B(a.umschlag));
+    lokal.schreiben({ kontoId, version: a.version, hash: a.umschlag ? sha256(a.umschlag) : null, angenommen: new Date().toISOString() });
+    alarm = null;
+    return { version: a.version, leer: !a.umschlag };
   }
 
   const pin = (k) => ({ kontoId: k.kontoId, box: hex(k.box), sign: hex(k.sign) });
   const gleicherPin = (p, k) => p.kontoId === k.kontoId && p.box === hex(k.box) && p.sign === hex(k.sign);
 
+  /** Ist [k] laut authentik (vom Dienst selbst gelesen) ein aktiver Admin? */
+  const istAdmin = (k, ctx) => {
+    const a = k && ctx.nachUid.get(k.sub);
+    return Boolean(a?.aktiv && [...a.gruppen].some((g) => adminGruppen.includes(g)));
+  };
+
+  /** Ist der Schlüssel dieses Admin-Kontos beim Dienst verankert (genau dieser)? */
+  const adminVerankert = (k) => {
+    const p = k && ablage.admins[k.sub];
+    return Boolean(p && gleicherPin(p, oeffentlichAus(k)));
+  };
+
   /**
-   * Bestätigung eines Kontoschlüssels durch einen Admin, den der Dienst kennt:
-   * dessen Schlüssel war vor der Anfrage gemerkt, oder er hat den Dienst selbst
-   * bestätigt (Signatur geprüft).
+   * Bestätigung eines Kontoschlüssels durch einen Admin: dessen Schlüssel ist beim
+   * Dienst verankert (nie vom Server übernommen), er ist nicht die Person selbst,
+   * der Dienst hat selbst um genau diese Schlüssel gebeten (ablage.anfragen), und
+   * die Signatur stimmt.
    */
   function bestaetigungGueltig(b, k, person, ctx) {
     if (!b?.bestaetigt || b.widerrufen || !b.signatur || !b.vonKonto) return 'keine';
     const admin = ctx.konten.find((x) => x.id === b.vonKonto);
     if (!admin) return 'admin_unbekannt';
-    if (admin.sub === person.sub) return 'selbst';
-    const a = ctx.nachUid.get(admin.sub);
-    if (!a?.aktiv || ![...a.gruppen].some((g) => adminGruppen.includes(g))) return 'kein_admin';
-    const p = ablage.admins[admin.sub];
-    const ao = oeffentlichAus(admin);
-    // Der Admin-Schlüssel muss dem Dienst schon vor der Anfrage bekannt gewesen sein.
-    const dienstAdmin = ctx.dienstAdmin === admin.id && p && gleicherPin(p, ao);
-    if (!dienstAdmin && (!p || !gleicherPin(p, ao) || !(new Date(p.seit) < new Date(b.angefragt)))) return 'admin_schluessel_neu';
-    if (!K.bestaetigungPruefen(ao, k, B(b.signatur), K.ZWECK_KONTO)) return 'signatur';
+    if (admin.sub === person.sub || admin.id === person.id) return 'selbst';
+    if (!istAdmin(admin, ctx)) return 'kein_admin';
+    if (!adminVerankert(admin)) return 'admin_schluessel_neu';
+    const f = ablage.anfragen[person.id];
+    if (!f || f.box !== hex(k.box) || f.sign !== hex(k.sign)) return 'nicht_angefragt';
+    if (!K.bestaetigungPruefen(oeffentlichAus(admin), k, B(b.signatur), K.ZWECK_KONTO)) return 'signatur';
     return null;
+  }
+
+  /** Beim Server um eine Bestätigung bitten und sich selbst merken, für welche Schlüssel und wann. */
+  async function anfragen(k, o, grund, erneut, ctx) {
+    await api.post('/dienst/bestaetigungen', { kontoId: k.id, grund, erneut });
+    ablage.anfragen[k.id] = { box: hex(o.box), sign: hex(o.sign), zeit: new Date().toISOString(), grund };
+    ctx.ablageGeaendert = true;
+    // Für die übrigen Tresore dieses Laufs: angefragt, offen.
+    ctx.bestaetigungen = [...ctx.bestaetigungen.filter((x) => x.kontoId !== k.id), { kontoId: k.id, grund, angefragt: new Date().toISOString() }];
+  }
+
+  /**
+   * Admin-Schlüssel verankern (N4). Verankerte nie überschreiben; neue oder geänderte
+   * nur mit gültiger Bestätigung eines anderen verankerten Admins. Ohne jeden Anker
+   * (allererster Lauf) den Admin, der den Dienst bestätigt hat.
+   */
+  async function adminsVerankern(stand, ctx) {
+    const ohneAnker = Object.keys(ablage.admins).length === 0;
+    for (const k of stand.konten) {
+      if (!istAdmin(k, ctx)) continue;
+      const o = oeffentlichAus(k);
+      const p = ablage.admins[k.sub];
+      if (p && gleicherPin(p, o)) continue;
+      try {
+        K.oeffentlichePruefen(o);
+      } catch {
+        continue;
+      }
+      if (!p && ohneAnker && ctx.dienstAdminKandidat === k.id) {
+        ablage.admins[k.sub] = { ...pin(o), seit: new Date().toISOString(), quelle: 'dienst_bestaetigt' };
+        ctx.ablageGeaendert = true;
+        log.warn(`Tresor-Dienst: erster Admin verankert: ${k.name} (${k.id}), Prüfcode ${K.pruefcode(o.box, o.sign)}. `
+          + 'Bitte mit «Mein Prüfcode» in seiner App vergleichen; stimmt er nicht: Dienst anhalten (betrieb/AUSROLLEN.md).');
+        continue;
+      }
+      const b = ctx.bestaetigungen.find((x) => x.kontoId === k.id);
+      const warum = bestaetigungGueltig(b, o, k, ctx);
+      if (!warum) {
+        ablage.admins[k.sub] = { ...pin(o), seit: new Date().toISOString(), quelle: 'bestaetigt', von: b.vonKonto };
+        delete ablage.anfragen[k.id];
+        ctx.ablageGeaendert = true;
+        log.log(`Tresor-Dienst: Admin-Schlüssel von ${k.name} (${k.id}) verankert (bestätigt durch ${b.vonKonto})`);
+        continue;
+      }
+      const grund = p ? 'admin_schluessel_geaendert' : 'admin_neu';
+      if (p && !ctx.gemeldet.has(k.sub)) {
+        log.error(`Tresor-Dienst: Der Server liefert für Admin ${k.name} (${k.sub}) einen anderen Schlüssel als verankert – nicht übernommen`);
+        ctx.gemeldet.add(k.sub);
+      }
+      // Offene, selbst gestellte Anfrage abwarten; sonst (neu) anfragen – das setzt auch eine
+      // ungültige (z. B. vom Server gefälschte) Bestätigung zurück.
+      if (!b || b.widerrufen || warum !== 'keine' || !selbstAngefragt(k, o)) await anfragen(k, o, grund, Boolean(b), ctx);
+    }
   }
 
   /**
@@ -147,11 +299,8 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console })
     }
     const p = ablage.freigegeben[k.sub];
     if (p && gleicherPin(p, o)) return null;
-    if (ctx.dienstAdmin === k.id) {
-      const a = ctx.nachUid.get(k.sub);
-      const ap = ablage.admins[k.sub];
-      if (a?.aktiv && [...a.gruppen].some((g) => adminGruppen.includes(g)) && ap && gleicherPin(ap, o)) return null;
-    }
+    // Der Admin, der den Dienst bestätigt hat, mit verankertem Schlüssel.
+    if (ctx.dienstAdmin === k.id && istAdmin(k, ctx) && adminVerankert(k)) return null;
     const b = ctx.bestaetigungen.find((x) => x.kontoId === k.id);
     const warum = bestaetigungGueltig(b, o, k, ctx);
     if (!warum) return null;
@@ -167,15 +316,12 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console })
       let signierer = ich;
       let fremd = false;
       if (z.vonKonto !== kontoId) {
-        // Nach einem neuen Dienstschlüssel hat mich ein Mitglied freigeschaltet. Annehmen, wenn ich
-        // diesem Mitglied schon Zugang gab oder es laut authentik in der AD-Gruppe ist – und dann
-        // sofort den Schlüssel wechseln: Ein untergeschobener Schlüssel passt nicht zu den
-        // Einträgen (Wechsel scheitert), und der neue Schlüssel stammt in jedem Fall vom Dienst.
+        // Nach einem neuen Dienstschlüssel hat mich ein Mitglied freigeschaltet. Annehmen nur, wenn
+        // ich diesem Mitglied mit genau diesem Schlüssel schon Zugang gab (gemerkt, N7) – nie für
+        // ein Konto, das allein der Server meldet – und dann sofort den Schlüssel wechseln.
         const v = ctx.konten.find((x) => x.id === z.vonKonto);
         const p = v && ablage.freigegeben[v.sub];
-        const a = v && ctx.nachUid.get(v.sub);
-        const inGruppe = a?.aktiv && t.adGruppe && a.gruppen.has(t.adGruppe.toLowerCase());
-        if (!v || !((p && gleicherPin(p, oeffentlichAus(v))) || (!p && inGruppe))) {
+        if (!v || !p || !gleicherPin(p, oeffentlichAus(v))) {
           log.error(`Tresor-Dienst: Zugang zu ${t.id} von unbekanntem Konto ${z.vonKonto} – nicht angenommen`);
           continue;
         }
@@ -184,7 +330,8 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console })
       }
       try {
         schl.set(t.id, { version: z.version, fremd, schluessel: K.zugangOeffnen({
-          versiegelt: B(z.versiegelt), signatur: B(z.signatur), tresorId: t.id, version: z.version, ich: konto, meinKonto: kontoId, signierer,
+          versiegelt: B(z.versiegelt), signatur: B(z.signatur), bindung: z.bindung ? B(z.bindung) : null,
+          tresorId: t.id, version: z.version, ich: konto, meinKonto: kontoId, signierer,
         }) });
       } catch (e) {
         log.error(`Tresor-Dienst: Zugang zu ${t.id} ungültig (${e.message})`);
@@ -198,7 +345,7 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console })
     const z = K.zugangErstellen({ tresorId: t.id, version: 1, schluessel: s, fuer: ich, von: konto });
     await api.post(`/dienst/tresore/${t.id}/einrichten`, {
       name: b64(K.tresornameVerschluesseln(s, t.id, 1, t.adGruppe)),
-      zugang: { versiegelt: b64(z.versiegelt), signatur: b64(z.signatur) },
+      zugang: { versiegelt: b64(z.versiegelt), signatur: b64(z.signatur), bindung: b64(z.bindung) },
     });
     log.log(`Tresor-Dienst: Tresor für AD-Gruppe «${t.adGruppe}» eingerichtet`);
     return { version: 1, schluessel: s };
@@ -253,7 +400,7 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console })
         continue;
       }
       const z = K.zugangErstellen({ tresorId: t.id, version: neuV, schluessel: neu, fuer: o, von: konto });
-      zugaenge.push({ kontoId: z.kontoId, versiegelt: b64(z.versiegelt), signatur: b64(z.signatur) });
+      zugaenge.push({ kontoId: z.kontoId, versiegelt: b64(z.versiegelt), signatur: b64(z.signatur), bindung: b64(z.bindung) });
     }
     const r = await api.post(`/tresore/${t.id}/schluesselwechsel`, {
       basisVersion: alt.version,
@@ -353,12 +500,9 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console })
       if (nein) {
         // Noch keine Anfrage, abgelehnt (widerrufen) oder ungültig bestätigt: (neu) anfragen.
         const { b, warum, grund } = nein;
-        if (!b || b.widerrufen || warum !== 'keine') {
-          await api.post('/dienst/bestaetigungen', { kontoId: k.id, grund, erneut: Boolean(b) });
-          // Für die übrigen Tresore dieses Laufs: angefragt, offen.
-          const neu = { kontoId: k.id, grund, angefragt: new Date().toISOString() };
-          ctx.bestaetigungen = [...ctx.bestaetigungen.filter((x) => x.kontoId !== k.id), neu];
-        }
+        // Offene, selbst gestellte Anfrage abwarten; sonst (neu) anfragen – das setzt auch eine
+        // ungültige (z. B. vom Server gefälschte) Bestätigung zurück.
+        if (!b || b.widerrufen || warum !== 'keine' || !selbstAngefragt(k, o)) await anfragen(k, o, grund, Boolean(b), ctx);
         if (!m) await api.post(`/dienst/tresore/${t.id}/mitglieder`, { kontoId: k.id, grund });
         if (b && warum !== 'keine') log.warn(`Tresor-Dienst: Bestätigung für ${k.name} (${k.id}) nicht gültig: ${warum}`);
         e.wartet.push(k.name);
@@ -367,9 +511,10 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console })
       const grund = p && gleicherPin(p, o) ? 'ad_gruppe' : 'bestaetigt';
       const z = K.zugangErstellen({ tresorId: t.id, version: s.version, schluessel: s.schluessel, fuer: o, von: konto });
       await api.post(`/dienst/tresore/${t.id}/mitglieder`, {
-        kontoId: k.id, grund, zugang: { versiegelt: b64(z.versiegelt), signatur: b64(z.signatur) },
+        kontoId: k.id, grund, zugang: { versiegelt: b64(z.versiegelt), signatur: b64(z.signatur), bindung: b64(z.bindung) },
       });
       ablage.freigegeben[k.sub] = pin(o);
+      delete ablage.anfragen[k.id];
       ctx.ablageGeaendert = true;
       e.freigegeben++;
     }
@@ -400,6 +545,12 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console })
   /** Ein ganzer Lauf. */
   async function lauf() {
     const e = { tresore: 0, eingerichtet: 0, freigegeben: 0, entfernt: 0, gewechselt: 0, neuVerschluesselt: 0, wartet: [], uebersprungen: [], ohneZugang: [], status: '' };
+    // Ablage-Alarm (N5): nichts tun, bis am Dienst «ablage-annehmen» lief.
+    if (!(await ablageLaden())) {
+      e.status = 'ablage_alarm';
+      e.alarm = alarm;
+      return e;
+    }
     const stand = await api.get('/dienst/stand');
     const status = !stand.ich.bestaetigt ? 'wartet' : stand.ich.widerrufen ? 'widerrufen' : 'bestaetigt';
     e.status = status;
@@ -415,33 +566,21 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console })
     const nachUid = new Map(ak.benutzer.map((b) => [b.uid, b]));
     const fehlen = stand.konten.filter((k) => !nachUid.has(k.sub)).length;
     const ctx = {
-      ak, nachUid, konten: stand.konten, bestaetigungen: stand.bestaetigungen, ablageGeaendert: false,
+      ak, nachUid, konten: stand.konten, bestaetigungen: stand.bestaetigungen, ablageGeaendert: false, gemeldet,
       // Fehlt mehr als die Hälfte der Konten in authentik (falscher sub-Modus?), niemanden entfernen.
       vertrauen: !(stand.konten.length >= 3 && fehlen * 2 > stand.konten.length),
     };
     // Der Admin, der diesen Dienst bestätigt hat: Signatur über meine Schlüssel selbst prüfen.
+    // Das zeigt nur, dass dieser Schlüssel meine Schlüssel signiert hat (das kann jeder);
+    // als Admin gilt er nur mit verankertem Schlüssel (adminsVerankern, N4).
     const ichAdmin = stand.konten.find((k) => k.id === stand.ich.vonKonto);
     if (ichAdmin && stand.ich.bestaetigungSignatur && K.bestaetigungPruefen(oeffentlichAus(ichAdmin), ich, B(stand.ich.bestaetigungSignatur), K.ZWECK_DIENST)) {
-      ctx.dienstAdmin = ichAdmin.id;
+      ctx.dienstAdminKandidat = ichAdmin.id;
     }
     if (!ctx.vertrauen) log.error(`Tresor-Dienst: ${fehlen} von ${stand.konten.length} Konten fehlen in authentik – nichts entfernt`);
-    await ablageLaden();
 
-    // Admin-Schlüssel merken (mit Zeitpunkt): nur wer vor einer Anfrage schon bekannt war, kann sie bestätigen.
-    for (const k of stand.konten) {
-      const b = nachUid.get(k.sub);
-      if (!b?.aktiv || ![...b.gruppen].some((g) => adminGruppen.includes(g))) continue;
-      const o = oeffentlichAus(k);
-      const p = ablage.admins[k.sub];
-      if (p && gleicherPin(p, o)) continue;
-      try {
-        K.oeffentlichePruefen(o);
-      } catch {
-        continue;
-      }
-      ablage.admins[k.sub] = { ...pin(o), seit: new Date().toISOString() };
-      ctx.ablageGeaendert = true;
-    }
+    await adminsVerankern(stand, ctx);
+    if (ichAdmin && ctx.dienstAdminKandidat === ichAdmin.id && adminVerankert(ichAdmin)) ctx.dienstAdmin = ichAdmin.id;
 
     const schl = await meineSchluessel(ctx);
     for (const t of stand.tresore) {
@@ -456,7 +595,44 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console })
     return e;
   }
 
-  return { lauf, ich, pruefcode: () => K.pruefcode(ich.box, ich.sign), ablage: () => ablage };
+  /**
+   * Am Dienst (Befehl «admin-verankern»): Schlüssel eines Admin-Kontos nach Vergleich
+   * des Prüfcodes verankern. [frage] zeigt Name und Prüfcode und liefert true/false.
+   * Ersetzt einen verankerten Schlüssel nur mit [ersetzen].
+   */
+  async function adminManuellVerankern(adminKonto, frage, { ersetzen = false } = {}) {
+    if (!(await ablageLaden())) throw new Error(`Ablage-Alarm (${alarm}) – erst klären («ablage-annehmen»).`);
+    const stand = await api.get('/dienst/stand');
+    const k = stand.konten.find((x) => x.id === adminKonto || x.sub === adminKonto);
+    if (!k) throw new Error(`Kein Konto ${adminKonto} beim Server.`);
+    if (!authentik) throw new Error('authentik-API fehlt (AUTHENTIK_API_URL/AUTHENTIK_API_TOKEN)');
+    const ak = await authentik.stand();
+    const ctx = { nachUid: new Map(ak.benutzer.map((b) => [b.uid, b])) };
+    if (!istAdmin(k, ctx)) throw new Error(`${k.name} ist laut authentik kein aktiver Admin (${adminGruppen.join(', ')}).`);
+    const o = oeffentlichAus(k);
+    K.oeffentlichePruefen(o);
+    const p = ablage.admins[k.sub];
+    if (p && gleicherPin(p, o)) return { schon: true };
+    if (p && !ersetzen) throw new Error(`Für ${k.name} ist ein anderer Schlüssel verankert. Nur mit --ersetzen (nach Rücksprache).`);
+    if (!(await frage({ name: k.name, kontoId: k.id, sub: k.sub, pruefcode: K.pruefcode(o.box, o.sign), ersetzt: Boolean(p) }))) return { abgebrochen: true };
+    ablage.admins[k.sub] = { ...pin(o), seit: new Date().toISOString(), quelle: 'manuell' };
+    delete ablage.anfragen[k.id];
+    await ablageSpeichern();
+    return { verankert: true };
+  }
+
+  /** Verankerte Admins (für «tresor-dienst.js admins»). */
+  async function admins() {
+    if (!(await ablageLaden())) throw new Error(`Ablage-Alarm (${alarm}).`);
+    return Object.entries(ablage.admins).map(([sub, p]) => ({
+      sub, kontoId: p.kontoId, seit: p.seit, quelle: p.quelle ?? 'alt', pruefcode: K.pruefcode(Buffer.from(p.box, 'hex'), Buffer.from(p.sign, 'hex')),
+    }));
+  }
+
+  return {
+    lauf, ich, pruefcode: () => K.pruefcode(ich.box, ich.sign), ablage: () => ablage, alarm: () => alarm,
+    ablageAnnehmen, adminManuellVerankern, admins,
+  };
 }
 
-module.exports = { dienst, apiKlient, ApiFehler };
+module.exports = { dienst, apiKlient, ApiFehler, lokalerStand, speicherStand };

@@ -111,14 +111,16 @@ test('Anlage-Token: Erlaubnisliste – Verwalten, Ablage, Zurücksetzen, Austret
     `/tresore/${t.id}/eintraege`, `/tresore/${t.id}/mitglieder`, `/konten/${admin.id}/schluessel`]) {
     assert.equal((await tel.get(pfad)).status, 200, pfad);
   }
+  // Einträge schreiben: erlaubt, aber nur mit Sitzung nach dem PIN-Nachweis (N6, geteilt.test.js)
   const eId = uuid();
   let r = await tel.post(`/tresore/${t.id}/eintraege`, { id: eId, umschlag: anna.c.eintragMit(t.id, t.schl, 1, eId, { titel: 'Am Telefon' }), schluesselVersion: 1 });
-  assert.equal(r.status, 201);
+  assert.deepEqual([r.status, r.body.fehler], [403, 'pin_sitzung']);
+  assert.equal((await anna.api.post(`/tresore/${t.id}/eintraege`, { id: eId, umschlag: anna.c.eintragMit(t.id, t.schl, 1, eId, { titel: 'Am Telefon' }), schluesselVersion: 1 })).status, 201);
   r = await tel.put(`/tresore/${t.id}/eintraege/${eId}`, { umschlag: anna.c.eintragMit(t.id, t.schl, 1, eId, { titel: 'Am Telefon 2' }), schluesselVersion: 1, basisVersion: 1 });
-  assert.equal(r.status, 200);
+  assert.deepEqual([r.status, r.body.fehler], [403, 'pin_sitzung']);
   assert.equal((await tel.get(`/tresore/${t.id}/eintraege/${eId}/verlauf`)).status, 200);
-  assert.equal((await tel.del(`/tresore/${t.id}/eintraege/${eId}?basisVersion=2`)).status, 200);
-  assert.equal((await tel.post(`/tresore/${t.id}/eintraege/${eId}/wiederherstellen`, { basisVersion: 3 })).status, 200);
+  assert.equal((await tel.del(`/tresore/${t.id}/eintraege/${eId}?basisVersion=1`)).status, 403);
+  assert.equal((await tel.post(`/tresore/${t.id}/eintraege/${eId}/wiederherstellen`, { basisVersion: 1 })).status, 403);
   // Freigabe anfragen (dieses Telefon ist das neue Gerät)
   const fId = uuid();
   assert.equal((await tel.post('/freigaben', { id: fId, kommitment: Buffer.alloc(32, 1).toString('base64'), name: 'Telefon' })).status, 201);

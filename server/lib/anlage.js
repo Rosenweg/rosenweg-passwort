@@ -12,13 +12,16 @@
 //   als PORTAL_ANLAGE_SECRET der Haupt-API)
 //   iss "rosenweg-anlage", aud "rosenweg-passwort"
 //   email, name, ext (Nebenstelle = Kennung des Telefons), sitzung (Marke der
-//   Anmeldung am Telefon), paket "ch.rosenweg4303.passwort"
+//   Anmeldung am Telefon), paket "ch.rosenweg4303.passwort", optional sub
+//   (authentik-uid der Person)
 //   iat, exp (höchstens 600 s), jti
 //
 // Wer die Person ist, sagt die Sitzung der Anlage. Den authentik-`sub` (das
-// Konto hier hängt daran) sucht der Server über die E-Mail im Stand des
-// AD-Abgleichs (authentik-API, nur lesend): genau ein Benutzer mit dieser
-// E-Mail, und er muss aktiv sein.
+// Konto hier hängt daran) nimmt der Server aus dem Feld `sub`, wenn die Anlage
+// es mitschickt (T5, empfohlen: die E-Mail kann eine Person in authentik
+// selbst ändern); die E-Mail muss dann zum selben Benutzer passen. Ohne `sub`
+// sucht er wie bisher über die E-Mail im Stand des AD-Abgleichs (authentik-API,
+// nur lesend): genau ein Benutzer mit dieser E-Mail, und er muss aktiv sein.
 //
 // Was so ein Token darf, ist enger als bei authentik: siehe erlaubtAmTelefon.
 // Allein öffnet es nichts; dafür braucht es die PIN (Serverhälfte) und den
@@ -71,7 +74,9 @@ function tokenPruefen(geheimnis, token, jetztMs = Date.now()) {
   if (p.paket !== PAKET) throw new AnmeldeFehler('anlage_paket');
   if (typeof p.email !== 'string' || !p.email.includes('@') || p.email.length > 320) throw new AnmeldeFehler('anlage_email');
   if (typeof p.ext !== 'string' || !EXT.test(p.ext)) throw new AnmeldeFehler('anlage_telefon');
+  if (p.sub !== undefined && (typeof p.sub !== 'string' || !p.sub || p.sub.length > 255)) throw new AnmeldeFehler('anlage_sub');
   return {
+    sub: p.sub ?? null,
     email: p.email.trim().toLowerCase(),
     name: typeof p.name === 'string' ? p.name.slice(0, 200) : '',
     ext: p.ext,
@@ -80,23 +85,29 @@ function tokenPruefen(geheimnis, token, jetztMs = Date.now()) {
 }
 
 /**
- * Person zur E-Mail im Stand des AD-Abgleichs: genau ein Benutzer (Gross/Klein egal).
- * Ist sie nicht (eindeutig) darin, einmal frisch holen – höchstens einmal je Minute.
+ * Person im Stand des AD-Abgleichs: mit [sub] genau dieser Benutzer, und seine
+ * E-Mail muss passen (sonst niemand); ohne [sub] genau ein Benutzer mit dieser
+ * E-Mail (Gross/Klein egal). Ist sie nicht (eindeutig) darin, einmal frisch holen
+ * – höchstens einmal je Minute.
  */
 function personSucher(abgleich, { frischMs = 60_000 } = {}) {
   let zuletztFrisch = 0;
-  const suchen = (stand, email) => {
+  const suchen = (stand, email, sub) => {
+    if (sub) {
+      const b = stand.benutzer.find((x) => x.uid === sub);
+      return b && b.email && b.email.toLowerCase() === email ? b : null;
+    }
     const treffer = stand.benutzer.filter((b) => b.email && b.email.toLowerCase() === email);
     return treffer.length === 1 ? treffer[0] : null;
   };
-  return async (email) => {
+  return async (email, sub = null) => {
     if (!abgleich?.an) throw new AnmeldeFehler('anlage_ohne_authentik');
     let stand = await abgleich.aktuellerStand({ hoechstensMs: 15 * 60_000 });
-    let p = suchen(stand, email);
+    let p = suchen(stand, email, sub);
     if (!p && Date.now() - zuletztFrisch > frischMs) {
       zuletztFrisch = Date.now();
       stand = await abgleich.aktuellerStand({ hoechstensMs: 0 });
-      p = suchen(stand, email);
+      p = suchen(stand, email, sub);
     }
     return p;
   };
@@ -106,14 +117,14 @@ function personSucher(abgleich, { frischMs = 60_000 } = {}) {
  * Prüfer für die Middleware: Anlage-Token → req.nutzer mit `geteilt` (Telefon und Sitzung).
  * @param {object} o
  * @param {string} o.geheimnis  PASSWORT_ANLAGE_SECRET
- * @param {Function} o.personFinden  (email) → {uid, name, aktiv} | null
+ * @param {Function} o.personFinden  (email, sub) → {uid, name, aktiv} | null
  */
 function anlagePruefer({ geheimnis, personFinden }) {
   const pruefen = async (token) => {
     const t = tokenPruefen(geheimnis, token);
     let p;
     try {
-      p = await personFinden(t.email);
+      p = await personFinden(t.email, t.sub);
     } catch (e) {
       if (e instanceof AnmeldeFehler) throw e;
       throw new AnmeldeFehler('anlage_authentik_weg');

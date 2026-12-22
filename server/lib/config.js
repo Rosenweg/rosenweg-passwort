@@ -60,6 +60,9 @@ function lesen(env = process.env) {
     anlageGeheimnis: env.PASSWORT_ANLAGE_SECRET || '',
     // So viele falsche PINs nacheinander, dann braucht es eine frische authentik-Anmeldung.
     pinVersuche: env.PIN_VERSUCHE === undefined ? 5 : Number(env.PIN_VERSUCHE),
+    // Geteilte Telefone: so lange (Sekunden ohne Benutzung) gilt die Sitzung nach dem
+    // PIN-Nachweis, mit der das Token der Anlage Einträge schreiben darf (höchstens 12 h).
+    pinSitzungSekunden: env.PIN_SITZUNG_S === undefined ? 1800 : Number(env.PIN_SITZUNG_S),
     signaleJeKonto: env.SIGNALE_JE_KONTO === undefined ? 10 : Number(env.SIGNALE_JE_KONTO),
     // Android-Rücksprung von authentik als verifizierter App-Link (RFC 8252 §8.6), z. B.
     // https://passwort.rosenweg4303.ch/app-anmeldung. Leer = die App nimmt ihr eigenes Schema.

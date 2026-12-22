@@ -208,17 +208,42 @@ function wiederherstellen(w, kontoId, code) {
 const zugangInhalt = (tresorId, version, fuerKonto, schl) => verbinden([FORMAT], uuidBytes(tresorId), u32(version), uuidBytes(fuerKonto), schl);
 const zugangSignText = (tresorId, version, fuerKonto, versiegelt) => signText('tresorzugang', [tresorId, version, fuerKonto], versiegelt);
 
-/** Tresorschlüssel für [fuer] versiegeln und mit [von] signieren. */
+/**
+ * Format 2 (Empfängerbindung, App 0.6.2): 'rwpw1|tresorzugang2|<tresor>|<version>|<konto>'
+ * ‖ box ‖ sign des Empfängers ‖ versiegelt. Nur damit kann ein Dritter prüfen, dass
+ * der Aussteller genau diesen Schlüsseln Zugang gab (docs/krypto.md).
+ */
+const zugangBindungText = (tresorId, version, fuerKonto, box, sign, versiegelt) =>
+  signText('tresorzugang2', [tresorId, version, fuerKonto], box, sign, versiegelt);
+
+/** Hat [signierer] den Zugang [versiegelt] genau an [empfaenger] (box, sign) ausgestellt? Ohne Bindung false. */
+function zugangBindungPruefen({ tresorId, version, empfaenger, versiegelt, bindung, signierer }) {
+  if (!bindung || buf(bindung).length !== 64) return false;
+  return signaturOk(signierer.sign, zugangBindungText(tresorId, version, empfaenger.kontoId, empfaenger.box, empfaenger.sign, versiegelt), buf(bindung));
+}
+
+/** Tresorschlüssel für [fuer] versiegeln und mit [von] signieren (Format 1 und Bindung, Format 2). */
 function zugangErstellen({ tresorId, version, schluessel, fuer, von }) {
   oeffentlichePruefen(fuer);
   const versiegelt = buf(s().crypto_box_seal(zugangInhalt(tresorId, version, fuer.kontoId, schluessel), fuer.box));
-  return { kontoId: fuer.kontoId, versiegelt, signatur: signieren(von, zugangSignText(tresorId, version, fuer.kontoId, versiegelt)) };
+  return {
+    kontoId: fuer.kontoId,
+    versiegelt,
+    signatur: signieren(von, zugangSignText(tresorId, version, fuer.kontoId, versiegelt)),
+    bindung: signieren(von, zugangBindungText(tresorId, version, fuer.kontoId, fuer.box, fuer.sign, versiegelt)),
+  };
 }
 
-/** Eigenen Zugang öffnen; prüft Signatur des Ausstellers, Tresor, Version und Empfänger. */
-function zugangOeffnen({ versiegelt, signatur, tresorId, version, ich, meinKonto, signierer }) {
+/** Eigenen Zugang öffnen; prüft Signatur des Ausstellers, Tresor, Version und Empfänger (und die Bindung, falls da). */
+function zugangOeffnen({ versiegelt, signatur, bindung, tresorId, version, ich, meinKonto, signierer }) {
   if (!signaturOk(signierer.sign, zugangSignText(tresorId, version, meinKonto, versiegelt), signatur)) {
     throw new KryptoFehler('Signatur des Tresorzugangs ungültig');
+  }
+  if (bindung && !zugangBindungPruefen({
+    tresorId, version, versiegelt, bindung, signierer,
+    empfaenger: { kontoId: meinKonto, box: buf(ich.box.publicKey), sign: buf(ich.sign.publicKey) },
+  })) {
+    throw new KryptoFehler('Empfängerbindung des Tresorzugangs ungültig');
   }
   let inhalt;
   try {
@@ -327,7 +352,7 @@ module.exports = {
   verschluesseln, entschluesseln,
   kontoschluesselAus, signieren, oeffentlich, oeffentlichePruefen, signaturOk, pruefcode, gleich,
   codeAus, codeLesen, codeSchluessel, wiederherstellungErstellen, wiederherstellen,
-  zugangErstellen, zugangOeffnen, neuerSchluessel, tresornameVerschluesseln, tresornameEntschluesseln, eintragUmschluesseln,
+  zugangErstellen, zugangOeffnen, zugangBindungText, zugangBindungPruefen, neuerSchluessel, tresornameVerschluesseln, tresornameEntschluesseln, eintragUmschluesseln,
   anhangErstellen, anhangKopfOeffnen, anhangInhaltOeffnen, anhangKopfUmschluesseln,
   ablageSchluessel, ablageVerschluesseln, ablageEntschluesseln,
   bestaetigungPruefen, schluesselBestaetigen,

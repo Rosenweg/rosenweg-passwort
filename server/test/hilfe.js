@@ -100,7 +100,7 @@ async function umgebung({ authentik = null, env = {} } = {}) {
     const anfrage = async (methode, pfad, body) => {
       const r = await fetch(basis + pfad, {
         method: methode,
-        headers: { authorization: `Bearer ${t}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+        headers: { authorization: `Bearer ${t}`, ...(opt.kopf || {}), ...(body ? { 'content-type': 'application/json' } : {}) },
         body: body ? JSON.stringify(body) : undefined,
       });
       const text = await r.text();

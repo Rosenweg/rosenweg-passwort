@@ -164,6 +164,9 @@ Future<void> main() async {
       'signatur': hex(zugang.signatur),
       'vonKonto': zugang.vonKonto,
       'signText': hex(verbinden([Krypto.zusatzdaten('tresorzugang', [tresorId, version, kontoId]), zugang.versiegelt])),
+      // Format 2 (Empfängerbindung, App 0.6.2): zusätzlich box ‖ sign des Empfängers
+      'bindung': hex(zugang.bindung!),
+      'bindungText': hex(Krypto.zugangBindungText(tresorId, version, kontoId, oeff.box, oeff.sign, zugang.versiegelt)),
       'inhalt': hex(verbinden([
         Uint8List.fromList([formatVersion]), uuidBytes(tresorId), u32(version), uuidBytes(kontoId), tresorSchl,
       ])),
@@ -189,6 +192,8 @@ Future<void> main() async {
       'zugangVersiegelt': hex(zugang2.versiegelt),
       'zugangSignatur': hex(zugang2.signatur),
       'zugangSignText': hex(verbinden([Krypto.zusatzdaten('tresorzugang', [tresorId, 2, kontoId]), zugang2.versiegelt])),
+      'zugangBindung': hex(zugang2.bindung!),
+      'zugangBindungText': hex(Krypto.zugangBindungText(tresorId, 2, kontoId, oeff.box, oeff.sign, zugang2.versiegelt)),
       'zugangInhalt': hex(verbinden([
         Uint8List.fromList([formatVersion]), uuidBytes(tresorId), u32(2), uuidBytes(kontoId), neuSchl,
       ])),

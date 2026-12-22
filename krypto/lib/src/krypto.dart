@@ -102,11 +102,19 @@ class Wiederherstellung {
 
 /// Tresorschlüssel für ein Mitglied: versiegelt mit dessen X25519-Schlüssel und
 /// signiert von dem Konto, das den Zugriff gegeben hat.
+///
+/// [signatur] (Format 1) deckt Tresor, Version, Konto-ID des Empfängers und den
+/// versiegelten Kasten ab, aber nicht, AN WELCHEN Schlüssel versiegelt wurde.
+/// [bindung] (Format 2, ab App 0.6.2) signiert zusätzlich die öffentlichen
+/// Schlüssel des Empfängers (box ‖ sign): Nur damit kann ein Dritter (z. B. beim
+/// Schlüsselwechsel) prüfen, dass der Aussteller genau diesem Schlüssel Zugang gab.
+/// Zugänge ohne [bindung] (ältere Apps) bleiben lesbar.
 class TresorZugang {
-  const TresorZugang({required this.versiegelt, required this.signatur, required this.vonKonto});
+  const TresorZugang({required this.versiegelt, required this.signatur, required this.vonKonto, this.bindung});
   final Uint8List versiegelt;
   final Uint8List signatur;
   final String vonKonto;
+  final Uint8List? bindung;
 }
 
 /// Ein geöffneter Tresorschlüssel mit seiner Version.
@@ -485,6 +493,34 @@ class Krypto {
   Uint8List _zugangSignText(String tresorId, int version, String fuerKonto, Uint8List versiegelt) =>
       signText('tresorzugang', [tresorId, version, fuerKonto], [versiegelt]);
 
+  /// Format 2 (Empfängerbindung): 'rwpw1|tresorzugang2|<tresor>|<version>|<konto>'
+  /// ‖ box ‖ sign des Empfängers ‖ versiegelt.
+  static Uint8List zugangBindungText(String tresorId, int version, String fuerKonto, Uint8List box, Uint8List sign, Uint8List versiegelt) =>
+      signText('tresorzugang2', [tresorId, version, fuerKonto], [box, sign, versiegelt]);
+
+  /// Hat [signierer] den Zugang [versiegelt] in Version [version] genau an die
+  /// Schlüssel [empfaenger] ausgestellt (Format 2)? Ohne [bindung] immer false.
+  bool zugangBindungPruefen({
+    required String tresorId,
+    required int version,
+    required OeffentlicheSchluessel empfaenger,
+    required Uint8List versiegelt,
+    required Uint8List? bindung,
+    required OeffentlicheSchluessel signierer,
+  }) {
+    if (bindung == null || bindung.length != 64 || signierer.sign.length != 32) return false;
+    if (empfaenger.box.length != 32 || empfaenger.sign.length != 32) return false;
+    try {
+      return sodium.crypto.sign.verifyDetached(
+        message: zugangBindungText(tresorId, version, empfaenger.kontoId, empfaenger.box, empfaenger.sign, versiegelt),
+        signature: bindung,
+        publicKey: signierer.sign,
+      );
+    } on SodiumException {
+      return false;
+    }
+  }
+
   TresorZugang zugangErstellen({
     required Tresorschluessel tresor,
     required OeffentlicheSchluessel fuer,
@@ -500,7 +536,11 @@ class Krypto {
       message: _zugangSignText(tresor.tresorId, tresor.version, fuer.kontoId, versiegelt),
       secretKey: von.sign.secretKey,
     );
-    return TresorZugang(versiegelt: versiegelt, signatur: signatur, vonKonto: vonKonto);
+    final bindung = sodium.crypto.sign.detached(
+      message: zugangBindungText(tresor.tresorId, tresor.version, fuer.kontoId, fuer.box, fuer.sign, versiegelt),
+      secretKey: von.sign.secretKey,
+    );
+    return TresorZugang(versiegelt: versiegelt, signatur: signatur, vonKonto: vonKonto, bindung: bindung);
   }
 
   /// Öffnet den eigenen Zugang. [signierer] = öffentliche Schlüssel des Kontos,
@@ -520,6 +560,17 @@ class Krypto {
       publicKey: signierer.sign,
     );
     if (!ok) throw KryptoFehler('Signatur des Tresorzugangs ungültig');
+    // Format 2: Liegt eine Bindung bei, muss sie genau meine Schlüssel nennen.
+    if (zugang.bindung != null &&
+        !zugangBindungPruefen(
+            tresorId: tresorId,
+            version: version,
+            empfaenger: OeffentlicheSchluessel(kontoId: meinKonto, box: ich.boxPublic, sign: ich.signPublic, signatur: Uint8List(0)),
+            versiegelt: zugang.versiegelt,
+            bindung: zugang.bindung,
+            signierer: signierer)) {
+      throw KryptoFehler('Empfängerbindung des Tresorzugangs ungültig');
+    }
     final Uint8List inhalt;
     try {
       inhalt = sodium.crypto.box.sealOpen(cipherText: zugang.versiegelt, publicKey: ich.boxPublic, secretKey: ich.box.secretKey);
