@@ -63,7 +63,7 @@ async function dienstEinrichten(api = u.dienstApi()) {
   const log = { log() {}, warn() {}, error: (m) => process.env.DIENST_LOG && console.error(m) };
   const d = dienst({
     api, konto, kontoId, adminGruppen: ['technik', 'präsident'], log, lokal: speicherStand(),
-    authentik: authentikLib.klient({ apiUrl: 'https://authentik.test', apiToken: 't', holen }),
+    bindung: u.bindung, authentik: authentikLib.klient({ apiUrl: 'https://authentik.test', apiToken: 't', holen }),
   });
   return { d, kontoId, konto, o, code: KR.codeAus(codeBytes), r };
 }
@@ -128,12 +128,12 @@ test('N4: Server tauscht den Schlüssel eines zweiten Admins – Dienst übernim
      VALUES ($1,'n-dora','Dora',$2,$3,$4,$5,3,67108864,$6)`,
     [doraId, dO.box, dO.sign, dO.signatur, Buffer.alloc(16), Buffer.alloc(80)]);
   e = await d.lauf();
-  assert.deepEqual(e.wartet, ['Dora']);
+  assert.deepEqual([e.wartet, e.ohneBindung], [[], ['Dora']]);
   assert.deepEqual(d.ablage().admins['n-admin2'], echt, 'verankerter Admin-Schlüssel nie überschrieben');
   assert.equal(d.ablage().admins['n-admin2'].sign === fo.sign.toString('hex'), false);
-  // Der Dienst bittet um Bestätigung des geänderten Admin-Schlüssels
-  const { rows: [ba] } = await u.pool.query('SELECT grund FROM bestaetigung WHERE konto_id = $1', [admin2.id]);
-  assert.equal(ba.grund, 'admin_schluessel_geaendert');
+  // Sechste Prüfung: Einen verankerten Admin-Schlüssel ersetzt nur «admin-verankern --ersetzen» am
+  // Dienst – keine Anfrage, sondern ALARM, solange der Server einen anderen liefert.
+  assert.ok(e.alarme.includes('admin_schluessel_abweichend:n-admin2'), JSON.stringify(e.alarme));
   // Server «bestätigt» doras Schlüssel mit dem gefälschten admin2-Schlüssel (und fälscht «angefragt»)
   const sig = KR.schluesselBestaetigen(fake, admin2.id, dO, KR.ZWECK_KONTO);
   await u.pool.query('UPDATE bestaetigung SET bestaetigt = now(), bestaetigt_von = $2, signatur = $3, angefragt = now() WHERE konto_id = $1', [doraId, admin2.id, sig]);

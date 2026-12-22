@@ -689,6 +689,7 @@ class Bestaetigung {
     this.ersetzt,
     this.gruppen = const [],
     this.sub,
+    this.bindung,
   });
 
   factory Bestaetigung.ausJson(Map<String, dynamic> j) {
@@ -708,6 +709,7 @@ class Bestaetigung {
       ersetzt: j['ersetzt'] as String?,
       gruppen: (j['gruppen'] as List? ?? const []).cast<String>(),
       sub: j['sub'] as String?,
+      bindung: j['bindung'] as String?,
       schluessel: OeffentlicheSchluessel(
         kontoId: id,
         box: ausB64(s['boxPublic'] as String),
@@ -738,6 +740,11 @@ class Bestaetigung {
   /// signiert ihn bei Personen mit (Zweck kontoschluessel-bestaetigt2), damit der
   /// Tresor-Dienst das Konto genau dieser Person zuordnet. Ältere Server liefern ihn nicht.
   final String? sub;
+
+  /// Sechste Prüfung: ID-Token von authentik, das Konto und Schlüssel an die Person bindet
+  /// (vom Server nur gespeichert). Die App prüft es selbst (bindung.dart) und zeigt und
+  /// signiert den sub daraus. null = keine Bindung (alte App) – nicht bestätigbar.
+  final String? bindung;
 
   bool get dienst => zweck == 'dienst';
   bool get offen => bestaetigt == null && widerrufen == null;

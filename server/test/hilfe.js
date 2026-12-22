@@ -55,6 +55,21 @@ async function umgebung({ authentik = null, env = {} } = {}) {
       .sign(privateKey);
   }
 
+  /**
+   * Bindung Konto → Person (sechste Prüfung): ID-Token mit nonce über Konto und Schlüssel, wie die
+   * App es beim Anlegen/Zurücksetzen von authentik holt. [opt]: andere Angaben im Token (Tests).
+   */
+  async function bindungToken(sub, kontoId, box, sign, { iat, exp = '5m', aud = 'passwort', iss = ISSUER, nonce, name = `Person ${sub}`, schl = privateKey } = {}) {
+    const { bindungNonce } = require('../lib/bindung');
+    const j = new SignJWT({ nonce: nonce ?? bindungNonce(kontoId, box, sign), name, preferred_username: sub, email: `${sub}@test`, auth_time: Math.floor(Date.now() / 1000) })
+      .setProtectedHeader({ alg: 'RS256', kid: 'test' })
+      .setIssuer(iss).setAudience(aud).setSubject(sub);
+    if (iat !== undefined) j.setIssuedAt(iat); else j.setIssuedAt();
+    return j.setExpirationTime(exp).sign(schl);
+  }
+  /** Prüfer, wie ihn der Tresor-Dienst hat (Schlüssel von «authentik» = Testschlüssel). */
+  const bindung = require('../lib/bindung').bindungPruefer({ issuer: ISSUER, clientId: 'passwort', jwks: createLocalJWKSet({ keys: [jwk] }) });
+
   /** Frische Anmeldung vor «Konto zurücksetzen»: { idToken, zufall } für den Body. */
   async function zuruecksetzenFrisch(sub, opt = {}) {
     const zufall = crypto.randomBytes(24).toString('base64url');
@@ -98,6 +113,11 @@ async function umgebung({ authentik = null, env = {} } = {}) {
   async function als(sub, opt = {}) {
     const t = opt.anlage ? anlageToken(opt.anlage.email, opt.anlage) : await token(sub, opt);
     const anfrage = async (methode, pfad, body) => {
+      // Wie die App ab 0.8.5: beim Anlegen/Zurücksetzen die Bindung mitschicken (opt.ohneBindung: wie ältere Apps).
+      if (methode === 'POST' && (pfad === '/konto' || pfad === '/konto/zuruecksetzen') && body && !opt.ohneBindung && !opt.anlage
+        && body.bindung === undefined && typeof body.id === 'string' && body.boxPublic && body.signPublic) {
+        body = { ...body, bindung: await bindungToken(sub, body.id, Buffer.from(body.boxPublic, 'base64'), Buffer.from(body.signPublic, 'base64')) };
+      }
       const r = await fetch(basis + pfad, {
         method: methode,
         headers: { authorization: `Bearer ${t}`, ...(opt.kopf || {}), ...(body ? { 'content-type': 'application/json' } : {}) },
@@ -125,7 +145,9 @@ async function umgebung({ authentik = null, env = {} } = {}) {
   /** Client des Tresor-Dienstes (eigenes Geheimnis statt authentik). */
   const dienstApi = (geheimnis = DIENST_TOKEN) => require('../lib/tresordienst').apiKlient({ basis, token: geheimnis });
 
-  return { basis, pool, token, idToken, zuruecksetzenFrisch, anlageToken, als, dienstApi, ende, config, abgleich, signale, gesendet, fcm };
+  return {
+    basis, pool, token, idToken, zuruecksetzenFrisch, anlageToken, als, dienstApi, ende, config, abgleich, signale, gesendet, fcm, bindungToken, bindung,
+  };
 }
 
 const uuid = () => crypto.randomUUID();

@@ -336,7 +336,7 @@ schreibt seine «lebt»-Datei nicht). Nach jedem Lauf mit ALARM steht eine Samme
 | Status `authentik_zweifel` – «n von m gemerkten Personen fehlen in authentik» | authentik liefert die gemerkten Personen grossteils nicht | authentik-Token, sub-Modus prüfen. Sind die Personen **wirklich** weg (Massenaustritt): `zweifel-bestaetigen` |
 | `dienst_wartet` / `dienst_widerrufen` – «der Server meldet den Dienst als nicht bestätigt/widerrufen» | Der Dienst hat Tresore, darf laut Server aber nichts tun; Austritte bleiben liegen | In der App (Admin, Seite Tresor-Dienst) nachsehen. Bewusst widerrufen: Dienst ersetzen (Abschnitt 9, «Schlüssel verloren»). Sonst: Server/DB prüfen (`bestaetigung` des Dienstkontos) |
 | `gruppe_abweichend` – «der Server meldet Tresor … mit AD-Gruppe …, gemerkt ist …» | Server meldet eine andere AD-Gruppe als die gemerkte | DB `tresor.ad_gruppe` prüfen und zurückstellen. Wurde die Gruppe in authentik **bewusst** umbenannt: `gruppe-bestaetigen <tresor-id>` mit dem neuen Namen |
-| `gruppe_unklar` – «AD-Gruppe von Tresor … nicht eindeutig» | Beim Übergang (Ablage ohne Gruppe) passt der verschlüsselte Name nicht zur Gruppe beim Server oder ist unlesbar | Mit den Mitgliedern abklären, welche Gruppe es ist: `gruppe-bestaetigen <tresor-id>` |
+| `gruppe_unklar` – «AD-Gruppe von Tresor … nicht eindeutig» | Beim Übergang (Ablage ohne Gruppe) passt der verschlüsselte Name nicht zur Gruppe beim Server, ist unlesbar, oder (seit 0.8.5) nicht alle gemerkten Personen des Tresors sind laut authentik in genau dieser Gruppe | Mit den Mitgliedern abklären, welche Gruppe es ist: `gruppe-bestaetigen <tresor-id>` |
 | `gruppe_fehlt` – «die gemerkte AD-Gruppe … gibt es in authentik nicht» | Gruppe in authentik gelöscht/umbenannt, oder authentik liefert falsch | authentik prüfen. Umbenannt: `gruppe-bestaetigen <tresor-id>` |
 | `ohne_zugang` – «kein gültiger Zugang zu …» (mit «offene Austritte: …») | Der Server liefert dem Dienst seinen Zugang nicht (oder einen ungültigen) | DB `mitglied` des Dienstkontos in diesem Tresor prüfen. Offene Austritte: Tresor gilt als kompromittiert, bis gewechselt ist |
 | `tresor_fehlt` – «meldet den gemerkten Tresor … nicht mehr» | Tresor fehlt in `/dienst/stand` | DB `tresor` prüfen (verwaltete Tresore löscht niemand) |
@@ -351,9 +351,16 @@ schreibt seine «lebt»-Datei nicht). Nach jedem Lauf mit ALARM steht eine Samme
 | `schluessel_ungemerkt` | Freigabe mit einem anderen als dem gemerkten Schlüssel verhindert | Sollte nicht vorkommen – melden |
 | `umgehaengt` – «der Server führt Konto … unter sub …, gemerkt ist …» | Server ordnet ein Konto einer anderen Person zu | DB `konto.authentik_sub` gegen authentik prüfen; das Konto bekommt nichts mehr |
 | `austritt_verschwiegen`, `aktiv_ohne_gruppe` | Server verschweigt einen Austritt bzw. führt Ausgetretene als aktiv | Der Dienst wechselt trotzdem; DB prüfen |
-| `pin_ohne_sub` – «ordnet das bestätigte Konto … der Person … zu, für die schon Konto … gemerkt ist» | Neues Konto für eine Person mit Pin, Bestätigung bindet den sub nicht | Mit der Person klären; ein Admin bestätigt mit App 0.8.4 neu |
+| `pin_ohne_sub` – «das bestätigte Konto … gehört laut Bindung der Person …, für die schon Konto … gemerkt ist» | Neues Konto für eine Person mit Pin, die Bestätigung bindet den sub nicht. Seit 0.8.5 ALARM in jedem Lauf, solange es so ist | Mit der Person klären; ein Admin bestätigt mit App 0.8.5 neu |
+| `gruppe_uebernommen:<tresor>` – «AD-Gruppe … aus dem verschlüsselten Tresornamen übernommen» / «noch nicht quittiert» | (0.8.5) Übergang: Gruppe aus dem Namen übernommen; bleibt ALARM, bis quittiert | `gruppe-bestaetigen <tresor-id>`: zeigt die gemerkten Personen mit ihren authentik-Gruppen; stimmt es, mit derselben Gruppe bestätigen |
+| `pin_ersetzt:<sub>` – «Schlüssel von … ersetzt: Konto … → …» | (0.8.5) Eine Person mit Pin hat ein neues Konto/einen neuen Schlüssel bekommen (Zurücksetzen, von einem Admin bestätigt) | Mit der Person klären, ob **sie** zurückgesetzt hat. Ja: `ersatz-quittieren`. Nein: Konto in der App widerrufen, authentik-Zugang der Person prüfen |
+| `sub_abweichend:<konto>` – «der Server führt Konto … unter sub …, laut authentik gehört es …» | (0.8.5) Server-sub ≠ sub aus dem authentik-Token (Bindung) | Angriff des Servers oder DB-Fehler: DB `konto.authentik_sub` prüfen. Das Konto bekommt nichts |
+| `bindung_ungueltig:<konto>` – «die Bindung von Konto … ist ungültig» | (0.8.5) Token falsch signiert, falscher Client/Aussteller, nonce passt nicht zu Konto/Schlüssel | Server liefert ein fremdes Token oder es wurde verändert: melden. Die Person holt in der App die Bindung neu (Einstellungen → «Mit authentik verbinden») |
+| `jwks` – «Schlüssel von authentik (JWKS) nicht abrufbar» | (0.8.5) Der Dienst erreicht `…/application/o/passwort/jwks/` nicht | Netz zu authentik, `AUTHENTIK_API_URL` bzw. `OIDC_JWKS_URL` prüfen. Bis dahin keine neuen Zuordnungen |
+| `admin_schluessel_abweichend:<sub>` – «der Server liefert für Admin … ein anderes Konto/einen anderen Schlüssel» | (0.8.5) Für einen verankerten Admin kommt ein anderer Schlüssel; wird nie über eine Bestätigung ersetzt | Hat der Admin wirklich zurückgesetzt: am Dienst `admin-verankern <konto-id> --ersetzen` (Prüfcode mit dem Admin vergleichen). Sonst: Angriff, Server prüfen |
+| `anhaenge_404:<tresor>` – «… Anhänge seit n Läufen nicht neu verschlüsseln» | (0.8.5) Nach einem Wechsel meldet der Server Anhänge 5 Läufe nacheinander als «nicht gefunden» | DB `anhang`/Speicher prüfen; der Inhalt ist mit dem alten Schlüssel lesbar für Ausgetretene |
 | `fehler` – «Tresor «…»: …» | unerwarteter Fehler in einem Tresor | Meldung lesen, melden |
-| «Kein Admin-Schlüssel verankert» (Status ohne Anker) | noch kein `admin-verankern` | Abschnitt 9, «Bestätigen» |
+| «Kein Admin-Schlüssel verankert» (Status ohne Anker) | noch kein `admin-verankern`; seit 0.8.5 macht das den Healthcheck rot | Abschnitt 9, «Bestätigen» |
 
 ## 10. Entsperren mit dem Rosenweg-Konto
 
@@ -1139,6 +1146,74 @@ Abschnitt 22 ist ausgerollt.
 Gruppen (A wieder offen) und verliert sie beim nächsten Speichern; ein späteres Update übernimmt sie
 erneut aus den Namen. Der alte Server nimmt nur die alte Bestätigungsform an: Admins mit App 0.8.4
 können dann keine Personen bestätigen («Bestätigen ging nicht»), bis wieder aktualisiert ist.
+
+## 24. Sechste Prüfung 12/2026 (App 0.8.5, Migration 012)
+
+Fixes der sechsten Prüfung (`docs/sicherheit.md`, «Sechste Prüfung 12/2026»): Wem ein neues
+Konto gehört, sagt nur noch authentik (Bindung, `docs/krypto.md`). **Migration
+`012_bindung.sql`** (Spalte `konto.bindung_token`) → vorher einen Dump ziehen. Reihenfolge:
+**Server und Tresor-Dienst zusammen (gleiches Image) → App 0.8.5 gleich danach.**
+Voraussetzung: Abschnitt 23 ist ausgerollt.
+
+**authentik:** keine Änderung nötig. Der Dienst holt die öffentlichen Schlüssel über **denselben
+Weg wie die authentik-API** (`AUTHENTIK_API_URL`, intern `http://100.64.2.37:9000`), Pfad
+`/application/o/passwort/jwks/`. Optional in `/opt/tresor-dienst/.env`: `OIDC_JWKS_URL` (anderer
+Weg), `OIDC_ISSUER`, `OIDC_CLIENT_ID` (Vorgabe: `https://authentik.rosenweg4303.ch/application/o/passwort/`,
+`passwort` – wie fest in der App). Die Admin-App holt die Schlüssel direkt bei
+`https://authentik.rosenweg4303.ch/application/o/passwort/jwks/`; in der Web-Oberfläche braucht
+das CORS (authentik liefert dort `Access-Control-Allow-Origin: *` – prüfen, siehe Punkt 5).
+Das ID-Token im Konto enthält nur Name, Benutzername, E-Mail, Gruppen – keine Geheimnisse;
+Access-/Refresh-Token speichert weder App noch Server.
+
+1. **Dump**, dann **Server** wie unter «Update» ausrollen. Neu: `POST /konto` und
+   `/konto/zuruecksetzen` nehmen ein optionales `bindung` (ID-Token) an und prüfen es; neu
+   `POST /konto/bindung`. `POST /bestaetigungen/:konto` für eine Person ohne Bindung: `409
+   ohne_bindung`.
+2. **Tresor-Dienst** (CT 153) gleich danach mit demselben Image neu starten. Prüfen:
+   ```bash
+   docker compose ps                                    # healthy
+   docker compose logs tresor-dienst | grep -E 'ALARM|Bindung|warten'
+   ```
+   - Erwartet: keine `jwks`-, `sub_abweichend`- oder `bindung_ungueltig`-Zeile. `jwks` → Netz zu
+     authentik (Punkt oben). Test von Hand:
+     `docker compose run --rm tresor-dienst node -e "fetch(process.env.AUTHENTIK_API_URL+'/application/o/passwort/jwks/').then(r=>r.json()).then(j=>console.log(j.keys.length))"`
+   - Bestehende Konten (gemerkte Pins, Admin-Anker) arbeiten weiter wie bisher.
+   - Konten **ohne** Bindung, die der Dienst noch nicht kennt, warten («ohne Bindung» im Log, in der
+     App «nicht mit authentik verbunden (App zu alt)»). Eine schon vor dem Update gegebene
+     Bestätigung für ein solches Konto gilt nicht mehr: der Dienst fragt neu an.
+   - Ein Admin, dessen Schlüssel beim Server nicht mehr dem Anker entspricht, ist jetzt ALARM
+     `admin_schluessel_abweichend` (vorher eine Anfrage an die anderen Admins). Ersetzen nur noch
+     am Dienst: `docker compose run --rm -it tresor-dienst node tresor-dienst.js admin-verankern <konto-id> --ersetzen`
+     (zeigt Name/Benutzername/E-Mail aus dem authentik-Token; Prüfcode mit dem Admin vergleichen).
+   - Tresore mit Gruppe aus dem Übergang (Abschnitt 23) sind schon gemerkt – kein neuer ALARM.
+     Wer Abschnitt 23 überspringt: jede Übernahme ist ALARM `gruppe_uebernommen`, quittieren mit
+     `gruppe-bestaetigen <tresor-id>` (zeigt die gemerkten Personen und ihre authentik-Gruppen).
+3. **App 0.8.5** verteilen (Android, Computer; Web kommt mit dem Server-Image). Die App holt die
+   Bindung beim Anlegen/Zurücksetzen (frische authentik-Anmeldung) und für alte Konten beim
+   nächsten Entsperren, wenn sie ohnehin bei authentik anmeldet (still); sonst zeigt
+   Einstellungen «Mit authentik verbinden». Personen mit älterer App, die noch nicht zugeordnet
+   sind: **App aktualisieren und sich neu anmelden** – erst dann können Admins sie bestätigen.
+4. **Bestätigen** (Admin, App 0.8.5): Der Dialog zeigt gross Name, Benutzername und E-Mail **aus dem
+   authentik-Token** (nicht vom Server). Prüfcode mit **dieser** Person vergleichen. Ohne gültige
+   Bindung ist «Bestätigen» gesperrt mit dem Hinweis «Konto muss die App aktualisieren und sich neu
+   anmelden». Hat eine Person mit Pin zurückgesetzt, meldet der Dienst nach der Bestätigung
+   ALARM `pin_ersetzt` → mit der Person klären, dann
+   `docker compose run --rm -it tresor-dienst node tresor-dienst.js ersatz-quittieren` (zeigt die
+   offenen, quittiert nach «ja»).
+5. **Web-Admin:** In der Web-Oberfläche einmal den Bestätigen-Dialog öffnen. Steht dort «Die Schlüssel
+   von authentik liessen sich nicht laden», blockiert vermutlich CORS: in authentik nichts ändern, sondern mit der
+   installierten App bestätigen und melden.
+6. **ALARM-Liste** (Abschnitt 9) ist ergänzt; neu immer rot, solange der Zustand besteht:
+   `pin_ohne_sub`, `admin_schluessel_abweichend`, «Kein Admin-Schlüssel verankert», Anhänge mit
+   404 nach 5 Läufen.
+
+**Zurückrollen:** Server und Dienst auf das vorige Image; Spalte `bindung_token` stört den alten
+Server nicht. **Nie auf ein Dienst-Image vor 0.8.4 zurückrollen:** der alte Dienst verliert die
+gemerkten Gruppen, und ein späteres Update übernimmt sie wieder aus dem Tresornamen (S2 wieder
+offen, mit der Prüfung gegen authentik nur noch eingeschränkt). Ist es doch passiert: danach
+`gruppen` prüfen und jede `gruppe_uebernommen` mit `gruppe-bestaetigen` bewusst quittieren. Der
+Dienst 0.8.4 bestätigt Konten wieder über den sub des Servers (S1 offen) – nur kurz und ohne
+offene Bestätigungen zurückrollen.
 
 ## Update / Zurückrollen
 

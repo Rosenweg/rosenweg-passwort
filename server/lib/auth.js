@@ -15,6 +15,8 @@ const jose = () => (josePromise ||= import('jose'));
 class AnmeldeFehler extends Error {}
 
 const crypto = require('node:crypto');
+const { bindungPruefer, BindungFehler } = require('./bindung');
+
 const DIENST_PRAEFIX = 'dienst:';
 const DIENST_SUB = 'dienst:tresor';
 
@@ -88,6 +90,16 @@ function pruefer(oidc, opt = {}) {
     };
   };
   pruefen.idToken = idToken;
+
+  // Bindung Konto → Person (sechste Prüfung): Der Server prüft nur zur Plausibilität (kein Müll,
+  // nur für die angemeldete Person) und speichert das Token; Dienst und Admin-Apps prüfen selbst.
+  let bindung = null;
+  pruefen.bindung = async (token, { sub, kontoId, box, sign }) => {
+    bindung ||= bindungPruefer({ issuer: oidc.issuer, clientId: oidc.clientId, jwks: await schluessel() });
+    const info = await bindung.pruefen(token, { kontoId, box, sign });
+    if (info.sub !== sub) throw new BindungFehler('andere_person');
+    return info;
+  };
   return pruefen;
 }
 

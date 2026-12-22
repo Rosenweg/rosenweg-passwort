@@ -42,6 +42,22 @@
 //   • Unlesbares verwirft er nur in kleinem Umfang und nie mit einem fremden Schlüssel.
 //   • Alles, was ihn am Arbeiten hindert (nicht bestätigt, ohne Zugang, Tresor fehlt),
 //     ist ein ALARM mit rotem Healthcheck – nie still.
+//
+// Ergänzt in der sechsten Prüfung 12/2026:
+//   • Den sub eines Kontos nimmt der Dienst AUSSCHLIESSLICH aus seiner eigenen Ablage
+//     (gemerkte Konten, Pins, Admin-Anker) oder aus einem von authentik signierten
+//     ID-Token, dessen nonce genau dieses Konto und diese Schlüssel nennt (Bindung,
+//     lib/bindung.js; JWKS holt der Dienst selbst bei authentik, Aussteller und Client
+//     fest im Dienst). Der sub, den der Server zum Konto liefert, ist nur ein Hinweis:
+//     weicht er vom Token ab, ALARM und nichts für dieses Konto. Ein unbekanntes Konto
+//     ohne gültige Bindung bekommt nie Zugang und wird nie Admin (es wartet).
+//   • Einen verankerten Admin-Schlüssel ersetzt nur «admin-verankern --ersetzen» am
+//     Dienst, nie eine Bestätigung; ein abweichender Schlüssel ist ALARM, solange er besteht.
+//   • Ein neuer Pin für eine Person mit Pin (Konto zurückgesetzt) ist ALARM, bis er am
+//     Dienst quittiert ist («ersatz-quittieren»).
+//   • Die Gruppe eines alten Tresors (ohne gemerkte Gruppe) übernimmt er aus dem
+//     verschlüsselten Namen nur, wenn alle gemerkten Konten laut authentik in genau
+//     dieser Gruppe sind; danach ALARM, bis «gruppe-bestaetigen» am Dienst.
 // ═══════════════════════════════════════════════════════════════════════════════
 //
 // Ein Lauf (alle DIENST_SEKUNDEN):
@@ -96,6 +112,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const K = require('./krypto');
+const { BindungFehler } = require('./bindung');
 
 const B = (x) => Buffer.from(x, 'base64');
 const b64 = (b) => Buffer.from(b).toString('base64');
@@ -204,7 +221,10 @@ function zuVielUnlesbar(jeSorte) {
 class WechselAbgebrochen extends Error {}
 
 /** Lauf-Ergebnis mit einem Zustand, bei dem der Healthcheck rot sein muss? */
-const alarmZustand = (e) => e.status === 'ablage_alarm' || e.status === 'authentik_zweifel' || (e.alarme?.length ?? 0) > 0;
+const alarmZustand = (e) => e.status === 'ablage_alarm' || e.status === 'authentik_zweifel' || Boolean(e.ohneAnker) || (e.alarme?.length ?? 0) > 0;
+
+/** So viele Läufe nacheinander kann ein Anhang (404) nicht neu verschlüsselt werden, dann ALARM. */
+const ANHANG_404_LAEUFE = 5;
 
 /**
  * @param {object} o
@@ -213,8 +233,9 @@ const alarmZustand = (e) => e.status === 'ablage_alarm' || e.status === 'authent
  * @param {object} o.konto  Kontoschlüssel (krypto.kontoschluesselAus)
  * @param {string} o.kontoId
  * @param {string[]} o.adminGruppen  klein geschrieben
+ * @param {{pruefen: Function}|null} o.bindung  lib/bindung.js bindungPruefer (JWKS direkt von authentik)
  */
-function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, lokal = speicherStand() }) {
+function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = console, lokal = speicherStand() }) {
   const ich = K.oeffentlich(konto, kontoId);
   let ablage = null;
   let ablageVersion = 0;
@@ -225,6 +246,8 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
   let adminListeFehler = false;
   /** Admins, deren abweichenden Schlüssel der Dienst schon gemeldet hat (Log nicht fluten). */
   const gemeldet = new Set();
+  /** Je Tresor: so viele Läufe nacheinander blieben Anhänge mit 404 offen (sechste Prüfung). */
+  const anhang404 = new Map();
   const selbstAngefragt = (k, o) => {
     const f = ablage.anfragen[k.id];
     return Boolean(f && f.box === hex(o.box) && f.sign === hex(o.sign));
@@ -232,7 +255,9 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
 
   // ausgetreten (fünfte Prüfung): subs, die am Dienst mit «zweifel-bestaetigen» als ausgetreten
   // bestätigt wurden (fehlen in authentik) – zählen nicht mehr zum Zweifel.
-  const ablageLeer = () => ({ v: 1, freigegeben: {}, admins: {}, anfragen: {}, tresore: {}, ausgetreten: {} });
+  // quittieren (sechste Prüfung): Ereignisse, die ALARM bleiben, bis sie am Dienst quittiert sind
+  // («gruppe:<tresor>» → gruppe-bestaetigen, «pin:<sub>» → ersatz-quittieren).
+  const ablageLeer = () => ({ v: 1, freigegeben: {}, admins: {}, anfragen: {}, tresore: {}, ausgetreten: {}, quittieren: {} });
   /** Hat der Dienst schon etwas zu schützen (Tresore oder Freigaben)? */
   const ablageHatInhalt = () => Boolean(ablage && (Object.keys(ablage.tresore).length || Object.keys(ablage.freigegeben).length));
 
@@ -266,7 +291,7 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
       const j = K.ablageEntschluesseln(konto, kontoId, a.version, B(a.umschlag));
       ablage = {
         v: 1, freigegeben: j.freigegeben || {}, admins: j.admins || {}, anfragen: j.anfragen || {}, tresore: j.tresore || {},
-        ausgetreten: j.ausgetreten || {}, adminListeVersion: j.adminListeVersion || 0,
+        ausgetreten: j.ausgetreten || {}, adminListeVersion: j.adminListeVersion || 0, quittieren: j.quittieren || {},
       };
       if (!l || l.kontoId !== kontoId || l.version !== a.version) lokal.schreiben({ kontoId, version: a.version, hash: sha256(a.umschlag) });
     }
@@ -371,14 +396,27 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
       ctx.ohneAnker = true;
       return;
     }
-    for (const k of stand.konten) {
-      if (!istAdmin(k, ctx)) continue;
+    // Nur Konten mit sub aus der eigenen Ablage oder aus einer gültigen Bindung (ctx.konten).
+    for (const k of ctx.konten) {
+      if (ctx.umgehaengt.has(k.id) || !istAdmin(k, ctx)) continue;
       const o = oeffentlichAus(k);
       const p = ablage.admins[k.sub];
       if (p && gleicherPin(p, o)) continue;
       try {
         K.oeffentlichePruefen(o);
       } catch {
+        continue;
+      }
+      if (p) {
+        // Sechste Prüfung: Einen verankerten Admin-Schlüssel ersetzt nie eine Bestätigung, nur
+        // «admin-verankern --ersetzen» am Dienst. Solange der Server einen anderen liefert: ALARM.
+        if (!ctx.gemeldet.has(`admin:${k.sub}`)) {
+          log.error(`Tresor-Dienst: ALARM – der Server liefert für Admin ${k.name} (${k.sub}) ein anderes Konto/einen anderen Schlüssel `
+            + `(Konto ${k.id}) als verankert (Konto ${p.kontoId}) – nicht übernommen. Ist das Konto zurückgesetzt: am Dienst `
+            + `«node tresor-dienst.js admin-verankern ${k.id} --ersetzen» (Prüfcode vergleichen).`);
+          ctx.gemeldet.add(`admin:${k.sub}`);
+        }
+        ctx.alarme.push(`admin_schluessel_abweichend:${k.sub}`);
         continue;
       }
       const b = ctx.bestaetigungen.find((x) => x.kontoId === k.id);
@@ -390,11 +428,7 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
         log.log(`Tresor-Dienst: Admin-Schlüssel von ${k.name} (${k.id}) verankert (bestätigt durch ${b.vonKonto})`);
         continue;
       }
-      const grund = p ? 'admin_schluessel_geaendert' : 'admin_neu';
-      if (p && !ctx.gemeldet.has(k.sub)) {
-        log.error(`Tresor-Dienst: Der Server liefert für Admin ${k.name} (${k.sub}) einen anderen Schlüssel als verankert – nicht übernommen`);
-        ctx.gemeldet.add(k.sub);
-      }
+      const grund = 'admin_neu';
       // Offene, selbst gestellte Anfrage abwarten; sonst (neu) anfragen – das setzt auch eine
       // ungültige (z. B. vom Server gefälschte) Bestätigung zurück.
       if (!b || b.widerrufen || warum !== 'keine' || !selbstAngefragt(k, o)) await anfragen(k, o, grund, Boolean(b), ctx);
@@ -703,6 +737,7 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
     const { anhaenge } = await api.get(`/tresore/${t.id}/anhaenge`);
     let n = 0;
     let offen = 0;
+    let weg404 = 0;
     for (const a of anhaenge.filter((x) => x.schluesselVersion === s.version)) {
       let k;
       try {
@@ -730,6 +765,7 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
           // Inzwischen gelöscht oder schon ersetzt – oder der Server behauptet es nur. Nicht als
           // erledigt zählen: der nächste Lauf holt die Liste neu und prüft die Köpfe.
           offen++;
+          weg404++;
           continue;
         }
         if (f instanceof K.KryptoFehler) {
@@ -749,6 +785,19 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
       }
     }
     if (n) log.log(`Tresor-Dienst: ${n} Anhänge in «${t.adGruppe}» neu verschlüsselt`);
+    // Sechste Prüfung: Bleibt ein Anhang Lauf für Lauf «nicht gefunden», ist das nicht mehr Zufall
+    // (Server verweigert das Ersetzen?) – nach ANHANG_404_LAEUFE Läufen ALARM, solange es so bleibt.
+    if (weg404) {
+      const z = (anhang404.get(t.id) ?? 0) + 1;
+      anhang404.set(t.id, z);
+      if (z >= ANHANG_404_LAEUFE) {
+        log.error(`Tresor-Dienst: ALARM – in «${t.adGruppe}» lassen sich ${weg404} Anhänge seit ${z} Läufen nicht neu verschlüsseln `
+          + '(Server: nicht gefunden) – ein Entfernter kann sie weiter öffnen.');
+        ctx.alarme.push(`anhaenge_404:${t.id}`);
+      }
+    } else {
+      anhang404.delete(t.id);
+    }
     const g = ablage.tresore[t.id];
     if (g?.ersetzen && !offen) {
       g.ersetzen = false;
@@ -808,16 +857,25 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
       } catch (f) {
         if (!(f instanceof K.KryptoFehler)) throw f;
       }
-      if (name === null || name.toLowerCase() !== serverGruppe) {
+      // Sechste Prüfung (S2): Den Namen kann jedes Mitglied mit Schlüssel schreiben, die Gruppe meldet
+      // der Server. Übernehmen nur, wenn zusätzlich alle gemerkten Konten dieses Tresors laut authentik
+      // (gemerkter sub) in genau dieser Gruppe sind – sonst wäre es ein Umhängen in eine andere Gruppe.
+      const gemerkte = Object.entries(g.konten || {});
+      const draussen = gemerkte.filter(([id, sub]) => ctx.umgehaengt.has(id) || !inGruppe(sub, serverGruppe, ctx));
+      if (name === null || name.toLowerCase() !== serverGruppe || !gemerkte.length || draussen.length) {
         log.error(`Tresor-Dienst: ALARM – AD-Gruppe von Tresor ${t.id} nicht eindeutig: Server «${t.adGruppe}», `
-          + `verschlüsselter Name ${name === null ? 'unlesbar' : `«${name}»`} – nichts getan. Am Dienst prüfen: `
-          + `«node tresor-dienst.js gruppe-bestaetigen ${t.id}»`);
+          + `verschlüsselter Name ${name === null ? 'unlesbar' : `«${name}»`}, `
+          + `${!gemerkte.length ? 'keine gemerkten Konten' : `${draussen.length} von ${gemerkte.length} gemerkten Konten laut authentik nicht in «${serverGruppe}»`}`
+          + ` – nichts getan. Am Dienst prüfen: «node tresor-dienst.js gruppe-bestaetigen ${t.id}»`);
         e.alarme.push(`gruppe_unklar:${t.id}`);
         return;
       }
       g.gruppe = serverGruppe;
+      ablage.quittieren[`gruppe:${t.id}`] = { gruppe: serverGruppe, zeit: new Date().toISOString() };
       ctx.ablageGeaendert = true;
-      log.log(`Tresor-Dienst: AD-Gruppe «${name}» für Tresor ${t.id} aus dem verschlüsselten Tresornamen übernommen (gemerkt)`);
+      log.error(`Tresor-Dienst: ALARM – AD-Gruppe «${name}» für Tresor ${t.id} aus dem verschlüsselten Tresornamen übernommen (gemerkt). `
+        + `Bitte am Dienst prüfen und quittieren: «node tresor-dienst.js gruppe-bestaetigen ${t.id}»`);
+      e.alarme.push(`gruppe_uebernommen:${t.id}`);
     }
     // Bekannt: die gemerkte Gruppe. Unbekannt (fremder Zugang nach neuem Dienstschlüssel): die
     // des Servers, gemerkt ab dem Wechsel.
@@ -836,6 +894,10 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
     // anderen sub führt als gemerkt, nie).
     const soll = ctx.konten.filter((k) => !ctx.umgehaengt.has(k.id) && inGruppe(k.sub, gruppe, ctx));
     const sollIds = new Set(soll.map((k) => k.id));
+    // Sechste Prüfung: Konten ohne gültige Bindung (sub nur vom Server) warten, wenn der Server-sub
+    // laut authentik in der Gruppe ist – kein Zugang, keine Zuordnung, aber auch kein Hinauswerfen.
+    const ohneBindung = [...ctx.ungebunden.values()].filter((k) => inGruppe(k.sub, gruppe, ctx));
+    const ohneBindungIds = new Set(ohneBindung.map((k) => k.id));
     if (g && !g.konten) {
       // Ablage von vor der dritten Prüfung: gemerkte Konten aus der eigenen Freigabeliste nehmen,
       // soweit laut authentik in der Gruppe (nicht aus der Mitgliederliste des Servers).
@@ -882,6 +944,7 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
     const gelistet = new Set(t.mitglieder.map((m) => m.kontoId));
     for (const m of t.mitglieder) {
       if (m.kontoId === kontoId || m.quelle === 'dienst' || sollIds.has(m.kontoId)) continue;
+      if (ohneBindungIds.has(m.kontoId) && m.status !== 'aktiv') continue;
       const k = ctx.konten.find((x) => x.id === m.kontoId);
       const b = k && ctx.nachUid.get(k.sub);
       await api.del(`/dienst/tresore/${t.id}/mitglieder/${m.kontoId}`, { grund: b?.aktiv ? 'ad_gruppe' : 'ad_konto' });
@@ -940,6 +1003,7 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
       e.alarme.push(`schluessel_ungemerkt:${t.id}`);
     } else {
       await freigeben(t, s, soll, ctx, e);
+      await ohneBindungWarten(t, ohneBindung, ctx, e);
     }
     // Nach dem Entfernen: Anhänge mit neuem Dateischlüssel (auch eine unterbrochene Runde fortsetzen).
     if (s && !s.fremd && g && (t.anhaengeNeuVerschluesseln > 0 || g.ersetzen)) e.neuVerschluesselt += await anhaengeNeuVerschluesseln(t, s, ctx);
@@ -974,11 +1038,14 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
         if (!ctx.ohneAnker && (!b || b.widerrufen || warum !== 'keine' || !selbstAngefragt(k, o))) await anfragen(k, o, grund, Boolean(b), ctx);
         if (!m) await api.post(`/dienst/tresore/${t.id}/mitglieder`, { kontoId: k.id, grund });
         if (b && warum !== 'keine') log.warn(`Tresor-Dienst: Bestätigung für ${k.name} (${k.id}) nicht gültig: ${warum}`);
-        if (p && p.kontoId !== k.id && b?.bestaetigt && !b.widerrufen && (warum === 'ohne_sub' || warum === 'signatur') && !ctx.gemeldet.has(`pin:${k.id}`)) {
+        if (p && p.kontoId !== k.id && b?.bestaetigt && !b.widerrufen && (warum === 'ohne_sub' || warum === 'signatur')) {
           // Fünfte Prüfung: Ein neues Konto für eine Person mit Pin nur mit sub-gebundener Bestätigung.
-          log.error(`Tresor-Dienst: ALARM – der Server ordnet das bestätigte Konto ${k.id} der Person ${k.sub} zu, für die schon `
-            + `Konto ${p.kontoId} gemerkt ist; die Bestätigung bindet diesen sub nicht – nicht übernommen, neu angefragt.`);
-          ctx.gemeldet.add(`pin:${k.id}`);
+          // Sechste Prüfung: ALARM, solange der Zustand besteht (Log nur einmal).
+          if (!ctx.gemeldet.has(`pin:${k.id}`)) {
+            log.error(`Tresor-Dienst: ALARM – das bestätigte Konto ${k.id} gehört laut Bindung der Person ${k.sub}, für die schon `
+              + `Konto ${p.kontoId} gemerkt ist; die Bestätigung bindet diesen sub nicht – nicht übernommen, neu angefragt.`);
+            ctx.gemeldet.add(`pin:${k.id}`);
+          }
           e.alarme.push(`pin_ohne_sub:${k.id}`);
         }
         e.wartet.push(k.name);
@@ -986,7 +1053,12 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
       }
       const grund = p && gleicherPin(p, o) ? 'ad_gruppe' : 'bestaetigt';
       if (p && !gleicherPin(p, o)) {
-        log.log(`Tresor-Dienst: Schlüssel von ${k.name} (${k.sub}) ersetzt: Konto ${p.kontoId} → ${k.id} (vom Admin mit sub bestätigt)`);
+        // Sechste Prüfung: Ein neuer Pin für eine Person mit Pin ist nie still – ALARM, bis am Dienst
+        // quittiert («ersatz-quittieren»). Erlaubt ist er nur mit Bindung und Bestätigung mit sub.
+        log.error(`Tresor-Dienst: ALARM – Schlüssel von ${k.name} (${k.sub}) ersetzt: Konto ${p.kontoId} → ${k.id} `
+          + '(Bindung durch authentik, vom Admin mit sub bestätigt). Prüfen und quittieren: «node tresor-dienst.js ersatz-quittieren»');
+        ablage.quittieren[`pin:${k.sub}`] = { alt: p.kontoId, neu: k.id, zeit: new Date().toISOString() };
+        e.alarme.push(`pin_ersetzt:${k.sub}`);
       }
       const z = K.zugangErstellen({ tresorId: t.id, version: s.version, schluessel: s.schluessel, fuer: o, von: konto });
       await api.post(`/dienst/tresore/${t.id}/mitglieder`, {
@@ -997,6 +1069,30 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
       delete ablage.anfragen[k.id];
       ctx.ablageGeaendert = true;
       e.freigegeben++;
+    }
+  }
+
+  /**
+   * Sechste Prüfung: Konten ohne gültige Bindung (unbekannt, kein gültiges Token), deren Server-sub
+   * laut authentik in der Gruppe ist: als wartend führen und eine Bestätigung anfragen, damit die
+   * Admins sie sehen («App aktualisieren und neu anmelden»). Zugang erst mit Bindung.
+   */
+  async function ohneBindungWarten(t, liste, ctx, e) {
+    const mitglied = new Map(t.mitglieder.map((m) => [m.kontoId, m]));
+    for (const k of liste) {
+      const m = mitglied.get(k.id);
+      if (m?.status === 'aktiv') continue;
+      const o = oeffentlichAus(k);
+      try {
+        K.oeffentlichePruefen(o);
+      } catch {
+        continue;
+      }
+      const b = ctx.bestaetigungen.find((x) => x.kontoId === k.id);
+      // Eine Bestätigung ohne Bindung ist gefälscht oder von vor 0.8.5 (Server-sub): neu anfragen.
+      if (!ctx.ohneAnker && (!b || b.widerrufen || b.bestaetigt || !selbstAngefragt(k, o))) await anfragen(k, o, 'neues_mitglied', Boolean(b), ctx);
+      if (!m) await api.post(`/dienst/tresore/${t.id}/mitglieder`, { kontoId: k.id, grund: 'neues_mitglied' });
+      if (!e.ohneBindung.includes(k.name)) e.ohneBindung.push(k.name);
     }
   }
 
@@ -1019,11 +1115,86 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
     return { gemerktSub, personen, fehlen, zaehlen };
   }
 
+  /**
+   * Sechste Prüfung (S1): sub je Konto nur aus der eigenen Ablage (gemerkte Konten, Pins,
+   * Admin-Anker) oder aus einer gültigen Bindung (ID-Token von authentik mit nonce über Konto und
+   * Schlüssel). Liefert die nutzbaren Konten (sub ersetzt), die umgehängten (gemerkt, Server nennt
+   * anderen sub: gelten als ausgetreten) und die ungebundenen (unbekannt, ohne gültige Bindung).
+   */
+  async function kontenZuordnen(serverKonten, gemerktSub, e) {
+    const bekannt = new Map(gemerktSub);
+    for (const [sub, p] of Object.entries(ablage.admins)) {
+      if (!bekannt.has(p.kontoId)) bekannt.set(p.kontoId, sub);
+      else if (bekannt.get(p.kontoId) !== sub) bekannt.set(p.kontoId, null);
+    }
+    const konten = [];
+    const umgehaengt = new Set();
+    const ungebunden = new Map();
+    let netzGemeldet = false;
+    for (const k of serverKonten) {
+      if (bekannt.has(k.id)) {
+        // Konten, die der Server unter einem anderen sub führt als gemerkt (P4-2): gelten als
+        // ausgetreten, bekommen nichts, ALARM.
+        if (bekannt.get(k.id) !== k.sub) {
+          umgehaengt.add(k.id);
+          e.alarme.push(`umgehaengt:${k.id}`);
+          if (!gemeldet.has(`umgehaengt:${k.id}`)) {
+            log.error(`Tresor-Dienst: ALARM – der Server führt Konto ${k.id} unter sub «${k.sub}», gemerkt ist «${bekannt.get(k.id) ?? '(widersprüchlich)'}» – kein Zugang, gilt als ausgetreten`);
+            gemeldet.add(`umgehaengt:${k.id}`);
+          }
+        }
+        konten.push(k);
+        continue;
+      }
+      if (!k.bindung) {
+        ungebunden.set(k.id, k);
+        if (!gemeldet.has(`ohne_bindung:${k.id}`)) {
+          log.warn(`Tresor-Dienst: Konto ${k.id} (${k.name}) hat keine Bindung durch authentik – kein Zugang, bis die App `
+            + 'aktualisiert ist und die Person sich neu angemeldet hat.');
+          gemeldet.add(`ohne_bindung:${k.id}`);
+        }
+        continue;
+      }
+      let info;
+      try {
+        info = await bindung.pruefen(k.bindung, { kontoId: k.id, box: B(k.boxPublic), sign: B(k.signPublic) });
+      } catch (f) {
+        if (!(f instanceof BindungFehler)) throw f;
+        ungebunden.set(k.id, k);
+        if (f.netz) {
+          // JWKS nicht erreichbar: nicht prüfbar, ALARM (nichts Neues zuordnen, bis es wieder geht).
+          if (!netzGemeldet) log.error(`Tresor-Dienst: ALARM – Schlüssel von authentik (JWKS) nicht abrufbar (${f.message}) – keine neuen Zuordnungen`);
+          netzGemeldet = true;
+          if (!e.alarme.includes('jwks')) e.alarme.push('jwks');
+          continue;
+        }
+        e.alarme.push(`bindung_ungueltig:${k.id}`);
+        if (!gemeldet.has(`bindung:${k.id}:${f.message}`)) {
+          log.error(`Tresor-Dienst: ALARM – die Bindung von Konto ${k.id} (${k.name}) ist ungültig (${f.message}) – kein Zugang`);
+          gemeldet.add(`bindung:${k.id}:${f.message}`);
+        }
+        continue;
+      }
+      if (info.sub !== k.sub) {
+        // Der Server nennt einen anderen sub als authentik: nichts für dieses Konto.
+        e.alarme.push(`sub_abweichend:${k.id}`);
+        if (!gemeldet.has(`sub:${k.id}`)) {
+          log.error(`Tresor-Dienst: ALARM – der Server führt Konto ${k.id} unter sub «${k.sub}», laut authentik gehört es «${info.sub}» `
+            + `(${info.benutzername ?? info.name ?? '?'}) – kein Zugang, keine Zuordnung`);
+          gemeldet.add(`sub:${k.id}`);
+        }
+        continue;
+      }
+      konten.push({ ...k, sub: info.sub, gebunden: info });
+    }
+    return { konten, umgehaengt, ungebunden };
+  }
+
   /** Ein ganzer Lauf. */
   async function lauf() {
     const e = {
       tresore: 0, eingerichtet: 0, freigegeben: 0, entfernt: 0, gewechselt: 0, neuVerschluesselt: 0,
-      wartet: [], uebersprungen: [], ohneZugang: [], wechselOffen: [], rollback: [], alarme: [], status: '',
+      wartet: [], ohneBindung: [], uebersprungen: [], ohneZugang: [], wechselOffen: [], rollback: [], alarme: [], status: '',
     };
     // Ablage-Alarm (N5): nichts tun, bis am Dienst «ablage-annehmen» lief.
     if (!(await ablageLaden())) {
@@ -1062,31 +1233,31 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
         log.log(`Tresor-Dienst: ${sub} ist wieder in authentik (war als ausgetreten bestätigt)`);
       }
     }
-    // Konten, die der Server unter einem anderen sub führt als gemerkt (P4-2): gelten als
-    // ausgetreten, bekommen nichts, ALARM.
-    const umgehaengt = new Set();
-    for (const k of stand.konten) {
-      if (!gemerktSub.has(k.id) || gemerktSub.get(k.id) === k.sub) continue;
-      umgehaengt.add(k.id);
-      e.alarme.push(`umgehaengt:${k.id}`);
-      if (!gemeldet.has(`umgehaengt:${k.id}`)) {
-        log.error(`Tresor-Dienst: ALARM – der Server führt Konto ${k.id} unter sub «${k.sub}», gemerkt ist «${gemerktSub.get(k.id) ?? '(widersprüchlich)'}» – kein Zugang, gilt als ausgetreten`);
-        gemeldet.add(`umgehaengt:${k.id}`);
-      }
-    }
+    if (!bindung) throw new Error('Bindungsprüfung fehlt (OIDC_ISSUER/OIDC_CLIENT_ID, JWKS von authentik)');
+    const { konten, umgehaengt, ungebunden } = await kontenZuordnen(stand.konten, gemerktSub, e);
     // Zweifel an authentik (P4-1): nur aus der eigenen Ablage gezählt, nie aus der Kontoliste des
     // Servers. Fehlt mehr als die Hälfte der gemerkten Personen (falscher sub-Modus, leere
     // Antwort?), tut der Dienst nichts – kein Wechsel, keine Freigabe. Wirklich Ausgetretene
     // bestätigt man am Dienst («zweifel-bestaetigen»); sie zählen dann nicht mehr.
     const vertrauen = !(zaehlen.length >= 3 && fehlen.length * 2 > zaehlen.length);
     const ctx = {
-      ak, nachUid, konten: stand.konten, bestaetigungen: stand.bestaetigungen, ablageGeaendert: false, gemeldet, rollback: e.rollback, umgehaengt,
-      gemerktSub, alarme: e.alarme,
+      ak, nachUid, konten, bestaetigungen: stand.bestaetigungen, ablageGeaendert: false, gemeldet, rollback: e.rollback, umgehaengt,
+      ungebunden, gemerktSub, alarme: e.alarme,
     };
+    // Sechste Prüfung: Was am Dienst noch nicht quittiert ist, bleibt ALARM.
+    for (const [schl, q] of Object.entries(ablage.quittieren)) {
+      const [art, id] = [schl.slice(0, schl.indexOf(':')), schl.slice(schl.indexOf(':') + 1)];
+      e.alarme.push(`${art === 'gruppe' ? 'gruppe_uebernommen' : art === 'pin' ? 'pin_ersetzt' : art}:${id}`);
+      if (!gemeldet.has(`quittieren:${schl}`)) {
+        log.error(`Tresor-Dienst: ALARM – noch nicht quittiert: ${art === 'gruppe' ? `AD-Gruppe «${q.gruppe}» von Tresor ${id} aus dem Namen übernommen `
+          + `(«gruppe-bestaetigen ${id}»)` : art === 'pin' ? `Schlüssel von ${id} ersetzt (Konto ${q.alt} → ${q.neu}, «ersatz-quittieren»)` : schl}`);
+        gemeldet.add(`quittieren:${schl}`);
+      }
+    }
     // Der Admin, der diesen Dienst bestätigt hat: Signatur über meine Schlüssel selbst prüfen.
     // Das zeigt nur, dass dieser Schlüssel meine Schlüssel signiert hat (das kann jeder);
     // als Admin gilt er nur mit verankertem Schlüssel (adminsVerankern, N4).
-    const ichAdmin = stand.konten.find((k) => k.id === stand.ich.vonKonto);
+    const ichAdmin = konten.find((k) => k.id === stand.ich.vonKonto);
     if (ichAdmin && stand.ich.bestaetigungSignatur && K.bestaetigungPruefen(oeffentlichAus(ichAdmin), ich, B(stand.ich.bestaetigungSignatur), K.ZWECK_DIENST)) {
       ctx.dienstAdminKandidat = ichAdmin.id;
     }
@@ -1181,9 +1352,18 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
   async function adminManuellVerankern(adminKonto, frage, { ersetzen = false } = {}) {
     if (!(await ablageLaden())) throw new Error(`Ablage-Alarm (${alarm}) – erst klären («ablage-annehmen»).`);
     const stand = await api.get('/dienst/stand');
-    const k = stand.konten.find((x) => x.id === adminKonto || x.sub === adminKonto);
-    if (!k) throw new Error(`Kein Konto ${adminKonto} beim Server.`);
+    const kServer = stand.konten.find((x) => x.id === adminKonto) ?? stand.konten.find((x) => x.sub === adminKonto);
+    if (!kServer) throw new Error(`Kein Konto ${adminKonto} beim Server.`);
     if (!authentik) throw new Error('authentik-API fehlt (AUTHENTIK_API_URL/AUTHENTIK_API_TOKEN)');
+    if (!bindung) throw new Error('Bindungsprüfung fehlt (OIDC_ISSUER/OIDC_CLIENT_ID)');
+    // Sechste Prüfung: Der sub kommt nur aus der Ablage oder aus der Bindung durch authentik.
+    const { konten, umgehaengt, ungebunden } = await kontenZuordnen([kServer], gemerktePersonen(new Map()).gemerktSub, { alarme: [] });
+    const k = konten[0];
+    if (!k || umgehaengt.has(k.id)) {
+      throw new Error(ungebunden.has(kServer.id)
+        ? `Konto ${kServer.id} hat keine gültige Bindung durch authentik – die Person soll die App aktualisieren und sich neu anmelden.`
+        : `Der Server führt Konto ${kServer.id} unter einem anderen sub als authentik bzw. die Ablage – nichts verankert (ALARM, Log).`);
+    }
     const ak = await authentik.stand();
     const ctx = { nachUid: new Map(ak.benutzer.map((b) => [b.uid, b])) };
     if (!istAdmin(k, ctx)) throw new Error(`${k.name} ist laut authentik kein aktiver Admin (${adminGruppen.join(', ')}).`);
@@ -1192,10 +1372,15 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
     const p = ablage.admins[k.sub];
     if (p && gleicherPin(p, o)) return { schon: true };
     if (p && !ersetzen) throw new Error(`Für ${k.name} ist ein anderer Schlüssel verankert. Nur mit --ersetzen (nach Rücksprache).`);
-    if (!(await frage({ name: k.name, kontoId: k.id, sub: k.sub, pruefcode: K.pruefcode(o.box, o.sign), ersetzt: Boolean(p) }))) return { abgebrochen: true };
+    const g = k.gebunden;
+    if (!(await frage({
+      name: g?.name ?? k.name, benutzername: g?.benutzername ?? null, email: g?.email ?? null, ausToken: Boolean(g),
+      kontoId: k.id, sub: k.sub, pruefcode: K.pruefcode(o.box, o.sign), ersetzt: Boolean(p),
+    }))) return { abgebrochen: true };
     ablage.admins[k.sub] = { ...pin(o), seit: new Date().toISOString(), quelle: 'manuell' };
     delete ablage.anfragen[k.id];
     await ablageSpeichern();
+    gemeldet.delete(`admin:${k.sub}`);
     return { verankert: true };
   }
 
@@ -1255,14 +1440,42 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
     }
     if (!authentik) throw new Error('authentik-API fehlt (AUTHENTIK_API_URL/AUTHENTIK_API_TOKEN)');
     const ak = await authentik.stand();
-    const gewaehlt = await frage({ tresorId, gemerkt: g.gruppe ?? null, server: t?.adGruppe ?? null, name, version: g.version });
+    // Sechste Prüfung: die gemerkten Personen dieses Tresors mit ihren Gruppen laut authentik.
+    const nachUid = new Map(ak.benutzer.map((b) => [b.uid, b]));
+    const personen = Object.entries(g.konten || {}).map(([id, sub]) => {
+      const b = nachUid.get(sub);
+      return { kontoId: id, sub, name: b?.name ?? null, aktiv: Boolean(b?.aktiv), gruppen: b ? [...b.gruppen].sort() : null };
+    });
+    const offen = ablage.quittieren[`gruppe:${tresorId}`] ?? null;
+    const gewaehlt = await frage({ tresorId, gemerkt: g.gruppe ?? null, server: t?.adGruppe ?? null, name, version: g.version, personen, uebernommen: offen });
     if (!gewaehlt) return { abgebrochen: true };
     const gruppe = String(gewaehlt).trim().toLowerCase();
     if (!ak.gruppen.has(gruppe)) throw new Error(`AD-Gruppe «${gruppe}» gibt es in authentik nicht – nichts geändert.`);
     g.gruppe = gruppe;
+    delete ablage.quittieren[`gruppe:${tresorId}`];
+    gemeldet.delete(`quittieren:gruppe:${tresorId}`);
     await ablageSpeichern();
     log.log(`Tresor-Dienst: AD-Gruppe von Tresor ${tresorId} am Dienst auf «${gruppe}» gesetzt`);
     return { gruppe };
+  }
+
+  /** Ersetzte Pins, die noch quittiert werden müssen (für «ersatz-quittieren»). */
+  async function ersatzListe() {
+    if (!(await ablageLaden())) throw new Error(`Ablage-Alarm (${alarm}) – erst klären («ablage-annehmen»).`);
+    return Object.entries(ablage.quittieren).filter(([s]) => s.startsWith('pin:')).map(([s, q]) => ({ sub: s.slice(4), ...q }));
+  }
+
+  /** Am Dienst: ersetzte Pins [subs] als geprüft quittieren (ALARM weg). */
+  async function ersatzQuittieren(subs) {
+    const offen = new Set((await ersatzListe()).map((x) => x.sub));
+    if (!subs.length || subs.some((x) => !offen.has(x))) throw new Error('Die Liste hat sich inzwischen geändert – nichts quittiert, bitte nochmals.');
+    for (const sub of subs) {
+      delete ablage.quittieren[`pin:${sub}`];
+      gemeldet.delete(`quittieren:pin:${sub}`);
+    }
+    await ablageSpeichern();
+    log.log(`Tresor-Dienst: ${subs.length} ersetzte Schlüssel am Dienst quittiert`);
+    return { quittiert: subs.length };
   }
 
   /**
@@ -1300,6 +1513,7 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
   return {
     lauf, ich, pruefcode: () => K.pruefcode(ich.box, ich.sign), ablage: () => ablage, alarm: () => alarm,
     ablageAnnehmen, adminManuellVerankern, admins, adminListeVeroeffentlichen, gruppen, gruppeBestaetigen, zweifelListe, zweifelBestaetigen,
+    ersatzListe, ersatzQuittieren,
   };
 }
 

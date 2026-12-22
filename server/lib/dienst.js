@@ -168,7 +168,7 @@ function einbinden(api, h) {
       `SELECT m.tresor_id, m.konto_id, m.rolle, m.status, m.quelle, m.schluessel_version
          FROM mitglied m JOIN tresor t ON t.id = m.tresor_id WHERE t.art = 'verwaltet'`);
     const { rows: konten } = await pool.query(
-      `SELECT k.id, k.authentik_sub, k.name, k.box_public, k.sign_public, k.schluessel_signatur, k.erstellt
+      `SELECT k.id, k.authentik_sub, k.name, k.box_public, k.sign_public, k.schluessel_signatur, k.erstellt, k.bindung_token
          FROM konto k WHERE k.ersetzt_durch IS NULL AND k.art = 'person'`);
     const { rows: best } = await pool.query(
       `SELECT konto_id, zweck, grund, angefragt, bestaetigt_von, signatur, bestaetigt, widerrufen FROM bestaetigung WHERE zweck = 'konto'`);
@@ -184,6 +184,9 @@ function einbinden(api, h) {
       konten: konten.map((k) => ({
         id: k.id, sub: k.authentik_sub, name: k.name, erstellt: k.erstellt,
         boxPublic: b64(k.box_public), signPublic: b64(k.sign_public), signatur: b64(k.schluessel_signatur),
+        // Sechste Prüfung: ID-Token von authentik, das Konto und Schlüssel an die Person bindet.
+        // Der Dienst nimmt den sub nur daraus (sub oben ist nur ein Hinweis).
+        bindung: k.bindung_token ?? null,
       })),
       bestaetigungen: best.map((b) => ({
         kontoId: b.konto_id, grund: b.grund, angefragt: b.angefragt, vonKonto: b.bestaetigt_von, signatur: b64(b.signatur),
@@ -410,7 +413,7 @@ function einbinden(api, h) {
     const ich = await nurAdmin(req, res);
     if (!ich) return;
     const { rows } = await pool.query(
-      `SELECT b.*, k.name, k.authentik_sub, k.box_public, k.sign_public, k.schluessel_signatur, a.name AS von_name,
+      `SELECT b.*, k.name, k.authentik_sub, k.box_public, k.sign_public, k.schluessel_signatur, k.bindung_token, a.name AS von_name,
               (SELECT x.id FROM konto x WHERE x.ersetzt_durch = k.id AND x.id <> k.id ORDER BY x.ersetzt_am DESC LIMIT 1) AS ersetzt,
               ARRAY(SELECT t.ad_gruppe FROM mitglied m JOIN tresor t ON t.id = m.tresor_id
                      WHERE m.konto_id = k.id AND t.art = 'verwaltet' ORDER BY t.ad_gruppe) AS gruppen
@@ -423,6 +426,8 @@ function einbinden(api, h) {
         kontoId: b.konto_id, name: b.name, zweck: b.zweck, grund: b.grund, angefragt: b.angefragt,
         // Für die Bestätigung mit sub (fünfte Prüfung): die App signiert ihn mit.
         sub: b.zweck === 'konto' ? b.authentik_sub : null,
+        // Sechste Prüfung: Die App prüft dieses Token selbst und zeigt und signiert den sub daraus.
+        bindung: b.zweck === 'konto' ? b.bindung_token ?? null : null,
         bestaetigt: b.bestaetigt, vonKonto: b.bestaetigt_von, vonName: b.von_name, widerrufen: b.widerrufen,
         // Admin ≠ Betroffener: die eigene Bestätigung ist nicht erlaubt
         selbst: b.authentik_sub === req.nutzer.sub,
@@ -444,7 +449,7 @@ function einbinden(api, h) {
     const signatur = P.bytes(req.body?.signatur, 'signatur', { genau: 64 });
     const idToken = P.text(req.body?.idToken, 'idToken', { max: 8192, leer: false });
     const { rows: [b] } = await db.query(
-      `SELECT b.*, k.authentik_sub, k.box_public, k.sign_public, k.ersetzt_durch FROM bestaetigung b JOIN konto k ON k.id = b.konto_id
+      `SELECT b.*, k.authentik_sub, k.box_public, k.sign_public, k.ersetzt_durch, k.bindung_token FROM bestaetigung b JOIN konto k ON k.id = b.konto_id
         WHERE b.konto_id = $1 FOR UPDATE OF b`, [kontoId]);
     if (!b || b.ersetzt_durch) return antwort(404, { fehler: 'unbekannt' });
     if (b.widerrufen) return antwort(409, { fehler: 'widerrufen' });
@@ -462,6 +467,8 @@ function einbinden(api, h) {
     // damit der Dienst sieht, für welche Person der Admin bestätigt hat. Die alte Form (ohne sub)
     // kommt von einer zu alten App: nicht annehmen, verständlich ablehnen.
     if (b.zweck === 'konto') {
+      // Sechste Prüfung: Ohne Bindung durch authentik kann niemand den sub dieses Kontos belegen.
+      if (!b.bindung_token) return antwort(409, { fehler: 'ohne_bindung' });
       const neu = P.signText(ZWECK_KONTO_SUB, [kontoId, ich.id, b.authentik_sub], b.box_public, b.sign_public);
       if (!P.signaturOk(ich.sign_public, neu, signatur)) {
         if (P.signaturOk(ich.sign_public, P.signText(ZWECK_TEXT.konto, [kontoId, ich.id], b.box_public, b.sign_public), signatur)) {

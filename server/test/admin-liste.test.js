@@ -115,7 +115,7 @@ test('Dienst veröffentlicht die Admin-Liste; Admins lesen sie, prüfen die Sign
   const log = { log() {}, warn() {}, error: (m) => process.env.DIENST_LOG && console.error(m) };
   const d = dienst({
     api: dApi, konto, kontoId, adminGruppen: ['technik'], log, lokal: speicherStand(),
-    authentik: authentikLib.klient({ apiUrl: 'https://authentik.test', apiToken: 't', holen }),
+    bindung: u.bindung, authentik: authentikLib.klient({ apiUrl: 'https://authentik.test', apiToken: 't', holen }),
   });
 
   // Vor dem ersten Lauf: keine Liste

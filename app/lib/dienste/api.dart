@@ -178,6 +178,8 @@ class PasswortApi {
 
   // ───── Etappe 2: Gruppentresore ─────
   Future<void> kontoZuruecksetzen(Map<String, Object?> daten) => _anfrage('POST', '/konto/zuruecksetzen', daten);
+  /// Sechste Prüfung: Bindung durch authentik nachlegen (ID-Token mit nonce über Konto und Schlüssel).
+  Future<void> kontoBindung(String idToken) => _anfrage('POST', '/konto/bindung', {'idToken': idToken});
   Future<Map<String, dynamic>> ablage() => _anfrage('GET', '/konto/ablage');
   Future<Map<String, dynamic>> ablageSpeichern(int basisVersion, String umschlag) =>
       _anfrage('PUT', '/konto/ablage', {'basisVersion': basisVersion, 'umschlag': umschlag});

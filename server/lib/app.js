@@ -10,6 +10,7 @@ const express = require('express');
 const { transaktion, protokollieren: protokoll } = require('./db');
 const P = require('./pruefen');
 const { middleware, AnmeldeFehler } = require('./auth');
+const { BindungFehler } = require('./bindung');
 const gruppen = require('./gruppen');
 const { bindungLesen } = gruppen;
 const dienst = require('./dienst');
@@ -158,6 +159,8 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
     signPublic: b64(k.sign_public),
     signatur: b64(k.schluessel_signatur),
     wiederherstellung: { salz: b64(k.wh_salz), ops: k.wh_ops, mem: Number(k.wh_mem), umschlag: b64(k.wh_umschlag) },
+    // Sechste Prüfung: Liegt eine Bindung durch authentik vor? (Sonst legt die App eine nach.)
+    bindung: Boolean(k.bindung_token),
   });
 
   const geraetJson = (g, req) => ({
@@ -247,14 +250,28 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
     }
     const zBindung = bindungLesen(t.zugang?.bindung, 'tresor.zugang.bindung');
     const geraet = b.geraet ? geraetLesen(b.geraet, id, sign) : null;
-    return { id, box, sign, signatur, salz, ops, mem, whUmschlag, tresorId, name, versiegelt, zSignatur, zBindung, geraet };
+    // Sechste Prüfung: ID-Token von authentik mit nonce über Konto-ID und Schlüssel (optional:
+    // ältere Apps schicken keins; dann gibt der Tresor-Dienst erst nach dem Nachlegen Zugang).
+    const bindung = b.bindung == null ? null : P.text(b.bindung, 'bindung', { max: 8192, leer: false });
+    return { id, box, sign, signatur, salz, ops, mem, whUmschlag, tresorId, name, versiegelt, zSignatur, zBindung, geraet, bindung };
+  }
+
+  /** Bindungs-Token prüfen (nur Plausibilität; Dienst und Admin-Apps prüfen selbst). null = gut. */
+  async function bindungPruefen(req, token, kontoId, box, sign) {
+    try {
+      await pruefen.bindung(token, { sub: req.nutzer.sub, kontoId, box, sign });
+      return null;
+    } catch (f) {
+      if (!(f instanceof BindungFehler)) throw f;
+      return { status: 403, body: { fehler: 'bindung_ungueltig', grund: f.message } };
+    }
   }
 
   async function kontoAnlegen(db, req, e) {
     await db.query(
-      `INSERT INTO konto (id, authentik_sub, name, box_public, sign_public, schluessel_signatur, wh_salz, wh_ops, wh_mem, wh_umschlag)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-      [e.id, req.nutzer.sub, req.nutzer.name, e.box, e.sign, e.signatur, e.salz, e.ops, e.mem, e.whUmschlag],
+      `INSERT INTO konto (id, authentik_sub, name, box_public, sign_public, schluessel_signatur, wh_salz, wh_ops, wh_mem, wh_umschlag, bindung_token)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [e.id, req.nutzer.sub, req.nutzer.name, e.box, e.sign, e.signatur, e.salz, e.ops, e.mem, e.whUmschlag, e.bindung],
     );
     await db.query(
       `INSERT INTO tresor (id, art, name_umschlag, besitzer, erstellt_von) VALUES ($1,'persoenlich',$2,$3,$3)`,
@@ -270,6 +287,10 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
   // Einrichtung: Konto, persönlicher Tresor und (optional) erstes Gerät in einem Schritt.
   api.post('/konto', asynchron(async (req, res) => {
     const e = einrichtungLesen(req.body || {});
+    if (e.bindung) {
+      const f = await bindungPruefen(req, e.bindung, e.id, e.box, e.sign);
+      if (f) return res.status(f.status).json(f.body);
+    }
     const ergebnis = await transaktion(pool, async (db) => {
       await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [req.nutzer.sub]);
       if (await kontoVon(req, db)) return null;
@@ -293,6 +314,10 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
   api.post('/konto/zuruecksetzen', asynchron(async (req, res) => {
     const e = einrichtungLesen(req.body || {});
     if (req.body?.bestaetigung !== 'ZURÜCKSETZEN') throw new P.EingabeFehler('bestaetigung');
+    if (e.bindung) {
+      const f = await bindungPruefen(req, e.bindung, e.id, e.box, e.sign);
+      if (f) return res.status(f.status).json(f.body);
+    }
     // Nur mit frischer authentik-Anmeldung derselben Person (ein Token allein
     // genügt nicht): ID-Token mit nonce über einen Zufall, jede nonce einmal.
     const idToken = P.text(req.body?.idToken ?? '', 'idToken', { max: 8192 });
@@ -337,6 +362,22 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
       return { status: 201, body: { id: e.id, gruppentresore: rows.length } };
     });
     res.status(ergebnis.status).json(ergebnis.body);
+  }));
+
+  /**
+   * Bindung nachlegen (sechste Prüfung): Konten von vor 0.8.5 oder wenn die App sie beim Anlegen
+   * nicht holen konnte. Ein neueres gültiges Token ersetzt ein älteres (gleiche Person, gleiche
+   * Schlüssel – nur das bindet die nonce).
+   */
+  api.post('/konto/bindung', asynchron(async (req, res) => {
+    const k = await mussKonto(req, res);
+    if (!k) return;
+    const token = P.text(req.body?.idToken, 'idToken', { max: 8192, leer: false });
+    const f = await bindungPruefen(req, token, k.id, k.box_public, k.sign_public);
+    if (f) return res.status(f.status).json(f.body);
+    await pool.query('UPDATE konto SET bindung_token = $2 WHERE id = $1', [k.id, token]);
+    await protokoll(pool, k.id, 'konto_gebunden', {});
+    res.json({ ok: true });
   }));
 
   // Private Ablage (bekannte Schlüssel), verschlüsselt; mit Versionsprüfung.

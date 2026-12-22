@@ -76,6 +76,29 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
               'Anmeldung bei authentik, Handys und Computer mit «App» mit der Abfrage des Systems (Bildschirmsperre, '
               'Touch ID, Windows Hello). Entferne Geräte, die du nicht mehr hast: Sie lassen sich danach nicht mehr entsperren.',
           zeilen: [
+            // Sechste Prüfung: Konto mit authentik verbinden (Bindung), sonst gibt der Tresor-Dienst keinen Zugang.
+            if (d.bindungFehlt || d.bindungMeldung != null)
+              ListTile(
+                key: const Key('bindung-holen'),
+                leading: const Icon(Icons.link),
+                title: Text(d.bindungFehlt ? 'Mit authentik verbinden' : 'Verbindung mit authentik'),
+                subtitle: Text([
+                  if (d.bindungFehlt)
+                    'Dein Konto ist noch nicht mit deiner authentik-Anmeldung verbunden. Ohne diese Verbindung gibt dir '
+                        'der Tresor-Dienst keinen Zugang zu neuen AD-Tresoren, und ein Admin kann deinen Schlüssel nicht bestätigen.'
+                        '${d.anmeldung.bleibtInApp ? '' : ' Die Seite wechselt kurz zu authentik; danach entsperrst du nochmals.'}',
+                  ?d.bindungMeldung,
+                ].join(' ')),
+                onTap: d.bindungFehlt
+                    ? () async {
+                        try {
+                          if (await d.bindungHolen() && context.mounted) zeigeMeldung(context, 'Dein Konto ist mit authentik verbunden.');
+                        } catch (e) {
+                          if (context.mounted) zeigeMeldung(context, TresorDienst.fehlerText(e), fehler: true);
+                        }
+                      }
+                    : null,
+              ),
             for (final g in d.geraete)
               ListTile(
                 key: Key('geraet-${g['id']}'),

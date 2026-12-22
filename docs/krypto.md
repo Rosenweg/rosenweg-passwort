@@ -438,13 +438,47 @@ Dienstschlüssel gilt. Testvektor: `krypto/test/testvektoren.json`, Abschnitt `d
 signatur = Ed25519(adminSign, 'rwpw1|kontoschluessel-bestaetigt2|<Konto>|<Admin-Konto>|<sub>' ‖ boxPk ‖ signPk)
 ```
 
-`sub` ist der authentik-sub der Person (UTF-8, nicht leer), wie ihn der Server in
-`GET /bestaetigungen` meldet. Damit kann der Server ein bestätigtes Konto nicht nachträglich einer
+`sub` ist der authentik-sub der Person (UTF-8, nicht leer) – seit 0.8.5 aus der selbst geprüften
+Bindung (unten), vorher wie ihn der Server in `GET /bestaetigungen` meldete. Damit kann der Server ein bestätigtes Konto nicht nachträglich einer
 anderen Person zuordnen. Konto- und Admin-ID sind UUIDs, box/sign haben feste Länge – der Text ist
 auch mit `|` im sub eindeutig. Der Server nimmt für Personen nur diese Form an (alte Form:
 `409 app_zu_alt`); der Dienst nimmt die alte nur noch für Konten an, die er selbst schon diesem
 sub zugeordnet hat. Die Dienst-Bestätigung (`dienstschluessel`) bleibt ohne sub. Testvektor:
 Abschnitt `dienst.kontoSub`.
+
+**Bindung Konto → Person (seit App 0.8.5, sechste Prüfung):** Den `sub`, den der Admin signiert,
+nimmt die App nicht mehr vom Server, sondern aus der **Bindung** des Kontos – einem ID-Token von
+authentik, das die Person beim Anlegen oder Zurücksetzen ihres Kontos (oder später, «Mit authentik
+verbinden») holt und dessen nonce genau dieses Konto und diese Schlüssel nennt:
+
+```
+bindung-nonce = base64url(BLAKE2b-512('rwpw1|konto-bindung|<Konto>|' ‖ boxPk ‖ signPk))   (ohne «=», 86 Zeichen)
+```
+
+(BLAKE2b ohne Schlüssel, 64 Byte Ausgabe; Node `blake2b512`, libsodium `crypto_generichash` mit
+`outLen = 64`.) Die App holt das Token mit einer normalen Anmeldung (`anmelden` mit nonce, ohne
+`prompt=login`) und lädt es nur hoch (`POST /konto/bindung` bzw. Feld `bindung` bei `POST /konto`
+und `/konto/zuruecksetzen`), wenn dessen nonce zu den **eigenen, entsperrten** Schlüsseln passt.
+Der Server prüft es zur Plausibilität (Signatur, Aussteller, Client, `sub` = angemeldete Person,
+nonce) und speichert es nur (`konto.bindung_token`, Migration 012). Wer sich darauf verlässt,
+prüft selbst:
+
+- Signatur gegen die JWKS von authentik, **selbst geholt** (App: `<issuer>jwks/` mit dem fest
+  eingebauten Aussteller; Dienst: über `AUTHENTIK_API_URL` bzw. `OIDC_JWKS_URL`), Algorithmen
+  RS256/384/512, ES256/384, EdDSA;
+- `iss` = fest eingebauter Aussteller, `aud` enthält den Client `passwort` (bei mehreren `aud`
+  auch `azp = passwort`);
+- `nonce` = bindung-nonce von genau diesem Konto und diesen Schlüsseln;
+- `iat` nicht mehr als 2 Minuten in der Zukunft; **`exp` wird nicht geprüft** – das Token bindet,
+  es meldet niemanden an (es bleibt auch nach Jahren der Beleg, wem das Konto gehört);
+- `sub` nicht leer, nicht `dienst:…`.
+
+Ein ID-Token ist signiert, nicht geheim (Name, Benutzername, E-Mail, Gruppen, `at_hash`); Access-
+und Refresh-Token speichert die App nie beim Server. `GET /bestaetigungen` und `GET /dienst/stand`
+liefern die Bindung je Konto mit. Die Admin-App zeigt Name, Benutzername und E-Mail **aus dem
+Token** und signiert dessen `sub`; ohne gültige Bindung lässt sich eine Person nicht bestätigen
+(der Server antwortet zudem `409 ohne_bindung`). Testvektor (RS256, ES256, abgelehnte Fälle):
+`app/test/bindung_vektor.json`.
 
 **Frische Anmeldung:** Bevor die App signiert, meldet sich der Admin bei authentik nochmals an
 (`prompt=login`, `max_age=0`). Das ID-Token trägt
@@ -492,6 +526,10 @@ eingebaute ist.
   `kontoschluessel-bestaetigt2` mit sub, seit 0.8.4; vorher `kontoschluessel-bestaetigt`, Anfrage mit Grund `admin_neu` bzw. `admin_schluessel_geaendert`),
   (c) am Dienst selbst: `tresor-dienst.js admin-verankern <konto|sub> [--ersetzen]` nach dem
   Vergleich mit dem eigenen Prüfcode des Admins (seine App: Einstellungen → «Mein Prüfcode»).
+  **Seit der sechsten Prüfung** gilt (b) nur noch für **neue** Admins; einen schon verankerten
+  ersetzt nur noch (c) mit `--ersetzen`. Liefert der Server für einen verankerten Admin ein anderes
+  Konto oder andere Schlüssel, ist das ALARM, solange es so bleibt. Auch (c) nimmt den sub nur aus
+  der Ablage oder der Bindung und zeigt Name, Benutzername und E-Mail aus dem Token.
   Bis dahin zählen Bestätigungen dieses Admins nicht. Ob sein Schlüssel richtig verankert ist,
   zeigt die App jedem Admin selbst (Admin-Liste, unten).
 - **Schlüssel der Mitglieder:** Je `sub` merkt er sich den Kontoschlüssel, dem er Zugang gab.
@@ -514,6 +552,14 @@ eingebaute ist.
   von einem verankerten Admin auf seine Anfrage bestätigt (sonst fragt er an). Die Version muss
   höher sein als die gemerkte; gemerkt wird sie erst, wenn der sofortige Wechsel auf einen eigenen
   Schlüssel gelungen ist.
+- **sub eines Kontos (sechste Prüfung):** nur aus der eigenen Ablage (`freigegeben`,
+  `tresore[].konten`, `admins`) oder aus der Bindung (oben), die der Dienst selbst prüft; der sub,
+  den der Server zum Konto meldet, ist nur ein Hinweis. Weicht er von der Bindung ab: ALARM
+  (`sub_abweichend`), nichts für dieses Konto. Ein unbekanntes Konto ohne gültige Bindung wartet
+  (`ohneBindung`; es wird angefragt, damit Admins es sehen, aber nie freigegeben oder verankert);
+  eine ungültige Bindung ist ALARM (`bindung_ungueltig`), JWKS nicht abrufbar ebenfalls (`jwks`).
+  Ein neuer Pin für eine Person mit Pin ist ALARM, bis `tresor-dienst.js ersatz-quittieren` lief
+  (Ablage `quittieren["pin:<sub>"]`).
 - **Invariante (vierte Prüfung):** Austritt, Empfänger eines Wechsels und «Wechsel offen» ergeben
   sich nur aus authentik (über den *gemerkten* sub) und der eigenen Ablage; Listen des Servers
   lösen höchstens zusätzlich einen Wechsel aus. Führt der Server ein Konto unter einem anderen sub
@@ -530,11 +576,15 @@ eingebaute ist.
   steht in `ausgelassen`. Gelingt der Wechsel nicht, gibt er in diesem Tresor niemandem mehr
   Zugang, bis er gelingt. Alte Ablagen ohne `konten` übernimmt er einmal aus `freigegeben`
   (Personen, die laut authentik in der Gruppe sind; seit der vierten Prüfung nicht mehr aus der
-  Mitgliederliste des Servers).
+  Mitgliederliste des Servers). Die Gruppe (`gruppe`, fünfte Prüfung) übernimmt er bei alten
+  Ablagen aus dem verschlüsselten Tresornamen **nur**, wenn der Name und der Server dieselbe Gruppe
+  nennen **und** alle gemerkten Konten laut authentik (gemerkter sub) genau in dieser Gruppe sind
+  (sechste Prüfung); danach ALARM `gruppe_uebernommen`, bis am Dienst `gruppe-bestaetigen` lief
+  (Ablage `quittieren["gruppe:<id>"]`).
 - **Ohne Anker** (dritte Prüfung, N4): Ist kein Admin verankert, verankert er niemanden selbst
   und gibt keine Zugänge, bis `tresor-dienst.js admin-verankern` lief.
 - **Ablage:** Alles liegt in seiner Ablage beim Server (Format wie oben, `v: 1`,
-  `{"freigegeben":{sub:{kontoId,box,sign}},"admins":{sub:{kontoId,box,sign,seit,quelle}},"anfragen":{kontoId:{box,sign,zeit,grund}},"tresore":{…},"adminListeVersion":n}`),
+  `{"freigegeben":{sub:{kontoId,box,sign}},"admins":{sub:{kontoId,box,sign,seit,quelle}},"anfragen":{kontoId:{box,sign,zeit,grund}},"tresore":{…},"ausgetreten":{sub:zeit},"quittieren":{"gruppe:<id>"|"pin:<sub>":{…}},"adminListeVersion":n}`),
   verschlüsselt mit seinem Kontogeheimnis.
 - **Lokaler Stand (N5):** Version und SHA-256 des Umschlags der zuletzt gesehenen Ablage liegen
   zusätzlich in `/daten/ablage-stand.json` (Volume). Leere, ältere oder bei gleicher Version
