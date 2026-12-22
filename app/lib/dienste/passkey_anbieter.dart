@@ -272,8 +272,11 @@ class PasskeyAblauf extends ChangeNotifier {
         final nur = [for (final t in treffer) if (t.passkey.credentialId == g) t];
         if (nur.isNotEmpty) treffer = nur;
       }
-      // Genau einer: gleich anmelden – die Bildschirmsperre war die Zustimmung.
-      if (treffer.length == 1) return waehlen(treffer.single);
+      // Genau einer im persönlichen Tresor: gleich anmelden – die Bildschirmsperre war die
+      // Zustimmung. Aus Gruppen- und verwalteten Tresoren nie von selbst (achte Prüfung B-5):
+      // Jedes Mitglied könnte dort einen Passkey für diese Seite anlegen, mit dem die Person
+      // sonst still im Konto des Mitglieds landet. Dann immer Auswahl mit Konto und Tresor.
+      if (ohneAuswahl(treffer) case final t?) return waehlen(t);
       return _setze(PasskeyPhase.auswahl);
     }
     // excludeCredentials: Für dieses Konto liegt schon ein Passkey im Tresor.
@@ -406,6 +409,14 @@ class PasskeyAblauf extends ChangeNotifier {
   @visibleForTesting
   bool get beendet => _beendet;
 }
+
+/// Passkey, mit dem ohne Auswahl angemeldet werden darf: genau ein Treffer, und der liegt im
+/// persönlichen Tresor. Sonst null (Auswahl mit Kontoname und Tresorname, B-5).
+PasskeyTreffer? ohneAuswahl(List<PasskeyTreffer> treffer) =>
+    treffer.length == 1 && treffer.single.quelle.persoenlich ? treffer.single : null;
+
+/// Passkeys aus Tresoren, die auch andere Mitglieder beschreiben können (für den Hinweis).
+bool ausGemeinsamemTresor(List<PasskeyTreffer> treffer) => treffer.any((t) => !t.quelle.persoenlich);
 
 /// Neuer Eintrag für einen Passkey (ohne Passwort): Titel, Benutzer und Adresse der Seite.
 /// Kommt die Anfrage aus einer App, wird sie wie beim Autofill mit Paketname vermerkt.

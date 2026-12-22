@@ -758,7 +758,8 @@ gespeichert. Danach sperrt die Seite sofort. Web und Computer zeigen Passkeys be
 | Phishing-Seite (`bank.ch.boese.example`) | nichts: Browser lassen nur eine rpId des eigenen Rechnernamens zu; die App prüft es nochmals | rpId-Regel oben; anders als bei Passwörtern kann die Person nicht «aus Versehen» falsch füllen |
 | Webseite unter einer öffentlichen Endung (`boese.github.io` will rpId `github.io`) | nichts | Public Suffix List in der App |
 | Seite will einen zweiten Passkey für dasselbe Konto (`excludeCredentials`) | Rosenweg Passwort lehnt mit `InvalidStateError` ab | wie WebAuthn verlangt |
-| Mitglied eines Gruppentresors | kann sich mit dem Passkey anmelden – wie mit einem geteilten Passwort | gewollt; persönliche Passkeys in den persönlichen Tresor. Beim Entfernen eines Mitglieds: Passkey bei der Seite löschen und neu anlegen (wie Passwort ändern) |
+| Mitglied eines Gruppentresors | kann sich mit dem Passkey anmelden – wie mit einem geteilten Passwort. Es sieht auch, **für welche Seiten (rpId) und Konten** es im Tresor Passkeys gibt: die Existenz eines Passkeys je rpId ist für alle Mitglieder erkennbar, nicht geheim | gewollt; persönliche Passkeys in den persönlichen Tresor. Beim Entfernen eines Mitglieds: Passkey bei der Seite löschen und neu anlegen (wie Passwort ändern) |
+| Mitglied eines Gruppen- oder verwalteten Tresors schiebt einen Passkey für eine fremde rpId unter (eigenes Konto bei `bank.ch`, gleicher Kontoname) | nichts Stilles mehr: die Passkey-Seite wählt Passkeys aus gemeinsamen Tresoren **nie von selbst**, sondern zeigt immer die Auswahl mit Kontoname und Tresorname und einen Warnhinweis | seit der achten Prüfung (B-5). **Vorher:** war es der einzige Treffer (oder im Auswahlblatt von Android gewählt, das nur Kontonamen zeigt), meldete die Seite gleich an – die Person landete im Konto des Mitglieds und gab dort womöglich Daten ein. Ohne Auswahl nur, wenn genau ein Passkey passt und er im persönlichen Tresor liegt |
 | Geklonter Passkey (jemand mit Tresorzugang kopiert ihn) | Seiten merken es nicht über den Zähler | signCount bleibt 0 (synchronisiert; Seiten werten 0 nicht aus). Schutz ist der Tresor selbst |
 | Übernommenes Handy mit bekannter Handy-PIN | wie beim Autofill: kann Passkeys verwenden | Bildschirmsperre; Gerät in der Geräteliste entfernen |
 | Andere App startet die Passkey-Seite | geht nicht | nicht exportiert; Android startet sie über die PendingIntents des eigenen Dienstes |
@@ -791,7 +792,9 @@ Kontonamen) – **keine Privatschlüssel, kein userHandle, keine Tresor- oder Ei
   `allowCredentials` nur genannte), bietet der Dienst nichts an; fehlt das Verzeichnis oder hat
   die Anfrage keine rpId, wie bisher den allgemeinen Eintrag. Die im Auswahlblatt gewählte
   credentialId geht als Vorauswahl an die Passkey-Seite; gesucht, geprüft (Origin, rpId,
-  `allowCredentials`) und signiert wird nur aus dem entsperrten Tresor. Gibt es den gewählten
+  `allowCredentials`) und signiert wird nur aus dem entsperrten Tresor. Liegt der gewählte
+  Passkey in einem Gruppen- oder verwalteten Tresor, fragt die Seite trotzdem nach (Konto und
+  Tresor, achte Prüfung B-5). Gibt es den gewählten
   Passkey dort nicht mehr, zeigt die Seite die normale Auswahl.
 - **Veraltet:** Ein anderswo entfernter Passkey steht bis zum nächsten Entsperren (App oder
   Passkey-Seite) im Verzeichnis; wählt man ihn, findet die Seite ihn nicht («Kein Passkey»).

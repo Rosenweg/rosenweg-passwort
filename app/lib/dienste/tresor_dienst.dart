@@ -68,9 +68,20 @@ class Fassung {
 
 /// Ein Eintrag samt Tresor (Ausfüllen in anderen Apps: Einträge aller Tresore).
 class TresorEintrag {
-  const TresorEintrag({required this.tresorId, required this.tresorName, required this.schreibbar, required this.zustand, this.verwaltet = false});
+  const TresorEintrag({
+    required this.tresorId,
+    required this.tresorName,
+    required this.schreibbar,
+    required this.zustand,
+    this.verwaltet = false,
+    this.persoenlich = false,
+  });
   final String tresorId;
   final String tresorName;
+
+  /// Liegt der Eintrag im eigenen persönlichen Tresor? Sonst (Gruppen- oder verwalteter
+  /// Tresor) können auch andere Mitglieder ihn angelegt haben. Unbekannt = false.
+  final bool persoenlich;
 
   /// Liegt der Eintrag in einem verwalteten AD-Tresor (Tresor-Dienst)?
   final bool verwaltet;
@@ -3162,7 +3173,12 @@ class TresorDienst extends ChangeNotifier {
       if (schl == null) continue;
       for (final e in (r['eintraege'] as List).cast<Map<String, dynamic>>()) {
         alle.add(TresorEintrag(
-            tresorId: t.id, tresorName: t.anzeigeName, schreibbar: t.rolle.darfSchreiben, verwaltet: t.verwaltet, zustand: _zustandAus(e, schl)));
+            tresorId: t.id,
+            tresorName: t.anzeigeName,
+            schreibbar: t.rolle.darfSchreiben,
+            verwaltet: t.verwaltet,
+            persoenlich: t.persoenlich,
+            zustand: _zustandAus(e, schl)));
       }
     }
     return alle;
@@ -3175,7 +3191,8 @@ class TresorDienst extends ChangeNotifier {
     if (t == null) return const [];
     return [
       for (final z in eintraege())
-        TresorEintrag(tresorId: t.id, tresorName: t.anzeigeName, schreibbar: t.rolle.darfSchreiben, verwaltet: t.verwaltet, zustand: z),
+        TresorEintrag(
+            tresorId: t.id, tresorName: t.anzeigeName, schreibbar: t.rolle.darfSchreiben, verwaltet: t.verwaltet, persoenlich: t.persoenlich, zustand: z),
     ];
   }
 

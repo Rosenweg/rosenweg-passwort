@@ -208,12 +208,22 @@ class _PasskeySeiteState extends State<PasskeySeite> {
           child: Text('In deinen Tresoren liegt kein Passkey für diese Seite. Melde dich anders an und lege danach in den '
               'Einstellungen der Seite einen Passkey an – Rosenweg Passwort bietet dann an, ihn zu speichern.'),
         ),
+      // B-5: Passkeys aus Gruppen- und verwalteten Tresoren nie still; Konto und Tresor prüfen.
+      if (ausGemeinsamemTresor(t))
+        const Padding(
+          key: Key('passkey-gemeinsam'),
+          padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Hinweis('Passkeys aus gemeinsamen Tresoren wählt Rosenweg Passwort nie von selbst: Andere Mitglieder '
+              'können dort Passkeys für diese Seite anlegen. Prüfe Konto und Tresor, bevor du wählst.', art: HinweisArt.warnung),
+        ),
       for (final x in t)
         ListTile(
           key: Key('passkey-${x.passkey.credentialId}'),
-          leading: const Icon(Icons.key),
+          leading: Icon(x.quelle.persoenlich ? Icons.key : Icons.group),
           title: Text(x.passkey.konto),
-          subtitle: Text([x.eintrag.titel, x.quelle.tresorName].where((s) => s.isNotEmpty).join(' · ')),
+          subtitle: Text([x.eintrag.titel, x.quelle.persoenlich ? x.quelle.tresorName : 'Tresor «${x.quelle.tresorName}» (gemeinsam)']
+              .where((s) => s.isNotEmpty)
+              .join(' · ')),
           onTap: _arbeitet ? null : () => _los(() => a.waehlen(x)),
         ),
       if (t.isEmpty)
