@@ -74,7 +74,7 @@ function zugangLesen(z, feld, { tresorId, version, signPublic }) {
  * @param {object} h  Hilfen aus app.js
  */
 function einbinden(api, h) {
-  const { pool, asynchron, mussKonto, protokoll, istAdmin, abgleich, b64 } = h;
+  const { pool, asynchron, mussKonto, protokoll, istAdmin, abgleich, b64, jsonGross } = h;
 
   /** Eigene Mitgliedschaft (aktiv) mit Mindestrolle; sperrt die Tresorzeile. */
   async function zugriff(req, res, db, { min = 'lesen', sperren = 'FOR UPDATE' } = {}) {
@@ -213,6 +213,10 @@ function einbinden(api, h) {
         schluesselVersion: m.schluessel_version,
         ersetzt: m.ersetzt,
         schluessel: { boxPublic: b64(m.box_public), signPublic: b64(m.sign_public), signatur: b64(m.schluessel_signatur) },
+        // Zugang aktiver Mitglieder: Beim Schlüsselwechsel versiegelt die App nur an
+        // Schlüssel, die sie geprüft hat oder deren bisheriger Zugang von einem ihr
+        // vertrauten Schlüssel signiert ist (sie prüft die Signatur selbst).
+        zugang: m.status === 'aktiv' ? { versiegelt: b64(m.zugang_versiegelt), signatur: b64(m.zugang_signatur) } : null,
       })),
     });
   }));
@@ -308,7 +312,8 @@ function einbinden(api, h) {
   }));
 
   // ───── Schlüsselwechsel: atomar, mit Versionsprüfung ─────
-  api.post('/tresore/:tresor/schluesselwechsel', mitTransaktion(async (req, res, db) => {
+  // Grosser JSON-Parser (alle Einträge) erst hier, also nach der Anmeldung (app.js).
+  api.post('/tresore/:tresor/schluesselwechsel', jsonGross, mitTransaktion(async (req, res, db) => {
     const z = await zugriff(req, res, db, { min: 'bearbeiten' });
     if (!z) return null;
     const t = z.tresor;
@@ -322,6 +327,12 @@ function einbinden(api, h) {
     if (!Array.isArray(b.zugaenge) || b.zugaenge.length > 2000) throw new P.EingabeFehler('zugaenge');
     if (!Array.isArray(b.eintraege) || b.eintraege.length > 20000) throw new P.EingabeFehler('eintraege');
     const zugaenge = b.zugaenge.map((x, i) => zugangLesen(x, `zugaenge.${i}`, { tresorId: t.id, version: neu, signPublic: z.konto.sign_public }));
+    // Aktive Mitglieder, deren Schlüssel die App (bzw. der Dienst) nicht als
+    // vertraut nachweisen kann: kein neuer Zugang, sie warten danach wieder auf
+    // Freischaltung (mit Prüfcode). Wer wechselt, kann sich nicht selbst auslassen.
+    if (b.ausgelassen !== undefined && (!Array.isArray(b.ausgelassen) || b.ausgelassen.length > 2000)) throw new P.EingabeFehler('ausgelassen');
+    const ausgelassen = (b.ausgelassen || []).map((x, i) => P.uuid(x, `ausgelassen.${i}`));
+    if (ausgelassen.includes(z.konto.id)) throw new P.EingabeFehler('ausgelassen', 'selbst');
     const eintraege = b.eintraege.map((e, i) => ({
       id: P.uuid(e?.id, `eintraege.${i}.id`),
       basisVersion: P.ganzzahl(e?.basisVersion, `eintraege.${i}.basisVersion`, { min: 1 }),
@@ -331,8 +342,8 @@ function einbinden(api, h) {
     // Alle aktiven Mitglieder brauchen einen neuen Zugang – nicht mehr, nicht weniger.
     const { rows: aktive } = await db.query("SELECT konto_id FROM mitglied WHERE tresor_id = $1 AND status = 'aktiv'", [t.id]);
     const soll = new Set(aktive.map((m) => m.konto_id));
-    const ist = new Set(zugaenge.map((x) => x.kontoId));
-    if (soll.size !== ist.size || [...soll].some((id) => !ist.has(id))) {
+    const ist = new Set([...zugaenge.map((x) => x.kontoId), ...ausgelassen]);
+    if (ist.size !== zugaenge.length + ausgelassen.length || soll.size !== ist.size || [...soll].some((id) => !ist.has(id))) {
       return antwort(409, { fehler: 'mitglieder_geaendert', aktiv: [...soll] });
     }
     // Alle Einträge (auch im Papierkorb) mit ihrer aktuellen Version.
@@ -355,7 +366,15 @@ function einbinden(api, h) {
           WHERE tresor_id = $1 AND konto_id = $2`,
         [t.id, x.kontoId, x.versiegelt, x.signatur, z.konto.id, neu]);
     }
+    for (const id of ausgelassen) {
+      await db.query(
+        `UPDATE mitglied SET status = 'ausstehend', zugang_versiegelt = NULL, zugang_signatur = NULL, zugang_von = NULL,
+                schluessel_version = NULL WHERE tresor_id = $1 AND konto_id = $2`, [t.id, id]);
+      await protokoll(db, z.konto.id, 'zugang_ausgesetzt', { tresor: t.id }, { konto: id, version: neu, grund: 'nicht_geprueft' });
+    }
     await db.query('UPDATE tresor SET schluessel_version = $2, name_umschlag = $3 WHERE id = $1', [t.id, neu, name]);
+    // Frühere Fassungen sind mit dem alten Schlüssel verschlüsselt: weg damit.
+    await db.query('DELETE FROM eintrag_verlauf WHERE tresor_id = $1', [t.id]);
 
     // Wer entfernt wurde, könnte alle Einträge gesehen haben, die es vor dem Entfernen gab.
     const { rows: entfernt } = await db.query(
@@ -376,7 +395,7 @@ function einbinden(api, h) {
           WHERE m.tresor_id = $1 AND m.status = 'aktiv' AND m.konto_id <> $2 AND k.art = 'person'`,
         [t.id, z.konto.id, { version: neu, eintraege: zuAendern, entfernt: [...new Set(namen.map((n) => n.name))] }]);
     }
-    return antwort(200, { schluesselVersion: neu, zuAendern });
+    return antwort(200, { schluesselVersion: neu, zuAendern, ausgelassen });
   }));
 
   // ───── Name ändern (Verwalten) ─────
@@ -384,6 +403,9 @@ function einbinden(api, h) {
     const z = await zugriff(req, res, db, { min: 'verwalten' });
     if (!z) return null;
     if (z.tresor.art === 'verwaltet') return VERWALTET;
+    // Den Namen des persönlichen Tresors legt die Einrichtung fest; ändern lässt er
+    // sich nicht (sonst könnte ein Token allein ihn unlesbar machen).
+    if (z.tresor.art === 'persoenlich') return antwort(409, { fehler: 'persoenlich' });
     const version = P.ganzzahl(req.body?.schluesselVersion, 'schluesselVersion', { min: 1 });
     const name = P.umschlag(req.body?.name, 'name', 4096);
     if (version !== z.tresor.schluessel_version) return antwort(409, { fehler: 'schluessel_veraltet' });

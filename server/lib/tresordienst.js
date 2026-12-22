@@ -164,13 +164,27 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console })
         })),
       };
     });
+    // Den neuen Schlüssel bekommen nur der Dienst selbst und Konten aus seiner
+    // Freigabeliste mit genau dem Schlüssel, dem er Zugang gab. Wen der Server
+    // sonst als aktiv meldet, lässt er aus: Diese Mitglieder warten danach wieder
+    // (und bekommen beim Abgleich Zugang wie jedes neue Mitglied, wenn sie in der
+    // AD-Gruppe sind).
     const zugaenge = [];
+    const ausgelassen = [];
     for (const m of aktuell.mitglieder.filter((x) => x.status === 'aktiv')) {
-      const o = m.kontoId === kontoId ? ich : (() => {
+      let o = null;
+      if (m.kontoId === kontoId) {
+        o = ich;
+      } else {
         const k = ctx.konten.find((x) => x.id === m.kontoId);
-        if (!k) throw new Error(`Mitglied ${m.kontoId} ohne Konto`);
-        return oeffentlichAus(k);
-      })();
+        const p = k && ablage.freigegeben[k.sub];
+        if (p && gleicherPin(p, oeffentlichAus(k))) o = oeffentlichAus(k);
+      }
+      if (!o) {
+        log.warn(`Tresor-Dienst: Mitglied ${m.kontoId} in «${t.adGruppe}» nicht aus der Freigabeliste – kein neuer Zugang`);
+        ausgelassen.push(m.kontoId);
+        continue;
+      }
       const z = K.zugangErstellen({ tresorId: t.id, version: neuV, schluessel: neu, fuer: o, von: konto });
       zugaenge.push({ kontoId: z.kontoId, versiegelt: b64(z.versiegelt), signatur: b64(z.signatur) });
     }
@@ -178,10 +192,13 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console })
       basisVersion: alt.version,
       name: b64(K.tresornameVerschluesseln(neu, t.id, neuV, t.adGruppe)),
       zugaenge,
+      ausgelassen,
       eintraege: umgeschluesselt,
     });
     log.log(`Tresor-Dienst: Schlüssel von «${t.adGruppe}» gewechselt (Version ${neuV}, ${r.zuAendern.length} Passwörter zu ändern)`);
-    return { version: neuV, schluessel: neu };
+    // Die Ausgelassenen warten jetzt (für den Rest dieses Laufs).
+    for (const m of t.mitglieder) if (ausgelassen.includes(m.kontoId)) m.status = 'ausstehend';
+    return { version: neuV, schluessel: neu, ausgelassen };
   }
 
   /** Einen verwalteten Tresor abgleichen. */

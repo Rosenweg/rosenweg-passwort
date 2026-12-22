@@ -55,6 +55,13 @@ async function umgebung({ authentik = null, env = {} } = {}) {
       .sign(privateKey);
   }
 
+  /** Frische Anmeldung vor «Konto zurücksetzen»: { idToken, zufall } für den Body. */
+  async function zuruecksetzenFrisch(sub, opt = {}) {
+    const zufall = crypto.randomBytes(24).toString('base64url');
+    const nonce = require('../lib/konto').zuruecksetzenNonce(zufall);
+    return { idToken: await idToken(sub, { nonce, ...opt }), zufall };
+  }
+
   // AD-Abgleich: authentik-API als Attrappe (holen-Funktion), sonst aus.
   const { abgleicher } = require('../lib/abgleich');
   const klient = authentik ? require('../lib/authentik').klient({ apiUrl: 'https://authentik.test', apiToken: 't', holen: authentik }) : null;
@@ -118,7 +125,7 @@ async function umgebung({ authentik = null, env = {} } = {}) {
   /** Client des Tresor-Dienstes (eigenes Geheimnis statt authentik). */
   const dienstApi = (geheimnis = DIENST_TOKEN) => require('../lib/tresordienst').apiKlient({ basis, token: geheimnis });
 
-  return { basis, pool, token, idToken, anlageToken, als, dienstApi, ende, config, abgleich, signale, gesendet, fcm };
+  return { basis, pool, token, idToken, zuruecksetzenFrisch, anlageToken, als, dienstApi, ende, config, abgleich, signale, gesendet, fcm };
 }
 
 const uuid = () => crypto.randomUUID();

@@ -18,7 +18,7 @@ const B = (x) => Buffer.from(x, 'base64');
 const b64 = (b) => Buffer.from(b).toString('base64');
 
 // authentik-Attrappe (eigenes Token des Dienstes)
-const ak = { gruppen: ['technik', 'Präsident', 'verwaltung', 'stweg1-ausschuss'], benutzer: [] };
+const ak = { gruppen: ['technik', 'Präsident', 'verwaltung', 'stweg1-ausschuss', 'k1-gruppe', 'h2-gruppe'], benutzer: [] };
 async function holen(url) {
   const u = new URL(url);
   const json = (d) => ({ ok: true, status: 200, json: async () => d });
@@ -209,7 +209,7 @@ test('Verwalteter Tresor: Bestätigen, automatische Freigabe, Rechte, Austritt m
   e = await d.lauf();
   assert.equal(e.freigegeben, 1, 'bert ist mit seinem bekannten Schlüssel wieder dabei');
   const bertNeu = await K.neuerClient();
-  r = await bert.api.post('/konto/zuruecksetzen', { ...bertNeu.einrichtung, bestaetigung: 'ZURÜCKSETZEN' });
+  r = await bert.api.post('/konto/zuruecksetzen', { ...bertNeu.einrichtung, bestaetigung: 'ZURÜCKSETZEN', ...await u.zuruecksetzenFrisch(bert.sub) });
   assert.equal(r.status, 201);
   const bert2 = { c: bertNeu, api: bert.api, sub: bert.sub, id: bertNeu.kontoId };
   e = await d.lauf();
@@ -366,4 +366,60 @@ test('Signale wecken den Dienst: neue Konten, verwaltete Tresore, Bestätigungen
   } finally {
     w.stoppen();
   }
+});
+
+/** Neuer, bestätigter Dienst und ein verwalteter Tresor für [gruppe] (nach den Tests oben). */
+async function frischerDienst(admin, gruppe) {
+  const { d, kontoId: dId } = await dienstEinrichten();
+  assert.equal((await bestaetigen(admin, dId)).status, 200);
+  const tId = uuid();
+  assert.equal((await admin.api.post('/tresore', { id: tId, art: 'verwaltet', adGruppe: gruppe })).status, 201);
+  return { d, dId, tId };
+}
+
+test('PoC K1 (Dienst): Server tauscht den Schlüssel eines Mitglieds und verlangt einen Wechsel – der Dienst versiegelt nicht daran', async () => {
+  const admin = await person('k1-admin', ['technik']);
+  const anna = await person('k1-anna', ['k1-gruppe']);
+  const bert = await person('k1-bert', ['k1-gruppe']);
+  const { d, tId } = await frischerDienst(admin, 'k1-gruppe');
+  let e = await d.lauf();
+  assert.equal(e.freigegeben, 2, JSON.stringify(e));
+  await oeffnen(anna, tId);
+
+  // «Server»: annas Schlüssel in der Datenbank gegen einen eigenen tauschen (gleiche Konto-ID,
+  // gültige Selbstsignatur) …
+  const fremd = KR.kontoschluesselAus(Buffer.from(require('node:crypto').randomBytes(32)));
+  const fo = KR.oeffentlich(fremd, anna.id);
+  await u.pool.query('UPDATE konto SET box_public = $2, sign_public = $3, schluessel_signatur = $4 WHERE id = $1', [anna.id, fo.box, fo.sign, fo.signatur]);
+  // … und einen Wechsel auslösen (bert verlässt die Gruppe).
+  benutzer(bert.sub, []);
+  e = await d.lauf();
+  assert.deepEqual([e.entfernt, e.gewechselt], [1, 1], JSON.stringify(e));
+  const { rows: [m] } = await u.pool.query('SELECT status, zugang_versiegelt FROM mitglied WHERE tresor_id = $1 AND konto_id = $2', [tId, anna.id]);
+  assert.deepEqual([m.status, m.zugang_versiegelt], ['ausstehend', null], 'kein neuer Zugang für den untergeschobenen Schlüssel');
+  // Nächster Lauf: Schlüssel weicht vom gemerkten ab → nur mit Bestätigung eines Admins
+  e = await d.lauf();
+  assert.deepEqual(e.wartet, ['Person k1-anna']);
+  assert.equal(e.freigegeben, 0);
+});
+
+// H2 (offen, Entscheid Stefan): Zuordnung Konto ↔ authentik-sub beim Tresor-Dienst. Ein
+// Server, der direkt in der Datenbank ein Konto mit dem sub eines AD-Mitglieds ohne Konto
+// anlegt, bekommt beim nächsten Lauf Zugang (Erstmitglied, Vertrauen beim ersten Mal).
+test('PoC H2: Server schiebt dem Dienst ein Konto für ein AD-Mitglied ohne Konto unter', { todo: 'H2 offen: Zuordnung Konto ↔ authentik-sub' }, async () => {
+  const admin = await person('h2-admin', ['technik']);
+  const anna = await person('h2-anna', ['h2-gruppe']);
+  benutzer('h2-dora', ['h2-gruppe']);
+  const { d, tId } = await frischerDienst(admin, 'h2-gruppe');
+  await d.lauf();
+  await oeffnen(anna, tId);
+  const fake = await K.neuerClient();
+  const e = fake.einrichtung;
+  await u.pool.query(
+    `INSERT INTO konto (id, authentik_sub, name, box_public, sign_public, schluessel_signatur, wh_salz, wh_ops, wh_mem, wh_umschlag)
+     VALUES ($1,'h2-dora','Dora',$2,$3,$4,$5,3,67108864,$6)`,
+    [e.id, B(e.boxPublic), B(e.signPublic), B(e.signatur), B(e.wiederherstellung.salz), B(e.wiederherstellung.umschlag)]);
+  await d.lauf();
+  const { rows: [z] } = await u.pool.query('SELECT zugang_versiegelt FROM mitglied WHERE tresor_id = $1 AND konto_id = $2', [tId, e.id]);
+  assert.ok(!z?.zugang_versiegelt, 'Dienst darf einem untergeschobenen Konto keinen Zugang geben');
 });
