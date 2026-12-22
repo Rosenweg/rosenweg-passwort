@@ -121,12 +121,18 @@ class _DienstSeiteState extends State<DienstSeite> {
       context: context,
       builder: (c) => FutureBuilder<BindungInfo>(
         future: pruefung,
-        builder: (c, bindung) => AlertDialog(
+        builder: (c, bindung) {
+        // Siebte Prüfung: Name nur aus dem geprüften Token (authentik), nie der vom Server (b.name).
+        final i = bindung.data;
+        final name = i == null ? null : (i.name ?? i.benutzername ?? i.sub);
+        final wer = name ?? 'Die Person';
+        final von = name ?? 'dieser Person';
+        return AlertDialog(
         title: Text(b.dienst
             ? 'Tresor-Dienst bestätigen'
             : b.grund == 'neues_mitglied'
-            ? 'Schlüssel von ${b.name} bestätigen'
-            : 'Neuen Schlüssel von ${b.name} bestätigen'),
+            ? (name == null ? 'Schlüssel bestätigen' : 'Schlüssel von $name bestätigen')
+            : (name == null ? 'Neuen Schlüssel bestätigen' : 'Neuen Schlüssel von $name bestätigen')),
         content: SizedBox(
           width: 460,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -135,16 +141,16 @@ class _DienstSeiteState extends State<DienstSeite> {
                     '(«node tresor-dienst.js pruefcode», Zeile «Prüfcode des Tresor-Dienstes»). Nicht mit deinem eigenen '
                     'Prüfcode. Nur wenn alles übereinstimmt, bestätigen.'
                 : b.grund == 'neues_mitglied'
-                ? '${b.name} ist neu in einer AD-Gruppe mit verwaltetem Tresor. Der Tresor-Dienst gibt Zugang erst, '
-                    'wenn du den Schlüssel bestätigst. Vergleiche den Prüfcode von ${b.name} unten mit dem eigenen Prüfcode '
+                ? '$wer ist neu in einer AD-Gruppe mit verwaltetem Tresor. Der Tresor-Dienst gibt Zugang erst, '
+                    'wenn du den Schlüssel bestätigst. Vergleiche den Prüfcode von $von unten mit dem eigenen Prüfcode '
                     'dieser Person – persönlich oder am Telefon, nicht per Mail. Sie findet ihn in ihrer App unter '
                     'Einstellungen → «Mein Prüfcode». Stimmt er nicht, ablehnen und die Technik informieren.'
-                : '${b.name} hat einen neuen Kontoschlüssel (Konto zurückgesetzt?). Vergleiche den Prüfcode von ${b.name} '
+                : '$wer hat einen neuen Kontoschlüssel (Konto zurückgesetzt?). Vergleiche den Prüfcode von $von '
                     'unten mit dem eigenen Prüfcode dieser Person (ihre App: Einstellungen → «Mein Prüfcode») – persönlich '
                     'oder am Telefon, nicht per Mail. Hat sie das Konto nicht selbst zurückgesetzt, ablehnen und die '
                     'Technik informieren.'),
             const SizedBox(height: 12),
-            Text(b.dienst ? 'Prüfcode des Tresor-Dienstes' : 'Prüfcode von ${b.name}', style: Theme.of(c).textTheme.labelLarge),
+            Text(b.dienst ? 'Prüfcode des Tresor-Dienstes' : 'Prüfcode von $von', style: Theme.of(c).textTheme.labelLarge),
             const SizedBox(height: 4),
             PruefcodeAnzeige(d.fingerabdruckVon(b)),
             if (!b.dienst) ...[
@@ -173,7 +179,8 @@ class _DienstSeiteState extends State<DienstSeite> {
             child: const Text('Stimmt überein'),
           ),
         ],
-      ),
+      );
+        },
       ),
     );
     if (ok != true) return;

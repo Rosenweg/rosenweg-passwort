@@ -315,6 +315,8 @@ class TresorDienst extends ChangeNotifier {
     if (k == null || id == null) throw StateError('Zuerst entsperren.');
     final nonce = bindungNonce(krypto.sodium, id, k.boxPublic, k.signPublic);
     final auftrag = jsonEncode({'art': bindungAuftrag, 'konto': id});
+    // Siebte Prüfung: wer vor dem Verbinden angemeldet war – die Bindung muss dieselbe Person nennen.
+    final vorher = await _eigenerSub();
     if (still) {
       if (anmeldung case final StillFaehig s when s.stillMoeglich) {
         s.nurStill = true;
@@ -342,16 +344,38 @@ class TresorDienst extends ChangeNotifier {
       _frisch ??= f;
       return false;
     }
-    return _bindungEinreichen(f.idToken);
+    return _bindungEinreichen(f.idToken, erwartet: vorher);
+  }
+
+  /// sub der eigenen Anmeldung (Access-Token der App), null wenn nicht bestimmbar.
+  Future<String?> _eigenerSub() async {
+    try {
+      final t = await anmeldung.zugangsToken();
+      final s = t == null ? null : jwtNutzlast(t)?['sub'];
+      return s is String && s.isNotEmpty ? s : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Bindung hochladen – nur, wenn ihre nonce zu den eigenen, entsperrten Schlüsseln passt.
-  Future<bool> _bindungEinreichen(String idToken) async {
+  Future<bool> _bindungEinreichen(String idToken, {String? erwartet}) async {
     final k = _konto;
     final id = kontoId;
     if (k == null || id == null) return false;
-    if (jwtNutzlast(idToken)?['nonce'] != bindungNonce(krypto.sodium, id, k.boxPublic, k.signPublic)) {
+    final nutzlast = jwtNutzlast(idToken);
+    if (nutzlast?['nonce'] != bindungNonce(krypto.sodium, id, k.boxPublic, k.signPublic)) {
       bindungMeldung = 'Die Anmeldung bei authentik gehört nicht zu diesem Konto. Bitte nochmals verbinden.';
+      notifyListeners();
+      return false;
+    }
+    // Siebte Prüfung: Nennt die Anmeldung eine andere Person als die, mit der die App angemeldet ist
+    // (z. B. jemand anderes hat sich im Browser angemeldet), nicht hochladen.
+    final eigen = erwartet ?? await _eigenerSub();
+    final tokenSub = nutzlast?['sub'];
+    if (eigen != null && tokenSub != eigen) {
+      bindungMeldung = 'Bei authentik hat sich eine andere Person angemeldet als die, mit der die App angemeldet ist – '
+          'nicht verbunden. Bitte mit dem eigenen Benutzer nochmals verbinden.';
       notifyListeners();
       return false;
     }
