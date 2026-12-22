@@ -395,6 +395,13 @@ Neu sind nur die Ablage, das Umschlüsseln und die Regeln, wann die App wem vert
   (kein Freischalten, auch nicht von Hand; kein Zugang beim Schlüsselwechsel; nie als Aussteller),
   ausser mit einer gültigen Einladung, deren `zeit` nach dem Entfernen liegt. Nach einem solchen
   Freischalten vergisst sie den Eintrag. Beim Zusammenführen zweier Geräte: Vereinigung.
+- **Persönlicher Tresor (seit App 0.9.1, T1).** Die Ablage führt `persoenlich: <tresorId>`. Nur
+  dieser Tresor gilt als persönlich (Passkeys ohne Auswahl, Standardtresor, Standardziel), egal
+  welche `art` der Server meldet. Gesetzt bei der Einrichtung, sonst einmalig beim ersten
+  Entsperren (Trust on first use: genau ein vom Server als persönlich gemeldeter Tresor mit selbst
+  ausgestelltem Zugang). Einmal gesetzt, ändert er sich nicht; beim Zusammenführen gewinnt der
+  schon gemerkte. Das Gerät merkt sie zusätzlich im sicheren Speicher (eigener Schlüssel neben
+  dem Ablage-Stand); kennt es eine, gilt beim TOFU nur diese. Kandidaten ohne weitere Mitglieder.
 
 ### Ablage der bekannten Schlüssel
 
@@ -421,11 +428,16 @@ Neu sind nur die Ablage, das Umschlüsseln und die Regeln, wann die App wem vert
   `T'`, AAD `eintrag|<tresorId>|<eintragId>|<v+1>`, neu verschlüsseln (Felder neuerer Versionen
   bleiben so erhalten).
 - Neuer Tresorname mit `T'`, neue Zugänge (Format 2) mit Version `v + 1` für die aktiven
-  Mitglieder, denen die App vertraut: geprüft, oder ihr bisheriger Zugang (Version `v`) trägt eine
+  Mitglieder, denen die App in diesem Tresor vertraut: ihr bisheriger Zugang (Version `v`) trägt eine
   Empfängerbindung über genau die Schlüssel, die der Server jetzt meldet, von einem Aussteller, dem
   die App in diesem Tresor vertraut (seit 0.9.0; 0.7.1 bis 0.8.7: vom eigenen oder einem geprüften
   Schlüssel, N1; vorher genügte die v1-Signatur eines auch nur «gesehenen» Mitglieds). Selbst
-  Entfernte nie, ausser mit späterer Einladung (G1). Zugänge im alten Format zählen also nur bei geprüftem Schlüssel; diese Mitglieder
+  Entfernte nie, ausser mit späterer Einladung (G1). Seit 0.9.1 (neunte Prüfung, W1) genügt
+  daneben nur noch eine gültige Einladung für genau diesen Tresor von einem dort vertrauten
+  Verwalter (sonst nur die Bindung; die Kette der Vertrauten schliesst sich auch rückwärts:
+  wer den gebundenen Zugang eines vertrauten Mitglieds zu dieser Version ausgestellt hat und
+  geprüft ist, gilt auch); «geprüft» allein zählt nicht mehr (vorher: jedes geprüfte Mitglied, das der Server
+  als aktiv meldete). Zugänge im alten Format zählen also nicht; diese Mitglieder
   stehen in `ausgelassen` (Konto-IDs), der Server setzt sie auf «ausstehend» ohne Zugang, und
   beim Freischalten bekommen sie einen Zugang im neuen Format.
 - Der Server übernimmt alles in einer Transaktion, nur wenn `basisVersion = v`, Zugänge und

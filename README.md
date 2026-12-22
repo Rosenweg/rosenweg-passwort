@@ -572,6 +572,7 @@ Im Rosenweg-Betrieb läuft der Dienst in einem eigenen LXC mit dem fertigen Imag
 | `PASSWORT_MAIL_URL` | leer | interne Route der Haupt-API für den Mail-Hinweis, `https://www.rosenweg4303.ch/api/intern/passwort/mail-hinweis` (nur `https://`). Leer = kein Mail-Hinweis |
 | `PASSWORT_MAIL_TOKEN` | leer | Dienst-Token dafür (gleicher Wert wie `PASSWORT_MAIL_TOKEN` der Haupt-API). Leer = aus |
 | `MAIL_HINWEIS_S` | `60` | so oft (Sekunden) schaut der Server nach offenen Bestätigungen |
+| `PASSWORT_MIN_APP_GRUPPEN` | `0.9.1` | Mindestversion der App (Header `x-rosenweg-app`) für Mitglied hinzufügen, Rolle ändern, Freischalten und Schlüsselwechsel in Gruppentresoren; ältere Apps bekommen 426 `app_zu_alt`. Nur eine Bremse gegen alte Apps im selben Tresor, nicht sicherheitstragend; der Tresor-Dienst ist ausgenommen. `0` = aus |
 
 **authentik:** Anwendung + OAuth2-Provider «Passwort» (Slug `passwort`, Blueprint `betrieb/authentik-passwort.yaml`), Client-Typ *public*, Redirect-URIs `https://passwort.rosenweg4303.ch/`, (Android-App) `ch.rosenweg4303.passwort.oidc:/anmeldung` und (Desktop-App, Modus Regex) `^http://127\.0\.0\.1:[0-9]+/anmeldung$`, Scopes `openid email profile offline_access`, Signatur RS256. authentik muss CORS für diese Herkunft am Token-Endpunkt erlauben (macht es für registrierte Redirect-URIs).
 

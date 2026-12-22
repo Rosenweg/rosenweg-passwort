@@ -27,6 +27,8 @@ services:
       # Entsperren mit dem Rosenweg-Konto: Frische der authentik-Anmeldung, Ablauf von Freigabe-Anfragen (Sekunden).
       KONTO_FRISCH_S: ${KONTO_FRISCH_S:-600}
       FREIGABE_ABLAUF_S: ${FREIGABE_ABLAUF_S:-600}
+      # Neunte Prüfung: Schreibaktionen in Gruppentresoren erst ab dieser App-Version (nur Bremse). 0 = aus.
+      PASSWORT_MIN_APP_GRUPPEN: ${PASSWORT_MIN_APP_GRUPPEN:-0.9.1}
       TRUST_PROXY: ${TRUST_PROXY:-loopback, uniquelocal}
       # Mail-Hinweis bei offenen Bestätigungen: interne Route der Haupt-API + Dienst-Token. Leer = aus.
       PASSWORT_MAIL_URL: ${PASSWORT_MAIL_URL:-}
