@@ -939,6 +939,52 @@ Speichern verloren – danach übernimmt der neue Dienst die gemerkten Konten wi
 Mitgliederliste). Anhänge mit Kopf v2 öffnen Apps bis 0.7.2 normal (sie ignorieren die neuen
 Felder, prüfen den Hash aber nicht).
 
+## 21. Passkeys für Webseiten und Apps (Etappe 4c, App 0.8.0)
+
+Rosenweg Passwort als Passkey-Anbieter ab Android 14 (README «Passkeys für Webseiten und
+Apps»). **Server, Datenbank, Tresor-Dienst und authentik bleiben unverändert** (keine Migration):
+Passkeys sind ein Feld im verschlüsselten Eintrag. Nur die **App 0.8.0** verteilen (/apps bzw.
+Katalog); Desktop und Web kommen mit dem Release bzw. dem Server-Image und zeigen Passkeys nur an.
+Voraussetzung: Abschnitt 20 ist ausgerollt (App 0.8.0 enthält alles aus 0.7.3).
+
+Gerätetest (Android 14 oder neuer, persönliches Handy mit Bildschirmsperre, App entsperrt mit
+der Bildschirmsperre):
+
+1. App → *Einstellungen → Passkeys für Webseiten und Apps → Als Anbieter für Passkeys
+   einschalten* → in «Passwörter, Passkeys und Konten» Rosenweg Passwort einschalten. Zurück in
+   der App steht «Rosenweg Passwort bietet Passkeys an». (Unter Android 14: «Passkeys gehen ab
+   Android 14».)
+2. **Chrome:** https://webauthn.io → Benutzername eintragen → *Register* → Android fragt, wo der
+   Passkey hin soll → *Rosenweg Passwort* → Bildschirmsperre → *Neuer Eintrag*, Tresor
+   *Persönlich* → *Passkey speichern*. webauthn.io meldet Erfolg. Im Eintrag «webauthn.io» steht
+   unter «Passkeys» der Benutzer mit `ES256`; auf einem zweiten Gerät (Web oder Computer)
+   erscheint er ohne Neuladen.
+3. **Anmelden:** auf webauthn.io *Authenticate* → *Passkey aus dem Tresor* → Bildschirmsperre →
+   angemeldet ohne weitere Auswahl. Danach ist die Passkey-Seite zu, die App gesperrt.
+4. **Nochmals registrieren** mit demselben Benutzer (webauthn.io schickt `excludeCredentials`):
+   Rosenweg Passwort lehnt ab («schon ein Passkey»), webauthn.io meldet einen Fehler.
+5. **passkeys.io** in Chrome: *Sign up* mit Passkey → bestehenden oder neuen Eintrag wählen →
+   anmelden geht; zweiter Passkey im gleichen Tresor für eine andere Seite stört nicht.
+6. **Firefox** (und falls installiert Samsung Internet): Schritt 2 und 3 auf webauthn.io
+   wiederholen.
+7. **Eintrag in einem Gruppentresor:** Passkey in einen Gruppentresor speichern → zweites Mitglied
+   meldet sich auf seinem Handy damit an.
+8. **App mit Passkeys** (falls vorhanden, z. B. eine App, deren Webseite Digital Asset Links für
+   Anmeldedaten hat): Passkey in der App anlegen und anmelden. Eine App ohne Asset Links der
+   Webseite bekommt die Meldung «bestätigt diese App nicht».
+9. **Entfernen:** Am Computer oder im Web den Eintrag öffnen → Passkey entfernen → *Speichern* →
+   auf dem Handy bietet die Anmeldung auf webauthn.io keinen Passkey mehr an («Kein Passkey für
+   webauthn.io»).
+10. **Geteiltes Telefon** (Android 14+, Rosenweg Gerät): Anmelden mit Passkey fragt die PIN der
+    Person statt der Bildschirmsperre.
+
+Bekannt: Solange der Tresor gesperrt ist, zeigt Android «Rosenweg Passwort» bei jeder
+Passkey-Anfrage an, auch wenn kein Passkey passt (dann «Kein Passkey für …»).
+
+**Zurückrollen:** App 0.7.x installieren. Sie behält das Feld `passkeys` beim Speichern (ältere
+Apps kennen es nicht, löschen es aber nicht); anmelden geht mit ihr nicht. Den Anbieter vorher in
+den Einstellungen des Handys ausschalten.
+
 ## Update / Zurückrollen
 
 ```bash

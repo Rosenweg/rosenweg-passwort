@@ -93,8 +93,9 @@ Desktop-App (Linux, Windows, macOS; Flutter, dieselbe Krypto-Schicht)
 | Nachprüfung 12/2026: Zugänge mit Empfängerbindung (Format 2), Tresor-Dienst fest in der App (Prüfcode), lokaler Ablage-Stand gegen Rollback (App und Tresor-Dienst), Admin-Anker beim Dienst nie überschrieben, Schreiben am geteilten Telefon nur mit PIN-Sitzung, Verlauf 30 Tage plus jüngste je Schreiber, App-Link fest, Autofill erkennt per CSS versteckte Felder | fertig (App 0.7.1), **noch nicht ausgerollt** (Migration 009, `betrieb/AUSROLLEN.md` Abschnitt 18, `docs/sicherheit.md` «Nachprüfung 12/2026») |
 | Admin-Schlüssel beim Tresor-Dienst selbst prüfen: Dienst veröffentlicht die verankerten Admins signiert, die App eines Admins zeigt auf der Seite «Tresor-Dienst» grün/rot (kein Ablesen von Prüfcodes mehr); Prüfcodes überall eindeutig beschriftet (des Tresor-Dienstes vs. «Mein Prüfcode») | fertig (App 0.7.2), **noch nicht ausgerollt** (Migration 010, `betrieb/AUSROLLEN.md` Abschnitt 19) |
 | Dritte Prüfung 12/2026: Tresor-Dienst entfernt und wechselt nach eigener Liste (nicht der des Servers), merkt sich höchste Schlüsselversion je Tresor, kein Vertrauen beim ersten Mal; App wechselt nach dem Entfernen nie an den Entfernten; Anhang-Inhalt an den Kopf gebunden (Kopf v2) und Neu-Verschlüsseln vom Client entschieden; Verlauf beim Wechsel umgeschlüsselt, freiwilliger Wechsel nur für Verwalter; Admin-Liste gegen Rollback; Issuer/Client fest in der App | fertig (App 0.7.3), **noch nicht ausgerollt** (Migration 011, `betrieb/AUSROLLEN.md` Abschnitt 20, `docs/sicherheit.md` «Dritte Prüfung 12/2026») |
+| Passkeys für Webseiten und Apps: Rosenweg Passwort als Passkey-Anbieter ab Android 14 (Credential Manager), Passkeys Ende-zu-Ende verschlüsselt im Eintrag und auf allen Geräten, Herkunft per Browserliste mit Signatur bzw. Digital Asset Links; Web und Computer zeigen sie beim Eintrag | fertig (Etappe 4c, App 0.8.0), Server unverändert; Gerätetest in `betrieb/AUSROLLEN.md` Abschnitt 21 |
 
-Noch nicht: Play Store; Passkeys speichern (Etappe 4).
+Noch nicht: Play Store.
 
 ## Gruppentresore
 
@@ -176,6 +177,31 @@ Tastaturleiste ab Android 11).
   `app/android/autofill-logik` (Kotlin, JUnit) und `lib/dienste/autofill_abgleich.dart` (Dart).
 - Bedrohungsmodell: [`docs/sicherheit.md`](docs/sicherheit.md#ausfüllen-in-anderen-apps-autofill-etappe-3b);
   Datenschutz (auch für Play): [`docs/datenschutz.md`](docs/datenschutz.md).
+
+## Passkeys für Webseiten und Apps (Etappe 4c)
+
+Ab Android 14 kann Rosenweg Passwort **Passkeys** speichern und damit anmelden – auf Webseiten in
+Chrome, Firefox, Samsung Internet & Co. und in Apps, die die Webseite als ihre bestätigt. Nicht zu
+verwechseln mit dem Passkey, der den eigenen Tresor im Browser entsperrt.
+
+- **Einschalten:** App → *Einstellungen → Passkeys für Webseiten und Apps → Als Anbieter für
+  Passkeys einschalten* öffnet «Passwörter, Passkeys und Konten»; dort Rosenweg Passwort
+  einschalten. Voraussetzung wie beim Ausfüllen: das Handy entsperrt den Tresor mit der
+  Bildschirmsperre (am geteilten Telefon mit der PIN).
+- **Erstellen:** Auf der Seite «Passkey erstellen» → Android fragt, wo → *Rosenweg Passwort* →
+  Bildschirmsperre → passenden Eintrag wählen (gleiche Adresse, gleicher Benutzer zuerst) oder
+  neuen Eintrag in einem Tresor. Erst wenn der Passkey gespeichert ist, geht die Antwort an die
+  Seite.
+- **Anmelden:** «Mit Passkey anmelden» → *Passkey aus dem Tresor* → Bildschirmsperre → bei einem
+  passenden Passkey gleich angemeldet, bei mehreren Auswahl.
+- **Ansehen und entfernen** auf allen Plattformen beim Eintrag (Abschnitt «Passkeys», ohne
+  Privatschlüssel); Entfernen gilt mit *Speichern*. Kein Export.
+- **Aufbau:** `PasskeyAnbieter` (Kotlin, `androidx.credentials`) und `PasskeyActivity` mit eigener
+  Flutter-Instanz (Einstieg `passkeyMain`); WebAuthn (CBOR, authenticatorData, Signatur, Prüfung
+  von Origin und rpId) rein in `app/android/autofill-logik` (Paket `passkey`, JUnit);
+  `lib/dienste/passkeys_eintrag.dart` und `lib/dienste/passkey_anbieter.dart` (Dart).
+- Format: [`docs/krypto.md`](docs/krypto.md#passkeys-im-eintrag-etappe-4c); Bedrohungen:
+  [`docs/sicherheit.md`](docs/sicherheit.md#passkeys-für-webseiten-und-apps-etappe-4c).
 
 ## Einmalcodes (TOTP)
 
@@ -470,7 +496,7 @@ cd app && flutter build linux
 # Android-App (Debug-APK; braucht Android-SDK mit NDK für die libsodium-Bauhooks)
 cd app && flutter build apk --debug
 
-# Kotlin-Logik des Autofill-Dienstes (JUnit, nur JDK 25 und Gradle nötig)
+# Kotlin-Logik von Autofill und Passkeys (JUnit, nur JDK 25 und Gradle nötig)
 gradle -p app/android/autofill-logik test
 
 # Web-Oberfläche bauen und End-to-End prüfen (Chromium, virtueller Passkey)
