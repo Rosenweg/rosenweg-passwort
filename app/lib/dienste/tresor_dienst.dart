@@ -15,6 +15,7 @@ import 'anmeldung.dart';
 import 'api.dart';
 import 'app_schluessel.dart';
 import 'geraeteschluessel.dart';
+import 'gesundheit.dart';
 import 'geteilt.dart';
 import 'gruppen.dart';
 import 'konto.dart';
@@ -1944,9 +1945,15 @@ class TresorDienst extends ChangeNotifier {
   }
 
   Future<Gespeichert> _speichern(EintragZustand? alt, Eintrag neu) async {
-    if (alt != null && alt.eintrag != null && alt.eintrag!.passwort != neu.passwort && alt.eintrag!.passwort.isNotEmpty) {
-      neu.verlaufHinzufuegen(alt.eintrag!.passwort, alt.geaendert);
+    final jetzt = DateTime.now();
+    final anders = alt == null || alt.eintrag == null || alt.eintrag!.passwort != neu.passwort;
+    // (zweiter Versuch nach einem Schlüsselwechsel: nicht nochmals in den Verlauf)
+    if (anders && alt?.eintrag != null && alt!.eintrag!.passwort.isNotEmpty && neu.verlauf.firstOrNull?.passwort != alt.eintrag!.passwort) {
+      // Das alte Passwort galt bis jetzt (nicht bis zur letzten Änderung des Eintrags).
+      neu.verlaufHinzufuegen(alt.eintrag!.passwort, jetzt);
     }
+    // Für die Passwort-Gesundheit («alt»): seit wann das Passwort gilt.
+    if (anders && neu.passwort.isNotEmpty) passwortSeitSetzen(neu, jetzt);
     if (alt == null) {
       final id = krypto.neueId();
       _uebernehmen(await api.eintragAnlegen(tresorId!, {'id': id, ..._umschlagFuer(id, neu)}));
@@ -1993,6 +2000,17 @@ class TresorDienst extends ChangeNotifier {
       }
     }
     return alle;
+  }
+
+  /// Die Einträge des angezeigten Tresors in der Form von [eintraegeAllerTresore]
+  /// (Passwort-Gesundheit für einen Tresor; ohne Papierkorb).
+  List<TresorEintrag> eintraegeDiesesTresors() {
+    final t = aktiver;
+    if (t == null) return const [];
+    return [
+      for (final z in eintraege())
+        TresorEintrag(tresorId: t.id, tresorName: t.anzeigeName, schreibbar: t.rolle.darfSchreiben, zustand: z),
+    ];
   }
 
   /// Tresore, in die das Ausfüllen neue Logins speichern darf (offen, Rolle Bearbeiten

@@ -14,6 +14,7 @@ import 'package:passwort_krypto/passwort_krypto.dart';
 import 'app_schluessel.dart';
 import 'autofill_abgleich.dart';
 import 'gruppen.dart';
+import 'totp.dart';
 import 'tresor_dienst.dart';
 
 enum AutofillModus { fuellen, speichern }
@@ -58,8 +59,9 @@ abstract class AutofillBruecke {
   /// Bestätigt die Webseite [domain] die anfragende App (Digital Asset Links)?
   Future<bool> verknuepft(String domain);
 
-  /// Felder füllen und die Seite schliessen.
-  Future<void> fuellen({required String benutzer, required String passwort, required String titel});
+  /// Felder füllen und die Seite schliessen. Ist [einmalcode] nicht leer, legt
+  /// Android ihn danach in die Zwischenablage (30 s) und zeigt einen Hinweis.
+  Future<void> fuellen({required String benutzer, required String passwort, required String titel, String einmalcode = ''});
 
   /// Seite schliessen (abgebrochen bzw. gespeichert).
   Future<void> schliessen();
@@ -73,8 +75,8 @@ class KanalBruecke implements AutofillBruecke {
   @override
   Future<bool> verknuepft(String domain) async => await _k.invokeMethod<bool>('verknuepft', {'domain': domain}) ?? false;
   @override
-  Future<void> fuellen({required String benutzer, required String passwort, required String titel}) =>
-      _k.invokeMethod<void>('fuellen', {'benutzer': benutzer, 'passwort': passwort, 'titel': titel});
+  Future<void> fuellen({required String benutzer, required String passwort, required String titel, String einmalcode = ''}) =>
+      _k.invokeMethod<void>('fuellen', {'benutzer': benutzer, 'passwort': passwort, 'titel': titel, 'einmalcode': einmalcode});
   @override
   Future<void> schliessen() => _k.invokeMethod<void>('schliessen');
 }
@@ -97,10 +99,12 @@ enum AutofillPhase {
 }
 
 class AutofillAblauf extends ChangeNotifier {
-  AutofillAblauf({required this.dienst, required this.bruecke, this.untaetigkeit = const Duration(minutes: 3)});
+  AutofillAblauf({required this.dienst, required this.bruecke, this.untaetigkeit = const Duration(minutes: 3), DateTime Function()? uhr})
+      : _uhr = uhr ?? DateTime.now;
 
   final TresorDienst dienst;
   final AutofillBruecke bruecke;
+  final DateTime Function() _uhr;
 
   /// So lange darf die Seite unbedient offen sein, dann schliesst sie (und sperrt).
   final Duration untaetigkeit;
@@ -204,12 +208,14 @@ class AutofillAblauf extends ChangeNotifier {
     _setze(AutofillPhase.speichern);
   }
 
-  /// Ausfüllen mit [t].
+  /// Ausfüllen mit [t]. Hat der Eintrag Einmalcodes (TOTP), geht der aktuelle
+  /// Code mit; Android legt ihn nach dem Ausfüllen in die Zwischenablage.
   Future<void> waehlen(Treffer t) async {
     final e = t.eintrag;
     final benutzer = anfrage!.benutzerFeld ? e.benutzer : '';
+    final code = e.totp.isEmpty ? '' : (Totp.versuchen(e.totp)?.code(_uhr()) ?? '');
     _beenden();
-    await bruecke.fuellen(benutzer: benutzer, passwort: e.passwort, titel: e.titel);
+    await bruecke.fuellen(benutzer: benutzer, passwort: e.passwort, titel: e.titel, einmalcode: code);
   }
 
   /// Speichern in [tresorId]; mit [aktualisieren] das Passwort von [bestehend] ändern.

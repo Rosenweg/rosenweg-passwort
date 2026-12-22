@@ -9,6 +9,9 @@ import '../dienste/tresor_dienst.dart';
 import '../werkzeuge.dart';
 import 'eintrag_seite.dart';
 import 'einstellungen.dart';
+import 'generator_dialog.dart';
+import 'gesundheit_seite.dart';
+import 'totp_anzeige.dart';
 import 'pin_dialog.dart';
 import 'freigabe_dialog.dart';
 import 'gruppen_dialoge.dart';
@@ -363,6 +366,11 @@ class _TresorSeiteState extends State<TresorSeite> {
               switch (w) {
                 case 'schnellsuche':
                   await schnellsucheZeigen(context, d);
+                case 'gesundheit':
+                  await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => GesundheitSeite(dienst: d)));
+                  if (mounted) setState(() {});
+                case 'generator':
+                  await generatorZeigen(context, sodiumZufall(d.krypto));
                 case 'einstellungen':
                   await zeigePasswortEinstellungen(context, d);
                 case 'ueber':
@@ -378,6 +386,8 @@ class _TresorSeiteState extends State<TresorSeite> {
                   value: 'schnellsuche',
                   child: Text('Schnellsuche (${DesktopUmgebung.aktuell!.system == DesktopSystem.macos ? '⌘K' : 'Strg+K'})'),
                 ),
+              const PopupMenuItem(key: Key('menue-gesundheit'), value: 'gesundheit', child: Text('Passwort-Gesundheit')),
+              const PopupMenuItem(key: Key('menue-generator'), value: 'generator', child: Text('Passwort erzeugen')),
               const PopupMenuItem(value: 'einstellungen', child: Text('Einstellungen')),
               const PopupMenuItem(value: 'ueber', child: Text('Über Rosenweg Passwort')),
               // Geteiltes Telefon: abmelden in Rosenweg Gerät (sperrt hier sofort).
@@ -478,6 +488,13 @@ class _TresorSeiteState extends State<TresorSeite> {
                 IconButton(tooltip: 'Benutzername kopieren', icon: const Icon(Icons.person_outline), onPressed: () => kopieren(context, e.benutzer, 'Benutzername')),
               if (e.passwort.isNotEmpty)
                 IconButton(tooltip: 'Passwort kopieren', icon: const Icon(Icons.key_outlined), onPressed: () => kopieren(context, e.passwort, 'Passwort')),
+              if (e.totp.isNotEmpty)
+                IconButton(
+                  key: Key('totp-kopieren-${z.id}'),
+                  tooltip: 'Einmalcode kopieren',
+                  icon: const Icon(Icons.timer_outlined),
+                  onPressed: () => totpKopieren(context, e),
+                ),
             ]),
     );
   }

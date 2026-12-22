@@ -11,7 +11,9 @@ import android.service.autofill.Dataset
 import android.view.WindowManager
 import android.view.autofill.AutofillManager
 import android.view.autofill.AutofillValue
+import android.widget.Toast
 import ch.rosenweg4303.passwort.GeraetKanalHandler
+import ch.rosenweg4303.passwort.Zwischenablage
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -67,7 +69,12 @@ class AutofillActivity : FlutterFragmentActivity() {
                     }
                 }
                 "fuellen" -> {
-                    fuellen(call.argument<String>("benutzer") ?: "", call.argument<String>("passwort") ?: "", call.argument<String>("titel") ?: "")
+                    fuellen(
+                        call.argument<String>("benutzer") ?: "",
+                        call.argument<String>("passwort") ?: "",
+                        call.argument<String>("titel") ?: "",
+                        call.argument<String>("einmalcode") ?: "",
+                    )
                     result.success(null)
                 }
                 "schliessen" -> {
@@ -103,7 +110,12 @@ class AutofillActivity : FlutterFragmentActivity() {
         return m
     }
 
-    private fun fuellen(benutzer: String, passwort: String, titel: String) {
+    /**
+     * Felder fuellen. Mit [einmalcode] (Eintrag hat TOTP) kommt der aktuelle Code danach
+     * in die Zwischenablage (sensibel, nach 30 s geleert) und ein Hinweis erscheint: Die
+     * meisten Anmeldungen fragen ihn erst auf der naechsten Seite ab.
+     */
+    private fun fuellen(benutzer: String, passwort: String, titel: String, einmalcode: String) {
         val a = anfrage
         if (a == null || modus != PasswortAutofillService.MODUS_FUELLEN) return finish()
         @Suppress("DEPRECATION")
@@ -124,6 +136,14 @@ class AutofillActivity : FlutterFragmentActivity() {
             }
         }
         if (werte > 0) setResult(Activity.RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, ds.build()))
+        if (einmalcode.isNotEmpty()) {
+            Zwischenablage.kopieren(applicationContext, einmalcode, 30)
+            Toast.makeText(
+                applicationContext,
+                "Einmalcode kopiert – einfügen, wenn danach gefragt wird. Wird nach 30 Sekunden gelöscht.",
+                Toast.LENGTH_LONG,
+            ).show()
+        }
         finish()
     }
 }

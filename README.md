@@ -9,13 +9,15 @@ Konzept: Claude-Doc [«Rosenweg-Passwortmanager – Konzept»](https://claude.ai
 
 - [Grundsätze](#grundsätze)
 - [Aufbau](#aufbau)
-- [Stand: Etappe 3c «Desktop»](#stand-etappe-3c-desktop)
+- [Stand: Etappe 4a «Einmalcodes und Passwort-Gesundheit»](#stand-etappe-4a-einmalcodes-und-passwort-gesundheit)
 - [Gruppentresore](#gruppentresore)
 - [Verwaltete AD-Tresore (Tresor-Dienst)](#verwaltete-ad-tresore-tresor-dienst)
 - [Entsperren mit dem Rosenweg-Konto](#entsperren-mit-dem-rosenweg-konto)
 - [Android-App](#android-app)
 - [Ausfüllen in anderen Apps (Autofill)](#ausfüllen-in-anderen-apps-autofill)
 - [Desktop-App (Linux, Windows, macOS)](#desktop-app-linux-windows-macos)
+- [Einmalcodes (TOTP)](#einmalcodes-totp)
+- [Passwort-Gesundheit und Generator](#passwort-gesundheit-und-generator)
 - [Krypto in Kürze](#krypto-in-kürze)
 - [API](#api)
 - [Datenbank](#datenbank)
@@ -63,7 +65,7 @@ Desktop-App (Linux, Windows, macOS; Flutter, dieselbe Krypto-Schicht)
 
 **Warum Node.js für den Server?** Das bestehende Rosenweg-Backend (`website/api`) ist Node.js mit Express und `pg`; Betrieb, Backup und Know-how sind dafür schon da. Der Server rechnet keine Krypto (nur Plausibilitätsprüfung von Ed25519-Signaturen mit `node:crypto`), darum braucht es hier keine Dart- oder Go-Laufzeit.
 
-## Stand: Etappe 3e «Geteilte Telefone»
+## Stand: Etappe 4a «Einmalcodes und Passwort-Gesundheit»
 
 | Teil | Stand |
 |---|---|
@@ -84,7 +86,9 @@ Desktop-App (Linux, Windows, macOS; Flutter, dieselbe Krypto-Schicht)
 | Signale: Änderungen sofort an alle Geräte (Strom für Web und Desktop, FCM und ohne FCM automatisch MQTT für Android), Freigaben ohne Abfrage alle 10 s | fertig (Etappe 3d, App 0.4.0), **noch nicht ausgerollt** (Migration 005, `betrieb/AUSROLLEN.md` Abschnitt 14) |
 | Geteilte Rosenweg-Telefone: Anmeldung über Rosenweg Gerät (Token der Anlage), Entsperren mit der persönlichen PIN (Argon2id + Serverhälfte + Keystore), 5 Versuche mit Zähler beim Server, Personenwechsel sperrt sofort | fertig (Etappe 3e, App 0.5.0), **noch nicht ausgerollt**; braucht Rosenweg Gerät 1.4-rosenweg.105 und die PBX-API mit `passwort-token` (Migration 006, `betrieb/AUSROLLEN.md` Abschnitt 15) |
 
-Noch nicht: Play Store; TOTP, Anhänge, Passkeys speichern, Passwort-Gesundheit (Etappe 4). Das Datenmodell ist dafür vorbereitet (`geraet.art = 'geteilt'`, `anhang`).
+| Einmalcodes (TOTP, RFC 6238): Feld im Eintrag, Code mit Restzeit, QR-Code mit der Kamera (Android) bzw. aus Bild oder eingefügter Adresse (Computer, Web), Code beim Ausfüllen in die Zwischenablage; Passwort-Gesundheit (doppelt, schwach, alt) je Tresor oder für alle; Generator mit Passphrasen | fertig (Etappe 4a, App 0.6.0), Server unverändert |
+
+Noch nicht: Play Store; Anhänge, Passkeys speichern (Etappe 4). Das Datenmodell ist dafür vorbereitet (`anhang`).
 
 ## Gruppentresore
 
@@ -166,6 +170,51 @@ Tastaturleiste ab Android 11).
   `app/android/autofill-logik` (Kotlin, JUnit) und `lib/dienste/autofill_abgleich.dart` (Dart).
 - Bedrohungsmodell: [`docs/sicherheit.md`](docs/sicherheit.md#ausfüllen-in-anderen-apps-autofill-etappe-3b);
   Datenschutz (auch für Play): [`docs/datenschutz.md`](docs/datenschutz.md).
+
+## Einmalcodes (TOTP)
+
+Einträge können das Geheimnis für die Zwei-Faktor-Anmeldung halten (Feld `totp`, verschlüsselt wie
+alle Felder; Format in [`docs/krypto.md`](docs/krypto.md#einträge)).
+
+- **Einrichten:** Im Eintrag beim Feld «Einmalcodes (TOTP)» auf das QR-Symbol tippen. Android liest
+  den QR-Code mit der Kamera (`mobile_scanner` über rosenweg-basis `codeScannen`, Kamera-Erlaubnis
+  erst beim ersten Scannen); am Computer und im Browser die `otpauth://`-Adresse oder das Geheimnis
+  einfügen oder den QR-Code aus einem Bild (Bildschirmfoto) lesen (zxing2, reines Dart). Ein
+  Geheimnis lässt sich auch direkt ins Feld einfügen. Sind Titel oder Benutzer noch leer, übernimmt
+  die App Aussteller und Konto aus der Adresse.
+- **Unterstützt:** zeitbasierte Codes nach RFC 6238 mit SHA-1, SHA-256 und SHA-512, 6 bis 8 Stellen,
+  beliebige Periode (Standard 30 s). Zählerbasierte Codes (HOTP) und Steam-Codes nicht.
+- **Anzeige:** Code mit Restzeit unter dem Feld; Kopieren im Eintrag, in der Liste (Uhr-Symbol) und
+  in der Schnellsuche (Strg+Enter bzw. ⌘+Enter). Die Zwischenablage wird nach 30 s geleert, wie
+  beim Passwort.
+- **Autofill (Android):** Hat der gewählte Eintrag Einmalcodes, legt der Dienst nach dem Ausfüllen
+  den aktuellen Code in die Zwischenablage (als sensibel markiert, nach 30 s geleert) und zeigt den
+  Hinweis «Einmalcode kopiert». Einfügen, wenn die Seite danach fragt.
+- **Umsetzung:** `app/lib/dienste/totp.dart` (HMAC aus `package:crypto`, Testvektoren aus RFC 6238
+  Anhang B in `app/test/totp_test.dart`).
+
+## Passwort-Gesundheit und Generator
+
+- **Passwort-Gesundheit** (Menü → *Passwort-Gesundheit*): für den angezeigten Tresor oder alle
+  offenen Tresore. Zeigt **doppelte** Passwörter (gleicher Wert in mehreren Einträgen, auch über
+  Tresore hinweg), **schwache** (geschätzt unter 36 Bit) und **alte** (seit über einem Jahr nicht
+  geändert). Antippen öffnet den Eintrag (in einem anderen Tresor: wechselt dorthin). Geprüft wird
+  nur auf dem Gerät mit den entschlüsselten Einträgen; nichts geht an den Server, keine Abfrage
+  externer Dienste wie HIBP.
+- **Stärke:** eigene Schätzung nach dem Muster von zxcvbn (`app/lib/dienste/passwort_staerke.dart`):
+  bekannte Passwörter, Wörter (deutsche Wortliste und häufige englische Wörter, auch mit `@`→`a`
+  usw.), Jahreszahlen und Daten, Folgen, Wiederholungen, Tastaturreihen und Teile aus Titel,
+  Benutzer und Adresse zählen wenig, der Rest als Zufall. Stufen: unter 20 Bit sehr schwach, unter
+  36 schwach, unter 50 mittel, unter 70 stark, sonst sehr stark. Die Anzeige erscheint auch unter
+  dem Passwortfeld.
+- **Alter:** Seit 0.6.0 merkt sich jeder Eintrag, seit wann das Passwort gilt (Feld `passwortSeit`).
+  Ältere Einträge zählen ab ihrer letzten Änderung (kann jünger sein als das Passwort, nie älter).
+- **Generator** (Würfel beim Passwort, in der Gesundheit und im Menü → *Passwort erzeugen*):
+  Zufallspasswort mit Länge 8–64 und wählbaren Zeichenarten (ohne verwechselbare Zeichen wie `l`,
+  `I`, `O`, `0`, `1`; jede gewählte Art kommt vor) oder Passphrase aus 3–10 Wörtern der deutschen
+  Wortliste `de-7776` von dys2p (CC0, 12,9 Bit je Wort) mit Trennzeichen, grossen Anfängen und
+  einer Ziffer. Zufall aus libsodium (`randombytes_uniform`). Die Wahl gilt, bis die App
+  geschlossen wird.
 
 ## Desktop-App (Linux, Windows, macOS)
 
@@ -467,6 +516,13 @@ Im Rosenweg-Betrieb läuft der Dienst in einem eigenen LXC mit dem fertigen Imag
 - **Etappe 3d – Tresor-Dienst auf Signalen:** Er holt wie der Desktop eine Karte (`POST /signale/karte`, zusätzlich erlaubt für den Dienst) und hört auf den Strom (`server/lib/dienstsignale.js`). Ein Lauf startet bei `dienst`, `tresor`, `tresore` und `bestaetigung` (nach 2 s Sammeln), nicht bei `eintraege`; nach einem Abbruch verbindet er neu und läuft einmal. Die Abfrage bleibt als Rückfall alle 10 min (`DIENST_SEKUNDEN=600`). Änderungen der AD-Gruppen in authentik (neues oder entferntes Gruppenmitglied) sieht er damit erst beim Rückfall, also nach höchstens 10 min; neue Konten, Tresore und Bestätigungen sofort.
 - **Etappe 3d – Admins für Bestätigungs-Signale:** Der Server merkt sich bei jedem `/ich`, ob das Konto Admin ist (`konto.admin`); wer seit dem Entzug der Gruppe die App nicht geöffnet hat, bekommt noch Zähler (ohne Inhalt).
 - **Etappe 3a – Zwischenablage:** Das Leeren nach 30 s macht WorkManager, damit es auch passiert, wenn Android die App inzwischen beendet hat.
+- **Etappe 4a – TOTP selbst umgesetzt** (gut 100 Zeilen, `package:crypto` war schon da) statt eines Pakets wie `otp`: weniger Abhängigkeiten, die RFC-Vektoren prüfen es. HMAC-SHA-1 kommt nicht aus libsodium (gibt es dort nicht); mit der Verschlüsselung der Tresore hat TOTP nichts zu tun.
+- **Etappe 4a – Feld `totp` hält den Text, wie er kam** (otpauth-Adresse oder Base32), damit Aussteller, Verfahren, Stellen und Periode erhalten bleiben und andere Apps ihn verstehen. Das Feld gibt es seit Format 1; das Krypto-Paket ändert sich nicht.
+- **Etappe 4a – QR-Code über rosenweg-basis** (`codeScannen`: Kamera mit `mobile_scanner` 7.5 auf Android und macOS, sonst Eingabefeld und Bild mit zxing2). Im Browser keine Kamera (rosenweg-basis bietet dort nur Eingabe und Bild); die Kamera im Web lädt bei `mobile_scanner` eine Bibliothek nach, was zur strengen CSP nicht passt.
+- **Etappe 4a – Autofill legt den Code in die Zwischenablage** statt ihn in ein Feld zu füllen: Die meisten Anmeldungen fragen den Code erst auf einer zweiten Seite, und der Dienst bietet beim zweiten Formular sonst nochmals die ganze Auswahl. Ein Code, der gleich abläuft, wird trotzdem genommen (Server nehmen üblicherweise auch den vorherigen Zeitschritt).
+- **Etappe 4a – Stärke-Schätzung selbst** statt des Pakets `zxcvbn` (Dart-Port von 2021, ohne Null-Safety): kleiner, mit deutscher Wortliste. Grenze «schwach» bei 36 Bit (≈ 7·10¹⁰ Versuche): gegen Online-Raten genug, für ein Passwort im Manager aber zu wenig, weil der Generator mühelos 100 Bit liefert.
+- **Etappe 4a – «alt» ab 365 Tagen**, ohne Einstellung. `passwortSeit` ist ein zusätzliches Feld im Sinn von Format 1 wie `apps`; ältere App-Versionen behalten es beim Speichern. Der Verlauf früherer Passwörter hält jetzt «gültig bis» = Zeitpunkt der Änderung (vorher fälschlich die letzte Änderung davor).
+- **Etappe 4a – Gesundheit für «alle offenen Tresore»** lädt die Einträge aller Tresore frisch (wie Schnellsuche und Autofill) und hält sie nur, solange die Seite offen ist.
 
 ## Lizenz
 

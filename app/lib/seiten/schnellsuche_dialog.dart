@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Schnellsuche (Computer): Suchfeld über alle Tresore. Enter kopiert das
-// Passwort, Umschalt+Enter den Benutzernamen, Pfeile wählen, Esc schliesst.
+// Passwort, Umschalt+Enter den Benutzernamen, Strg+Enter (macOS ⌘+Enter) den
+// Einmalcode, Pfeile wählen, Esc schliesst.
 // Kam die Suche über das Tastenkürzel ([vonAussen]), geht das Fenster nach dem
 // Kopieren wieder weg, damit man gleich im vorherigen Programm einfügen kann.
 import 'package:flutter/services.dart';
@@ -10,6 +11,7 @@ import 'package:rosenweg_basis/rosenweg_basis.dart';
 
 import '../dienste/fenster.dart';
 import '../dienste/schnellsuche.dart';
+import '../dienste/totp.dart';
 import '../dienste/tresor_dienst.dart';
 import '../werkzeuge.dart';
 
@@ -63,12 +65,14 @@ class _SchnellsucheDialogState extends State<SchnellsucheDialog> {
 
   List<TresorEintrag> get _treffer => _alle == null ? const [] : schnellsucheTreffer(_alle!, _suche.text);
 
-  Future<void> _kopieren(TresorEintrag t, {bool benutzer = false}) async {
+  Future<void> _kopieren(TresorEintrag t, {bool benutzer = false, bool code = false}) async {
     final e = t.zustand.eintrag!;
-    final text = benutzer ? e.benutzer : e.passwort;
+    final text = code ? (Totp.versuchen(e.totp)?.code(DateTime.now()) ?? '') : benutzer ? e.benutzer : e.passwort;
     if (text.isEmpty) return;
     await textKopieren(text);
-    if (mounted) Navigator.pop(context, benutzer ? 'Benutzername von «${e.titel}»' : 'Passwort von «${e.titel}»');
+    if (mounted) {
+      Navigator.pop(context, code ? 'Einmalcode von «${e.titel}»' : benutzer ? 'Benutzername von «${e.titel}»' : 'Passwort von «${e.titel}»');
+    }
   }
 
   KeyEventResult _taste(FocusNode _, KeyEvent ev) {
@@ -82,7 +86,10 @@ class _SchnellsucheDialogState extends State<SchnellsucheDialog> {
         if (l.isNotEmpty) setState(() => _gewaehlt = (_gewaehlt - 1 + l.length) % l.length);
         return KeyEventResult.handled;
       case LogicalKeyboardKey.enter || LogicalKeyboardKey.numpadEnter:
-        if (l.isNotEmpty) _kopieren(l[_gewaehlt.clamp(0, l.length - 1)], benutzer: HardwareKeyboard.instance.isShiftPressed);
+        final hw = HardwareKeyboard.instance;
+        if (l.isNotEmpty) {
+          _kopieren(l[_gewaehlt.clamp(0, l.length - 1)], benutzer: hw.isShiftPressed, code: hw.isControlPressed || hw.isMetaPressed);
+        }
         return KeyEventResult.handled;
       default:
         return KeyEventResult.ignored;
@@ -129,7 +136,7 @@ class _SchnellsucheDialogState extends State<SchnellsucheDialog> {
               ),
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 4, 16, 12),
-              child: Text('Enter: Passwort kopieren · Umschalt+Enter: Benutzername · Esc: schliessen',
+              child: Text('Enter: Passwort kopieren · Umschalt+Enter: Benutzername · Strg+Enter: Einmalcode · Esc: schliessen',
                   style: TextStyle(fontSize: 12), textAlign: TextAlign.center),
             ),
           ]),
@@ -154,6 +161,8 @@ class _SchnellsucheDialogState extends State<SchnellsucheDialog> {
           IconButton(tooltip: 'Benutzername kopieren', icon: const Icon(Icons.person_outline), onPressed: () => _kopieren(t, benutzer: true)),
         if (e.passwort.isNotEmpty)
           IconButton(tooltip: 'Passwort kopieren', icon: const Icon(Icons.key_outlined), onPressed: () => _kopieren(t)),
+        if (e.totp.isNotEmpty)
+          IconButton(tooltip: 'Einmalcode kopieren', icon: const Icon(Icons.timer_outlined), onPressed: () => _kopieren(t, code: true)),
       ]),
     );
   }

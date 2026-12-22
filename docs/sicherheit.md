@@ -307,6 +307,33 @@ Schutz und Grenzen:
 - **Verfügbarkeit:** Fehlen alle Wege, fragt die App wie bisher ab (Freigaben alle 10 s, sonst beim
   Öffnen); mit Strom seltener (alle 5 min). Ein Server ohne FCM- oder MQTT-Zugang läuft weiter.
 
+## Einmalcodes und Passwort-Gesundheit (Etappe 4a)
+
+**Einmalcodes (TOTP) im selben Tresor wie das Passwort.** Wer den Tresor öffnet, hat beide
+Faktoren. Gegen Phishing und gestohlene Passwörter (Datenlecks bei Diensten) hilft der zweite
+Faktor weiterhin, gegen jemanden mit Zugang zum offenen Tresor nicht. Das ist der bewusste Tausch
+für Bequemlichkeit (wie bei anderen Passwortmanagern); wer das nicht will, lässt das Feld leer und
+nutzt eine eigene Authenticator-App.
+
+| Fall | Was geschieht | Schutz |
+|---|---|---|
+| Datenbank, Backup, Server | sehen das Geheimnis nicht | Feld `totp` liegt im verschlüsselten Eintrag wie das Passwort |
+| QR-Code scannen | Bild bzw. Kamerabild bleibt auf dem Gerät | Lesen lokal (ML Kit gebündelt bzw. zxing2), keine Übertragung; Kamera-Erlaubnis erst beim ersten Scannen (Android) |
+| Code in der Zwischenablage | andere Apps könnten ihn lesen, solange er gilt (≤ Periode) | als sensibel markiert, nach 30 s geleert (wie Passwörter); Android 10+ lässt nur die App im Vordergrund und die Tastatur lesen |
+| Autofill legt den Code ab | nur nach dem Ausfüllen eines gewählten Eintrags, der zur Seite bzw. App passt (Regeln oben) | Hinweis auf dem Bildschirm; der Code allein öffnet nichts ohne das Passwort |
+| Bildschirm | Code sichtbar unter dem Eintrag | Geheimnis im Feld verdeckt; App mit `FLAG_SECURE` (Android) bzw. Content Protection (Windows/macOS) |
+
+**Passwort-Gesundheit:** läuft nur im Client über die entschlüsselten Einträge. Kein Wert, kein
+Hash und kein Teil eines Passworts geht an den Server oder an Dritte (keine Abfrage bei «Have I
+Been Pwned» oder ähnlichen Diensten, auch nicht mit k-Anonymität). Die Stärke ist eine Schätzung:
+Ein Passwort, das die App als stark einschätzt, kann trotzdem in einem Datenleck stehen. Für «alle
+offenen Tresore» lädt die App die Einträge aller Tresore frisch und hält sie nur, solange die
+Ansicht offen ist; der Server sieht dabei dieselben Abrufe wie bei der Schnellsuche.
+
+**Generator:** Zufall aus libsodium (`randombytes_uniform`, ohne Verzerrung durch Modulo). Wortliste
+fest in der App (7776 Wörter, 12,9 Bit je Wort); die Anzeige der Bits geht vom Zufall aus, nicht
+von der Schätzung.
+
 ## Web-Oberfläche
 
 - CSP: `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline';
@@ -333,5 +360,7 @@ Schutz und Grenzen:
 - Geteilte Telefone: Die App kann die eingegebene PIN nicht gegen Rosenweg Gerät prüfen; tippt die
   Person beim Einrichten eine andere als die aus Rosenweg Gerät, gilt hier eben diese.
 - Anhänge (Etappe 4) müssen beim Schlüsselwechsel mit umgeschlüsselt werden.
+- Einmalcodes: Ein Code, der in der Zwischenablage liegt, gilt bis zum Ende seiner Periode; ein
+  Lesen durch andere Apps ist auf Android 8–9 und am Computer möglich.
 - Autofill: Browserliste vor Veröffentlichungen nachführen; die Public Suffix List führt der Workflow
   `psl.yml` monatlich per PR nach (Merge und neue App-Version von Hand).
