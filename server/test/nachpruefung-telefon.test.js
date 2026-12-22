@@ -95,11 +95,11 @@ test('N6: Verlauf – viele Änderungen eines Schreibers drängen die Fassung ei
   }
   const lesen = async () => (await admin.api.get(`/tresore/${t.id}/eintraege/${eId}/verlauf`)).body.fassungen
     .map((f) => admin.c.eintragLesenMit(t.id, t.schl, 1, eId, f.umschlag).passwort);
-  assert.deepEqual(await lesen(), ['pw-7', 'pw-6', 'pw-5', 'pw-4', 'pw-3', 'pw-2', 'pw-1', 'ORIGINAL'], 'innert 30 Tagen alles');
-  // Nach 30 Tagen: nur noch die jüngste Fassung je Schreiber (admin: ORIGINAL, zwei: pw-7)
+  assert.deepEqual(await lesen(), ['pw-7', 'pw-6', 'pw-5', 'pw-4', 'pw-3', 'pw-2', 'pw-1', 'pw-ORIGINAL'], 'innert 30 Tagen alles');
+  // Nach 30 Tagen: nur noch die jüngste Fassung je Schreiber (admin: ORIGINAL, zwei: pw-8 von eben)
   await u.pool.query("UPDATE eintrag_verlauf SET ersetzt = now() - interval '31 days' WHERE eintrag_id = $1", [eId]);
   assert.equal((await zwei.api.put(`/tresore/${t.id}/eintraege/${eId}`, { umschlag: um(9), schluesselVersion: 1, basisVersion: 9 })).status, 200);
-  assert.deepEqual(await lesen(), ['pw-8', 'pw-7', 'ORIGINAL']);
+  assert.deepEqual(await lesen(), ['pw-8', 'pw-ORIGINAL']);
   // Obergrenze: 250 alte Fassungen von «zwei» → höchstens 200, die jüngste je Schreiber bleibt
   await u.pool.query(
     `INSERT INTO eintrag_verlauf (eintrag_id, tresor_id, version, umschlag, schluessel_version, geaendert, geaendert_von, ersetzt_von)

@@ -467,7 +467,8 @@ eingebaute ist.
   unter einem anderen `sub` steht, nie.
 - **Fremde Zugänge (N7):** Einen Zugang zu einem verwalteten Tresor, den nicht er selbst
   ausgestellt hat (z. B. nach einem neuen Dienstschlüssel), nimmt er nur von einem Konto an, dem er
-  mit genau diesem Schlüssel schon Zugang gab (`freigegeben`).
+  mit genau diesem Schlüssel schon Zugang gab (`freigegeben`), oder dessen Schlüssel ein
+  verankerter Admin auf seine eigene Anfrage bestätigt hat; sonst fragt er diese Bestätigung an.
 - **Ablage:** Alles liegt in seiner Ablage beim Server (Format wie oben, `v: 1`,
   `{"freigegeben":{sub:{kontoId,box,sign}},"admins":{sub:{kontoId,box,sign,seit,quelle}},"anfragen":{kontoId:{box,sign,zeit,grund}}}`),
   verschlüsselt mit seinem Kontogeheimnis.

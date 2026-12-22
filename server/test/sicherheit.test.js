@@ -140,7 +140,7 @@ test('PoC M1: Name des persönlichen Tresors lässt sich nicht überschreiben', 
   assert.equal((await p.api.get('/tresore')).body.tresore[0].name, tr.name);
 });
 
-test('M1: Server behält die letzten 5 Fassungen eines Eintrags; Schlüsselwechsel räumt sie weg', async () => {
+test('M1: Server behält frühere Fassungen eines Eintrags (N6: 30 Tage alle); Schlüsselwechsel räumt sie weg', async () => {
   const admin = await person('m1-admin', ['technik']);
   const zwei = await person('m1-zwei');
   const t = await gruppe(admin);
@@ -154,7 +154,7 @@ test('M1: Server behält die letzten 5 Fassungen eines Eintrags; Schlüsselwechs
   }
   let r = await admin.api.get(`/tresore/${t.id}/eintraege/${eId}/verlauf`);
   assert.equal(r.status, 200);
-  assert.deepEqual(r.body.fassungen.map((f) => f.version), [7, 6, 5, 4, 3]);
+  assert.deepEqual(r.body.fassungen.map((f) => f.version), [7, 6, 5, 4, 3, 2, 1]);
   const f = r.body.fassungen[0];
   assert.equal(admin.c.eintragLesenMit(t.id, t.schl, f.schluesselVersion, eId, f.umschlag).passwort, 'pw-7');
   assert.equal(f.ersetztVon, zwei.id);

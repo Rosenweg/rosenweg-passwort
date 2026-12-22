@@ -333,13 +333,16 @@ test('Widerruf und neuer Dienstschlüssel: Mitglieder schalten den neuen Dienst 
     schluesselVersion: t.zugang.version, zugaenge: [anna.c.zugang(tV, t.zugang.version, schl, { kontoId: neu, boxPublic: st.boxPublic })],
   });
   assert.equal(r.status, 200, JSON.stringify(r.body));
+  // N7: Den Zugang von anna nimmt der neue Dienst erst an, wenn ein verankerter Admin annas
+  // Schlüssel bestätigt hat (er kennt sie noch nicht); bis dahin fragt er an.
   e = await d.lauf();
-  assert.equal(e.gewechselt, 1, 'Zugang von einem Mitglied → sofort neuer Schlüssel vom Dienst');
-  // Der neue Dienst kennt die Admins, die früher bestätigt haben, nicht als vertraut:
-  // annas Schlüssel muss der Admin dieses Dienstes nochmals bestätigen.
-  assert.ok(e.wartet.includes('Person v-anna'), JSON.stringify(e));
+  assert.equal(e.gewechselt, 0, 'Zugang von einem unbekannten Mitglied nicht angenommen');
+  assert.ok(e.ohneZugang.includes('verwaltung'), JSON.stringify(e));
+  const offenAnna = (await admin.api.get('/bestaetigungen')).body.bestaetigungen.find((x) => x.kontoId === anna.id && !x.bestaetigt);
+  assert.ok(offenAnna, 'der Dienst bittet um die Bestätigung von annas Schlüssel');
   await mitgliederBestaetigen(admin, anna);
   e = await d.lauf();
+  assert.equal(e.gewechselt, 1, 'Zugang von einem bestätigten Mitglied → sofort neuer Schlüssel vom Dienst');
   assert.ok(e.freigegeben >= 1);
   const a3 = await oeffnen(anna, tV);
   assert.equal(a3.version, t.zugang.version + 1);

@@ -316,16 +316,34 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
       let signierer = ich;
       let fremd = false;
       if (z.vonKonto !== kontoId) {
-        // Nach einem neuen Dienstschlüssel hat mich ein Mitglied freigeschaltet. Annehmen nur, wenn
-        // ich diesem Mitglied mit genau diesem Schlüssel schon Zugang gab (gemerkt, N7) – nie für
-        // ein Konto, das allein der Server meldet – und dann sofort den Schlüssel wechseln.
+        // Nach einem neuen Dienstschlüssel hat mich ein Mitglied freigeschaltet. Annehmen nur von
+        // einem Konto, dem ich mit genau diesem Schlüssel schon Zugang gab (gemerkt), oder dessen
+        // Schlüssel ein verankerter Admin auf meine eigene Anfrage bestätigt hat (N7) – nie von
+        // einem Konto, das allein der Server meldet – und dann sofort den Schlüssel wechseln.
         const v = ctx.konten.find((x) => x.id === z.vonKonto);
-        const p = v && ablage.freigegeben[v.sub];
-        if (!v || !p || !gleicherPin(p, oeffentlichAus(v))) {
+        if (!v) {
           log.error(`Tresor-Dienst: Zugang zu ${t.id} von unbekanntem Konto ${z.vonKonto} – nicht angenommen`);
           continue;
         }
-        signierer = oeffentlichAus(v);
+        const o = oeffentlichAus(v);
+        const p = ablage.freigegeben[v.sub];
+        if (!p || !gleicherPin(p, o)) {
+          const b = ctx.bestaetigungen.find((x) => x.kontoId === v.id);
+          const warum = bestaetigungGueltig(b, o, v, ctx);
+          if (warum) {
+            log.error(`Tresor-Dienst: Zugang zu ${t.id} von ${v.name ?? v.id}, dessen Schlüssel ich nicht kenne – nicht angenommen (${warum})`);
+            try {
+              K.oeffentlichePruefen(o);
+              if (!b || b.widerrufen || warum !== 'keine' || !selbstAngefragt(v, o)) {
+                await anfragen(v, o, p ? 'schluessel_geaendert' : 'neues_mitglied', Boolean(b), ctx);
+              }
+            } catch (f) {
+              log.error(`Tresor-Dienst: Bestätigung für ${v.id} nicht angefragt (${f.message})`);
+            }
+            continue;
+          }
+        }
+        signierer = o;
         fremd = true;
       }
       try {
