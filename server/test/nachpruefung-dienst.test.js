@@ -89,6 +89,8 @@ async function mitgliederBestaetigen(admin, ...personen) {
 async function frischerDienst(admin, gruppe) {
   const { d, kontoId: dId } = await dienstEinrichten();
   assert.equal((await bestaetigen(admin, dId)).status, 200);
+  // Dritte Prüfung (N4): kein Vertrauen beim ersten Mal – den ersten Admin am Dienst verankern.
+  await d.adminManuellVerankern(admin.id, async () => true);
   const tId = uuid();
   assert.equal((await admin.api.post('/tresore', { id: tId, art: 'verwaltet', adGruppe: gruppe })).status, 201);
   return { d, dId, tId };
@@ -103,8 +105,8 @@ test('N4: Server tauscht den Schlüssel eines zweiten Admins – Dienst übernim
   benutzer('n-dora', ['n-gruppe']);
   const { d, tId } = await frischerDienst(admin, 'n-gruppe');
   let e = await d.lauf();
-  // Erster Lauf: nur der Admin, der den Dienst bestätigt hat, ist verankert; admin2 wartet auf Bestätigung.
-  assert.ok(d.ablage().admins['n-admin'], 'bestätigender Admin verankert');
+  // Erster Lauf: nur der am Dienst verankerte Admin; admin2 wartet auf Bestätigung.
+  assert.equal(d.ablage().admins['n-admin'].quelle, 'manuell', 'Admin per admin-verankern verankert');
   assert.equal(d.ablage().admins['n-admin2'], undefined, 'zweiter Admin nicht still übernommen');
   // admin bestätigt admin2 (Prüfcode verglichen) → admin2 verankert
   assert.equal((await bestaetigen(admin, admin2.id, { zweck: KR.ZWECK_KONTO })).status, 200);

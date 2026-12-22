@@ -124,6 +124,8 @@ test('Dienst veröffentlicht die Admin-Liste; Admins lesen sie, prüfen die Sign
   assert.equal(r.body.fehler, 'keine_liste');
 
   assert.equal((await bestaetigen(admin, kontoId, KR.ZWECK_DIENST)).status, 200);
+  // Dritte Prüfung (N4): den ersten Admin am Dienst verankern (kein Vertrauen beim ersten Mal).
+  await d.adminManuellVerankern(admin.id, async () => true);
   let e = await d.lauf();
   assert.equal(e.adminListe, true);
   r = await admin.api.get('/dienst/admin-liste');

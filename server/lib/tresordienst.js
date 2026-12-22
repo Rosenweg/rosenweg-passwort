@@ -27,10 +27,18 @@
 // und überschreibt einen verankerten Schlüssel nie. Ein neuer oder geänderter
 // Admin-Schlüssel gilt erst mit der Bestätigung eines schon verankerten Admins
 // (nicht der Person selbst) oder nach «tresor-dienst.js admin-verankern» am
-// Dienst (Prüfcode vergleichen). Nur beim allerersten Lauf ohne verankerte
-// Admins verankert er den Admin, der ihn selbst bestätigt hat (Signatur über
-// die Dienstschlüssel; Prüfcode steht im Log). Wann er um eine Bestätigung
-// gebeten hat, merkt er sich selbst (Ablage), nicht der Server.
+// Dienst (Prüfcode vergleichen). Ohne jeden verankerten Admin gibt er
+// niemandem Zugang, bis am Dienst «admin-verankern» lief (dritte Prüfung, kein
+// Vertrauen beim ersten Mal mehr). Wann er um eine Bestätigung gebeten hat,
+// merkt er sich selbst (Ablage), nicht der Server.
+//
+// Je verwaltetem Tresor merkt er sich in der Ablage (dritte Prüfung 12/2026,
+// D1/D2): die höchste Schlüsselversion mit Fingerabdruck des Schlüssels und
+// die Konten, denen er Zugang gab. Ältere oder andere Schlüssel nimmt er nicht
+// an (Rollback). Wer davon nicht mehr in der AD-Gruppe ist, löst einen
+// Schlüsselwechsel aus, auch wenn der Server ihn nicht mehr als Mitglied
+// führt; den neuen Schlüssel bekommen nur (AD-Gruppe ∩ gemerkte Konten mit
+// genau dem gemerkten Schlüssel) und der Dienst selbst.
 //
 // Admin-Liste (App 0.7.2): Nach jedem Lauf veröffentlicht der Dienst die
 // verankerten Admin-Schlüssel, signiert mit seinem Dienstschlüssel (nur wenn sich
@@ -155,7 +163,7 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
     return Boolean(f && f.box === hex(o.box) && f.sign === hex(o.sign));
   };
 
-  const ablageLeer = () => ({ v: 1, freigegeben: {}, admins: {}, anfragen: {} });
+  const ablageLeer = () => ({ v: 1, freigegeben: {}, admins: {}, anfragen: {}, tresore: {} });
 
   /**
    * Ablage laden und gegen den lokalen Stand prüfen (N5). Leer, ältere Version oder
@@ -185,7 +193,7 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
     if (a.umschlag) {
       // Unlesbar = verändert: dann lieber nichts tun, als Schlüssel neu zu lernen.
       const j = K.ablageEntschluesseln(konto, kontoId, a.version, B(a.umschlag));
-      ablage = { v: 1, freigegeben: j.freigegeben || {}, admins: j.admins || {}, anfragen: j.anfragen || {} };
+      ablage = { v: 1, freigegeben: j.freigegeben || {}, admins: j.admins || {}, anfragen: j.anfragen || {}, tresore: j.tresore || {}, adminListeVersion: j.adminListeVersion || 0 };
       if (!l || l.kontoId !== kontoId || l.version !== a.version) lokal.schreiben({ kontoId, version: a.version, hash: sha256(a.umschlag) });
     }
     return true;
@@ -209,6 +217,22 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
 
   const pin = (k) => ({ kontoId: k.kontoId, box: hex(k.box), sign: hex(k.sign) });
   const gleicherPin = (p, k) => p.kontoId === k.kontoId && p.box === hex(k.box) && p.sign === hex(k.sign);
+
+  /** Fingerabdruck eines Tresorschlüssels (liegt nur in der verschlüsselten Ablage). */
+  const fingerabdruck = (tresorId, version, schl) => crypto.createHash('sha256')
+    .update(`rosenweg-tresorschluessel|${tresorId}|${version}|`).update(schl).digest('hex');
+
+  /**
+   * Höchste Version und Fingerabdruck merken (D2); Konten (wem der Dienst Zugang gab, D1)
+   * bleiben, bis ein Wechsel sie ersetzt. konten null = noch nicht bekannt (Ablage von
+   * vor der dritten Prüfung): einmal aus der Mitgliederliste übernehmen.
+   */
+  function schluesselMerken(tresorId, version, schl, ctx) {
+    const g = ablage.tresore[tresorId];
+    if (g && g.version === version) return;
+    ablage.tresore[tresorId] = { version, fp: fingerabdruck(tresorId, version, schl), konten: g?.konten ?? null, ersetzen: g?.ersetzen ?? false };
+    ctx.ablageGeaendert = true;
+  }
 
   /** Ist [k] laut authentik (vom Dienst selbst gelesen) ein aktiver Admin? */
   const istAdmin = (k, ctx) => {
@@ -253,10 +277,19 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
   /**
    * Admin-Schlüssel verankern (N4). Verankerte nie überschreiben; neue oder geänderte
    * nur mit gültiger Bestätigung eines anderen verankerten Admins. Ohne jeden Anker
-   * (allererster Lauf) den Admin, der den Dienst bestätigt hat.
+   * verankert der Dienst niemanden selbst (dritte Prüfung, N4): erst
+   * «tresor-dienst.js admin-verankern» am Dienst; bis dahin gibt er keine Zugänge.
    */
   async function adminsVerankern(stand, ctx) {
-    const ohneAnker = Object.keys(ablage.admins).length === 0;
+    if (Object.keys(ablage.admins).length === 0) {
+      if (!ctx.gemeldet.has('(ohne_anker)')) {
+        log.error('Tresor-Dienst: Kein Admin-Schlüssel verankert – es gibt keine Zugänge, bis am Dienst '
+          + '«node tresor-dienst.js admin-verankern <Konto>» lief (Prüfcode mit der App des Admins vergleichen).');
+        ctx.gemeldet.add('(ohne_anker)');
+      }
+      ctx.ohneAnker = true;
+      return;
+    }
     for (const k of stand.konten) {
       if (!istAdmin(k, ctx)) continue;
       const o = oeffentlichAus(k);
@@ -265,13 +298,6 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
       try {
         K.oeffentlichePruefen(o);
       } catch {
-        continue;
-      }
-      if (!p && ohneAnker && ctx.dienstAdminKandidat === k.id) {
-        ablage.admins[k.sub] = { ...pin(o), seit: new Date().toISOString(), quelle: 'dienst_bestaetigt' };
-        ctx.ablageGeaendert = true;
-        log.warn(`Tresor-Dienst: erster Admin verankert: ${k.name} (${k.id}), eigener Prüfcode des Admins ${K.pruefcode(o.box, o.sign)}. `
-          + 'Seine App zeigt auf der Seite «Tresor-Dienst» ein grünes Häkchen, wenn das stimmt; sonst: Dienst anhalten (betrieb/AUSROLLEN.md).');
         continue;
       }
       const b = ctx.bestaetigungen.find((x) => x.kontoId === k.id);
@@ -353,14 +379,28 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
         signierer = o;
         fremd = true;
       }
+      let schluessel;
       try {
-        schl.set(t.id, { version: z.version, fremd, schluessel: K.zugangOeffnen({
+        schluessel = K.zugangOeffnen({
           versiegelt: B(z.versiegelt), signatur: B(z.signatur), bindung: z.bindung ? B(z.bindung) : null,
           tresorId: t.id, version: z.version, ich: konto, meinKonto: kontoId, signierer,
-        }) });
+        });
       } catch (e) {
         log.error(`Tresor-Dienst: Zugang zu ${t.id} ungültig (${e.message})`);
+        continue;
       }
+      // Rollback (D2): nie einen älteren Schlüssel als den höchsten gemerkten, und bei
+      // gleicher Version genau denselben.
+      const g = ablage.tresore[t.id];
+      if (g && (z.version < g.version || (z.version === g.version && g.fp !== fingerabdruck(t.id, z.version, schluessel)))) {
+        log.error(`Tresor-Dienst: ALARM – Zugang zu ${t.id} mit ${z.version < g.version ? `älterer Version ${z.version} (gemerkt ${g.version})` : `anderem Schlüssel als gemerkt (Version ${z.version})`}`
+          + ' – nicht angenommen; der Server spielt einen alten Stand ein.');
+        ctx.rollback.push(t.id);
+        schluessel.fill(0);
+        continue;
+      }
+      schluesselMerken(t.id, z.version, schluessel, ctx);
+      schl.set(t.id, { version: z.version, fremd, schluessel });
     }
     return schl;
   }
@@ -376,23 +416,37 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
     return { version: 1, schluessel: s };
   }
 
-  async function schluesselWechseln(t, alt, ctx) {
+  /**
+   * Schlüssel wechseln. Den neuen Schlüssel bekommen nur der Dienst selbst und Konten,
+   * denen er in diesem Tresor Zugang gab (gemerkt), mit genau dem Schlüssel aus seiner
+   * Freigabeliste und – wenn [sollIds] gesetzt ist – in der AD-Gruppe (D1). Wen der
+   * Server sonst als aktiv meldet, lässt er aus: Diese Mitglieder warten danach wieder
+   * (und bekommen beim Abgleich Zugang wie jedes neue Mitglied, wenn sie in der
+   * AD-Gruppe sind). [mitEntfernten]: jemand hat den alten Schlüssel gekannt und keinen
+   * Zugang mehr – die Köpfe der Anhänge werden zum Ersetzen markiert (A1).
+   */
+  async function schluesselWechseln(t, alt, ctx, { sollIds = null, mitEntfernten = false } = {}) {
     const { tresore } = await api.get('/dienst/stand');
     const aktuell = tresore.find((x) => x.id === t.id);
     if (!aktuell || aktuell.schluesselVersion !== alt.version) return null;
     const neuV = alt.version + 1;
     const neu = K.neuerSchluessel();
     const { eintraege } = await api.get(`/tresore/${t.id}/eintraege?seit=0`);
+    const umschluesseln = (eintragId, umschlag) => b64(K.eintragUmschluesseln({
+      tresorId: t.id, eintragId, alt: alt.schluessel, altVersion: alt.version, neu, neuVersion: neuV, umschlag: B(umschlag),
+    }));
     const umgeschluesselt = eintraege.map((e) => {
       if (e.schluesselVersion !== alt.version) throw new Error(`Eintrag ${e.id} mit fremder Schlüsselversion`);
-      return {
-        id: e.id, basisVersion: e.version,
-        umschlag: b64(K.eintragUmschluesseln({
-          tresorId: t.id, eintragId: e.id, alt: alt.schluessel, altVersion: alt.version, neu, neuVersion: neuV, umschlag: B(e.umschlag),
-        })),
-      };
+      return { id: e.id, basisVersion: e.version, umschlag: umschluesseln(e.id, e.umschlag) };
+    });
+    // Frühere Fassungen (V2): gehören zum Tresor, werden mit umgeschlüsselt statt gelöscht.
+    const { fassungen } = await api.get(`/tresore/${t.id}/verlauf`);
+    const verlauf = fassungen.map((f) => {
+      if (f.schluesselVersion !== alt.version) throw new Error(`Fassung ${f.eintragId}/${f.version} mit fremder Schlüsselversion`);
+      return { eintragId: f.eintragId, version: f.version, umschlag: umschluesseln(f.eintragId, f.umschlag) };
     });
     // Anhänge (Etappe 4b): nur den Kopf mit dem Dateischlüssel neu verschlüsseln, die Dateien bleiben.
+    // Mit Entfernten trägt der Kopf danach «ersetzen» (A1): neu verschlüsseln, egal was der Server meldet.
     const { anhaenge } = await api.get(`/tresore/${t.id}/anhaenge`);
     const koepfe = anhaenge.map((a) => {
       if (a.schluesselVersion !== alt.version) throw new Error(`Anhang ${a.id} mit fremder Schlüsselversion`);
@@ -400,15 +454,13 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
         id: a.id,
         kopf: b64(K.anhangKopfUmschluesseln({
           tresorId: t.id, eintragId: a.eintragId, anhangId: a.id, alt: alt.schluessel, altVersion: alt.version, neu, neuVersion: neuV, kopf: B(a.kopf),
+          ersetzen: mitEntfernten,
         })),
       };
     });
-    // Den neuen Schlüssel bekommen nur der Dienst selbst und Konten aus seiner
-    // Freigabeliste mit genau dem Schlüssel, dem er Zugang gab. Wen der Server
-    // sonst als aktiv meldet, lässt er aus: Diese Mitglieder warten danach wieder
-    // (und bekommen beim Abgleich Zugang wie jedes neue Mitglied, wenn sie in der
-    // AD-Gruppe sind).
+    const gemerkt = ablage.tresore[t.id]?.konten || {};
     const zugaenge = [];
+    const empfaenger = {};
     const ausgelassen = [];
     for (const m of aktuell.mitglieder.filter((x) => x.status === 'aktiv')) {
       let o = null;
@@ -417,7 +469,13 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
       } else {
         const k = ctx.konten.find((x) => x.id === m.kontoId);
         const p = k && ablage.freigegeben[k.sub];
-        if (p && gleicherPin(p, oeffentlichAus(k))) o = oeffentlichAus(k);
+        if (sollIds && !sollIds.has(m.kontoId) && m.quelle !== 'dienst') {
+          // D1: Der Server führt jemanden als aktiv, der nicht (mehr) in der AD-Gruppe ist.
+          log.error(`Tresor-Dienst: ALARM – Server meldet ${k?.name ?? m.kontoId} in «${t.adGruppe}» als aktiv, laut authentik nicht in der Gruppe – kein neuer Zugang`);
+        } else if (k && gemerkt[k.id] === k.sub && p && gleicherPin(p, oeffentlichAus(k))) {
+          o = oeffentlichAus(k);
+          empfaenger[k.id] = k.sub;
+        }
       }
       if (!o) {
         log.warn(`Tresor-Dienst: Mitglied ${m.kontoId} in «${t.adGruppe}» nicht aus der Freigabeliste – kein neuer Zugang`);
@@ -433,33 +491,49 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
       zugaenge,
       ausgelassen,
       eintraege: umgeschluesselt,
+      verlauf,
       anhaenge: koepfe,
+      neuVerschluesseln: mitEntfernten,
     });
     log.log(`Tresor-Dienst: Schlüssel von «${t.adGruppe}» gewechselt (Version ${neuV}, ${r.zuAendern.length} Passwörter zu ändern)`);
+    // Ab jetzt gilt: diese Version, und nur diese Konten haben Zugang (D1, D2). Gleich speichern.
+    const vorher = ablage.tresore[t.id];
+    ablage.tresore[t.id] = {
+      version: neuV, fp: fingerabdruck(t.id, neuV, neu), konten: empfaenger, ersetzen: Boolean(mitEntfernten || vorher?.ersetzen),
+    };
+    ctx.ablageGeaendert = true;
+    await ablageSpeichern();
+    ctx.ablageGeaendert = false;
     // Die Ausgelassenen warten jetzt (für den Rest dieses Laufs).
     for (const m of t.mitglieder) if (ausgelassen.includes(m.kontoId)) m.status = 'ausstehend';
     return { version: neuV, schluessel: neu, ausgelassen };
   }
 
   /**
-   * Anhänge, die der Server nach dem Entfernen eines Mitglieds markiert hat, mit neuem
-   * Dateischlüssel ersetzen (auch im Papierkorb). Läuft bei jedem Lauf, setzt also
+   * Anhänge mit neuem Dateischlüssel ersetzen (auch im Papierkorb), die ein Entfernter
+   * kennen konnte: Der Kopf trägt «ersetzen» (vom wechselnden Gerät gesetzt, A1) oder der
+   * Server hat sie markiert. Läuft bei jedem Lauf, solange etwas offen ist, setzt also
    * nach einer Unterbrechung fort. Liefert die Zahl der ersetzten.
    */
-  async function anhaengeNeuVerschluesseln(t, s) {
+  async function anhaengeNeuVerschluesseln(t, s, ctx) {
     const { anhaenge } = await api.get(`/tresore/${t.id}/anhaenge`);
     let n = 0;
-    for (const a of anhaenge.filter((x) => x.neuVerschluesseln && x.schluesselVersion === s.version)) {
+    let offen = 0;
+    for (const a of anhaenge.filter((x) => x.schluesselVersion === s.version)) {
       let k;
       try {
         k = K.anhangKopfOeffnen({ schl: s.schluessel, tresorId: t.id, version: s.version, eintragId: a.eintragId, anhangId: a.id, kopf: B(a.kopf) });
       } catch {
-        log.warn(`Tresor-Dienst: Anhang ${a.id} in «${t.adGruppe}» nicht lesbar – nicht neu verschlüsselt`);
+        if (a.neuVerschluesseln) log.warn(`Tresor-Dienst: Anhang ${a.id} in «${t.adGruppe}» nicht lesbar – nicht neu verschlüsselt`);
+        continue;
+      }
+      if (!k.ersetzen && !a.neuVerschluesseln) {
+        k.schluessel.fill(0);
         continue;
       }
       try {
         const inhalt = await api.holenRoh(`/tresore/${t.id}/anhaenge/${a.id}`);
-        const datei = K.anhangInhaltOeffnen({ dateiSchluessel: k.schluessel, tresorId: t.id, eintragId: a.eintragId, anhangId: a.id, inhalt });
+        const datei = K.anhangInhaltOeffnen({ dateiSchluessel: k.schluessel, tresorId: t.id, eintragId: a.eintragId, anhangId: a.id, inhalt, inhaltHash: k.inhalt });
         const id = crypto.randomUUID();
         const neu = K.anhangErstellen({ schl: s.schluessel, tresorId: t.id, version: s.version, eintragId: a.eintragId, anhangId: id, name: k.name, typ: k.typ, datei });
         datei.fill(0);
@@ -469,12 +543,28 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
         n++;
       } catch (f) {
         if (f instanceof ApiFehler && f.status === 404) continue; // inzwischen gelöscht oder schon ersetzt
+        if (f instanceof K.KryptoFehler) {
+          // Inhalt passt nicht zum Kopf (A1: verändert) – nicht ersetzen, im Log melden.
+          log.error(`Tresor-Dienst: Anhang ${a.id} in «${t.adGruppe}»: Inhalt passt nicht zum Kopf (${f.message}) – nicht neu verschlüsselt`);
+          offen++;
+          continue;
+        }
+        if (f instanceof ApiFehler) {
+          log.error(`Tresor-Dienst: Anhang ${a.id} in «${t.adGruppe}» nicht ersetzt (${f.message})`);
+          offen++;
+          continue;
+        }
         throw f;
       } finally {
         k.schluessel.fill(0);
       }
     }
     if (n) log.log(`Tresor-Dienst: ${n} Anhänge in «${t.adGruppe}» neu verschlüsselt`);
+    const g = ablage.tresore[t.id];
+    if (g?.ersetzen && !offen) {
+      g.ersetzen = false;
+      ctx.ablageGeaendert = true;
+    }
     return n;
   }
 
@@ -488,23 +578,106 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
     }
     let s = schl.get(t.id);
     if (!t.eingerichtet) {
+      if (ablage.tresore[t.id]) {
+        // D2: Den Tresor gibt es schon (gemerkt) – der Server tut, als wäre er neu.
+        log.error(`Tresor-Dienst: ALARM – Server meldet «${t.adGruppe}» als nicht eingerichtet, der Dienst hat dort schon Version ${ablage.tresore[t.id].version} – nichts getan`);
+        e.ohneZugang.push(t.adGruppe);
+        return;
+      }
       s = await einrichten(t);
+      ablage.tresore[t.id] = { version: 1, fp: fingerabdruck(t.id, 1, s.schluessel), konten: {}, ersetzen: false };
+      ctx.ablageGeaendert = true;
       e.eingerichtet++;
     }
     if (!s) {
       e.ohneZugang.push(t.adGruppe);
       return;
     }
-    if (s.fremd) {
-      s = await schluesselWechseln(t, s, ctx);
-      if (!s) return;
-      e.gewechselt++;
-      t.wechselNoetig = false;
-      t.schluesselVersion = s.version;
-    }
-    const mitglied = new Map(t.mitglieder.map((m) => [m.kontoId, m]));
     const soll = ctx.konten.filter((k) => { const b = ctx.nachUid.get(k.sub); return b?.aktiv && b.gruppen.has(gruppe); });
+    const sollIds = new Set(soll.map((k) => k.id));
+    const g = ablage.tresore[t.id];
+    if (!g.konten) {
+      // Ablage von vor der dritten Prüfung: einmal aus der Mitgliederliste des Servers
+      // übernehmen (nur Konten aus der Freigabeliste mit genau diesem Schlüssel).
+      g.konten = {};
+      for (const m of t.mitglieder.filter((x) => x.status === 'aktiv' && x.kontoId !== kontoId)) {
+        const k = ctx.konten.find((x) => x.id === m.kontoId);
+        const p = k && ablage.freigegeben[k.sub];
+        if (p && gleicherPin(p, oeffentlichAus(k))) g.konten[k.id] = k.sub;
+      }
+      ctx.ablageGeaendert = true;
+      log.warn(`Tresor-Dienst: «${t.adGruppe}»: gemerkte Konten einmalig aus der Mitgliederliste übernommen (${Object.keys(g.konten).length})`);
+    }
+    const wechseln = async (mitEntfernten) => {
+      try {
+        const neu = await schluesselWechseln(t, s, ctx, { sollIds: ctx.vertrauen ? sollIds : null, mitEntfernten });
+        if (neu) {
+          e.gewechselt++;
+          t.wechselNoetig = false;
+          t.schluesselVersion = neu.version;
+          s = neu;
+        }
+        return neu;
+      } catch (f) {
+        log.error(`Tresor-Dienst: Schlüsselwechsel von «${t.adGruppe}» gescheitert: ${f.message}`);
+        return null;
+      }
+    };
+    if (s.fremd && !(await wechseln(false))) return;
 
+    // Entfernen (D1): wer laut Server Mitglied ist und nicht in der AD-Gruppe, und jedes
+    // Konto, dem der Dienst Zugang gab und das nicht mehr in der AD-Gruppe ist – auch
+    // wenn der Server es nicht (mehr) als Mitglied führt.
+    let entfernt = 0;
+    let ausgetreten = [];
+    if (ctx.vertrauen) {
+      const gelistet = new Set(t.mitglieder.map((m) => m.kontoId));
+      const weg = new Set();
+      for (const m of t.mitglieder) {
+        if (m.kontoId === kontoId || m.quelle === 'dienst' || sollIds.has(m.kontoId)) continue;
+        const k = ctx.konten.find((x) => x.id === m.kontoId);
+        const b = k && ctx.nachUid.get(k.sub);
+        await api.del(`/dienst/tresore/${t.id}/mitglieder/${m.kontoId}`, { grund: b?.aktiv ? 'ad_gruppe' : 'ad_konto' });
+        weg.add(m.kontoId);
+        e.entfernt++;
+        // Nur wer den Schlüssel hatte, verlangt einen Wechsel (wartende kannten ihn nie).
+        if (m.status === 'aktiv') entfernt++;
+      }
+      ausgetreten = Object.keys(g.konten).filter((id) => !sollIds.has(id));
+      for (const id of ausgetreten) {
+        if (weg.has(id)) continue;
+        if (!gelistet.has(id)) {
+          log.error(`Tresor-Dienst: ALARM – Konto ${id} hatte Zugang zu «${t.adGruppe}» und ist nicht mehr in der AD-Gruppe; `
+            + 'der Server führt es nicht mehr als Mitglied – der Schlüssel wird trotzdem gewechselt.');
+        }
+        const k = ctx.konten.find((x) => x.id === id);
+        const b = k && ctx.nachUid.get(k.sub);
+        try {
+          await api.del(`/dienst/tresore/${t.id}/mitglieder/${id}`, { grund: b?.aktiv ? 'ad_gruppe' : 'ad_konto' });
+        } catch (f) {
+          if (!(f instanceof ApiFehler && f.status === 404)) throw f;
+        }
+        entfernt++;
+        if (!gelistet.has(id)) e.entfernt++;
+      }
+    }
+    if (entfernt || t.wechselNoetig) await wechseln(true);
+    // Wechsel nötig, aber nicht gelungen: niemandem mehr den alten Schlüssel geben, den ein
+    // Ausgetretener kennt (beim nächsten Lauf neu versuchen).
+    const offen = ctx.vertrauen && Object.keys(ablage.tresore[t.id].konten).some((id) => !sollIds.has(id));
+    if (offen) {
+      log.error(`Tresor-Dienst: «${t.adGruppe}»: Schlüsselwechsel nach Austritt offen – keine neuen Zugänge`);
+      e.wechselOffen.push(t.adGruppe);
+    } else {
+      await freigeben(t, s, soll, ctx, e);
+    }
+    // Nach dem Entfernen: Anhänge mit neuem Dateischlüssel (auch eine unterbrochene Runde fortsetzen).
+    if (s && !s.fremd && (t.anhaengeNeuVerschluesseln > 0 || ablage.tresore[t.id].ersetzen)) e.neuVerschluesselt += await anhaengeNeuVerschluesseln(t, s, ctx);
+  }
+
+  /** AD-Mitglieder mit Konto freigeben (oder eine Bestätigung anfragen). */
+  async function freigeben(t, s, soll, ctx, e) {
+    const mitglied = new Map(t.mitglieder.map((m) => [m.kontoId, m]));
     for (const k of soll) {
       const m = mitglied.get(k.id);
       if (m?.status === 'aktiv') continue;
@@ -526,8 +699,9 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
         // Noch keine Anfrage, abgelehnt (widerrufen) oder ungültig bestätigt: (neu) anfragen.
         const { b, warum, grund } = nein;
         // Offene, selbst gestellte Anfrage abwarten; sonst (neu) anfragen – das setzt auch eine
-        // ungültige (z. B. vom Server gefälschte) Bestätigung zurück.
-        if (!b || b.widerrufen || warum !== 'keine' || !selbstAngefragt(k, o)) await anfragen(k, o, grund, Boolean(b), ctx);
+        // ungültige (z. B. vom Server gefälschte) Bestätigung zurück. Ohne verankerten Admin
+        // fragt der Dienst nicht an (es gäbe niemanden, dessen Bestätigung zählt).
+        if (!ctx.ohneAnker && (!b || b.widerrufen || warum !== 'keine' || !selbstAngefragt(k, o))) await anfragen(k, o, grund, Boolean(b), ctx);
         if (!m) await api.post(`/dienst/tresore/${t.id}/mitglieder`, { kontoId: k.id, grund });
         if (b && warum !== 'keine') log.warn(`Tresor-Dienst: Bestätigung für ${k.name} (${k.id}) nicht gültig: ${warum}`);
         e.wartet.push(k.name);
@@ -539,37 +713,16 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
         kontoId: k.id, grund, zugang: { versiegelt: b64(z.versiegelt), signatur: b64(z.signatur), bindung: b64(z.bindung) },
       });
       ablage.freigegeben[k.sub] = pin(o);
+      ablage.tresore[t.id].konten[k.id] = k.sub;
       delete ablage.anfragen[k.id];
       ctx.ablageGeaendert = true;
       e.freigegeben++;
     }
-
-    let entfernt = 0;
-    if (ctx.vertrauen) {
-      const sollIds = new Set(soll.map((k) => k.id));
-      for (const m of t.mitglieder) {
-        if (m.kontoId === kontoId || m.quelle === 'dienst' || sollIds.has(m.kontoId)) continue;
-        const k = ctx.konten.find((x) => x.id === m.kontoId);
-        const b = k && ctx.nachUid.get(k.sub);
-        await api.del(`/dienst/tresore/${t.id}/mitglieder/${m.kontoId}`, { grund: b?.aktiv ? 'ad_gruppe' : 'ad_konto' });
-        entfernt++;
-        e.entfernt++;
-      }
-    }
-    if ((entfernt || t.wechselNoetig) && s) {
-      const neu = await schluesselWechseln(t, s, ctx);
-      if (neu) {
-        e.gewechselt++;
-        s = neu;
-      }
-    }
-    // Nach dem Entfernen: Anhänge mit neuem Dateischlüssel (auch eine unterbrochene Runde fortsetzen).
-    if (s && !s.fremd && (t.anhaengeNeuVerschluesseln > 0 || entfernt)) e.neuVerschluesselt += await anhaengeNeuVerschluesseln(t, s);
   }
 
   /** Ein ganzer Lauf. */
   async function lauf() {
-    const e = { tresore: 0, eingerichtet: 0, freigegeben: 0, entfernt: 0, gewechselt: 0, neuVerschluesselt: 0, wartet: [], uebersprungen: [], ohneZugang: [], status: '' };
+    const e = { tresore: 0, eingerichtet: 0, freigegeben: 0, entfernt: 0, gewechselt: 0, neuVerschluesselt: 0, wartet: [], uebersprungen: [], ohneZugang: [], wechselOffen: [], rollback: [], status: '' };
     // Ablage-Alarm (N5): nichts tun, bis am Dienst «ablage-annehmen» lief.
     if (!(await ablageLaden())) {
       e.status = 'ablage_alarm';
@@ -591,7 +744,7 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
     const nachUid = new Map(ak.benutzer.map((b) => [b.uid, b]));
     const fehlen = stand.konten.filter((k) => !nachUid.has(k.sub)).length;
     const ctx = {
-      ak, nachUid, konten: stand.konten, bestaetigungen: stand.bestaetigungen, ablageGeaendert: false, gemeldet,
+      ak, nachUid, konten: stand.konten, bestaetigungen: stand.bestaetigungen, ablageGeaendert: false, gemeldet, rollback: e.rollback,
       // Fehlt mehr als die Hälfte der Konten in authentik (falscher sub-Modus?), niemanden entfernen.
       vertrauen: !(stand.konten.length >= 3 && fehlen * 2 > stand.konten.length),
     };
@@ -605,6 +758,7 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
     if (!ctx.vertrauen) log.error(`Tresor-Dienst: ${fehlen} von ${stand.konten.length} Konten fehlen in authentik – nichts entfernt`);
 
     await adminsVerankern(stand, ctx);
+    if (ctx.ohneAnker) e.ohneAnker = true;
     if (ichAdmin && ctx.dienstAdminKandidat === ichAdmin.id && adminVerankert(ichAdmin)) ctx.dienstAdmin = ichAdmin.id;
 
     const schl = await meineSchluessel(ctx);
@@ -650,13 +804,20 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
     }
     const altGut = alt && alt.dienstKonto === kontoId && Array.isArray(alt.admins)
       && K.adminListePruefen(ich.sign, roh(alt), B(alt.signatur || ''));
-    if (altGut && listeText(alt.admins) === listeText(admins)) {
+    // Höchste selbst signierte Version merkt der Dienst in der Ablage (dritte Prüfung): Ein
+    // Server, der eine ältere Liste einspielt, bringt ihn nicht dazu, eine Version zu
+    // signieren, die eine App schon höher gesehen hat.
+    const hoechste = ablage.adminListeVersion || 0;
+    if (altGut && alt.version >= hoechste && listeText(alt.admins) === listeText(admins)) {
       adminListeFehler = false;
       return false;
     }
-    const liste = { dienstKonto: kontoId, version: (Number.isInteger(alt?.version) ? alt.version : 0) + 1, zeit: new Date().toISOString(), admins };
+    const version = Math.max(Number.isInteger(alt?.version) ? alt.version : 0, hoechste) + 1;
+    const liste = { dienstKonto: kontoId, version, zeit: new Date().toISOString(), admins };
     const signatur = K.adminListeSignieren(konto, roh(liste));
     await api.put('/dienst/admin-liste', { ...liste, signatur: b64(signatur) });
+    ablage.adminListeVersion = version;
+    await ablageSpeichern();
     adminListeFehler = false;
     log.log(`Tresor-Dienst: Admin-Liste veröffentlicht (Version ${liste.version}, ${admins.length} Admins)`);
     return true;

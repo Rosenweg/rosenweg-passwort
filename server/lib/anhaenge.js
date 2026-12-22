@@ -97,12 +97,12 @@ async function wechselSchreiben(db, tresorId, liste, neuVersion) {
 }
 
 /**
- * Nach dem Entfernen von Mitgliedern (im Schlüsselwechsel): Anhänge, die es
- * bis [bis] gab, kannte ein Entfernter samt Dateischlüssel. Markieren, damit
- * die App anbietet, sie neu zu verschlüsseln. Liefert die Zahl.
+ * Nach dem Entfernen von Mitgliedern (im Schlüsselwechsel, vor wechselSchreiben): alle
+ * Anhänge mit einer älteren Schlüsselversion als [neu] kannte ein Entfernter samt
+ * Dateischlüssel. Markieren, damit sie neu verschlüsselt werden. Liefert die Zahl.
  */
-async function nachEntfernenMarkieren(db, tresorId, bis) {
-  const r = await db.query('UPDATE anhang SET neu_verschluesseln = true WHERE tresor_id = $1 AND erstellt <= $2', [tresorId, bis]);
+async function nachEntfernenMarkieren(db, tresorId, neu) {
+  const r = await db.query('UPDATE anhang SET neu_verschluesseln = true WHERE tresor_id = $1 AND schluessel_version < $2', [tresorId, neu]);
   return r.rowCount;
 }
 
@@ -195,7 +195,7 @@ function einbinden(api, h) {
       if (e.geloescht) return antwort(409, { fehler: 'geloescht' });
       const { belegt, amEintrag } = await stand(db, m.tresorId, eintragId);
       if (amEintrag >= JE_EINTRAG) return antwort(409, { fehler: 'zu_viele', max: JE_EINTRAG });
-      if (belegt + inhalt.length > quote) return antwort(413, { fehler: 'quote', ...grenzen(belegt) });
+      if (belegt + kopf.length + inhalt.length > quote) return antwort(413, { fehler: 'quote', ...grenzen(belegt) });
       const r = await db.query(
         `INSERT INTO anhang (id, eintrag_id, tresor_id, kopf, schluessel_version, inhalt, erstellt_von)
          VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (id) DO NOTHING
@@ -204,7 +204,7 @@ function einbinden(api, h) {
       if (!r.rowCount) return antwort(409, { fehler: 'id_vergeben' });
       await eintragAnstossen(db, eintragId);
       await protokoll(db, m.konto.id, 'anhang_angelegt', { tresor: m.tresorId, eintrag: eintragId }, { anhang: id, groesse: inhalt.length });
-      return antwort(201, { ...anhangJson(r.rows[0], b64), ...grenzen(belegt + inhalt.length) });
+      return antwort(201, { ...anhangJson(r.rows[0], b64), ...grenzen(belegt + kopf.length + inhalt.length) });
     });
     if (a) res.status(a.status).json(a.body);
   }));
@@ -275,10 +275,15 @@ function einbinden(api, h) {
       if (!m) return null;
       if (sv !== m.schluesselVersion) return antwort(409, { fehler: 'schluessel_veraltet', schluesselVersion: m.schluesselVersion });
       await db.query("SELECT pg_advisory_xact_lock(hashtext('anhang:' || $1))", [m.tresorId]);
-      const { rows: [x] } = await db.query('SELECT eintrag_id, groesse, geloescht, geloescht_von FROM anhang WHERE id = $1 AND tresor_id = $2 FOR UPDATE', [altId, m.tresorId]);
+      const { rows: [x] } = await db.query(
+        'SELECT eintrag_id, groesse, geloescht, geloescht_von, neu_verschluesseln FROM anhang WHERE id = $1 AND tresor_id = $2 FOR UPDATE', [altId, m.tresorId]);
       if (!x) return antwort(404, { fehler: 'unbekannt' });
+      // Ersetzen nur, was ein Schlüsselwechsel mit Entfernten markiert hat (sonst wäre es ein
+      // Weg, Anhänge an der Versionsprüfung des Eintrags vorbei auszutauschen).
+      if (!x.neu_verschluesseln) return antwort(409, { fehler: 'nicht_markiert' });
       const { belegt } = await stand(db, m.tresorId, x.eintrag_id);
-      if (belegt - x.groesse + inhalt.length > quote) return antwort(413, { fehler: 'quote', ...grenzen(belegt) });
+      const neuGroesse = kopf.length + inhalt.length;
+      if (belegt - x.groesse + neuGroesse > quote) return antwort(413, { fehler: 'quote', ...grenzen(belegt) });
       const r = await db.query(
         `INSERT INTO anhang (id, eintrag_id, tresor_id, kopf, schluessel_version, inhalt, erstellt_von, geloescht, geloescht_von)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (id) DO NOTHING
@@ -288,7 +293,7 @@ function einbinden(api, h) {
       await db.query('DELETE FROM anhang WHERE id = $1', [altId]);
       await eintragAnstossen(db, x.eintrag_id);
       await protokoll(db, m.konto.id, 'anhang_neu_verschluesselt', { tresor: m.tresorId, eintrag: x.eintrag_id }, { anhang: id, alt: altId });
-      return antwort(201, { ...anhangJson(r.rows[0], b64), ...grenzen(belegt - x.groesse + inhalt.length) });
+      return antwort(201, { ...anhangJson(r.rows[0], b64), ...grenzen(belegt - x.groesse + neuGroesse) });
     });
     if (a) res.status(a.status).json(a.body);
   }));

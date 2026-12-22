@@ -56,10 +56,20 @@ enum AdminPruefStand {
 
   /// Tresor gesperrt: eigener Schlüssel nicht zur Hand.
   gesperrt,
+
+  /// Gültig signiert, aber älter als eine Liste, die dieses Gerät schon gesehen hat
+  /// (dritte Prüfung: der Server spielt einen alten Stand ein).
+  veraltet,
 }
 
 class AdminPruefung {
-  const AdminPruefung(this.stand, {this.admins = const [], this.version, this.zeit});
+  const AdminPruefung(this.stand, {this.admins = const [], this.version, this.zeit, this.hoechste, this.signatur});
+
+  /// Höchste auf diesem Gerät gesehene Version (nur bei [AdminPruefStand.veraltet]).
+  final int? hoechste;
+
+  /// Signatur der Liste (Base64), um gleiche Versionen mit anderem Inhalt zu erkennen.
+  final String? signatur;
 
   final AdminPruefStand stand;
 
@@ -84,7 +94,13 @@ class AdminPruefung {
     AdminPruefStand.dienst =>
       'Beim Server ist kein oder ein anderer als der in die App eingebaute Tresor-Dienst – bitte der Technik melden.',
     AdminPruefStand.gesperrt => 'Zum Prüfen deines Admin-Schlüssels den Tresor entsperren.',
+    AdminPruefStand.veraltet =>
+      'Veraltete Liste: Der Server zeigt eine ältere Liste der Admin-Schlüssel (Version ${version ?? '?'}), '
+          'als dieses Gerät schon gesehen hat${hoechste == null ? '' : ' (Version $hoechste)'}. Bitte der Technik melden.',
   };
+
+  /// Dieselbe Prüfung als «veraltet» (höchste auf diesem Gerät gesehene Version [hoechste]).
+  AdminPruefung veraltetGegen(int hoechste) => AdminPruefung(AdminPruefStand.veraltet, admins: admins, version: version, zeit: zeit, hoechste: hoechste, signatur: signatur);
 }
 
 /// Text, den der Dienst signiert. Wirft [FormatFehler] bei ungültigen Feldern.
@@ -177,7 +193,7 @@ AdminPruefung adminListePruefen(
   }
   final version = liste['version'] as int;
   final zeit = liste['zeit'] as String;
-  AdminPruefung mit(AdminPruefStand s) => AdminPruefung(s, admins: admins, version: version, zeit: zeit);
+  AdminPruefung mit(AdminPruefStand s) => AdminPruefung(s, admins: admins, version: version, zeit: zeit, signatur: liste['signatur'] as String?);
 
   if (meine == null || meinKonto == null) return mit(AdminPruefStand.gesperrt);
   final eigen = admins.where((a) => a.kontoId == meinKonto).firstOrNull;

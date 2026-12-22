@@ -899,6 +899,46 @@ verankert ist (`docs/krypto.md`, «Admin-Liste»). Ersetzt das Ablesen von Prüf
 **Zurückrollen:** Server und Dienst können zurück (die Tabelle stört den alten Code nicht). Die
 App 0.7.2 zeigt mit einem alten Server oder Dienst rot «noch keine Liste»; sonst läuft sie normal.
 
+## 20. Dritte Prüfung 12/2026 (App 0.7.3, Migration 011)
+
+Fixes der dritten Prüfung (`docs/sicherheit.md`, «Dritte Prüfung 12/2026»). Reihenfolge:
+**Server und Tresor-Dienst zusammen (gleiches Image) → App 0.7.3 bald danach.**
+
+1. **Dump ziehen** (neue Migration). **Server** wie unter «Update» ausrollen. Migration
+   `011_sicherheit_3.sql`: Die Spalte `anhang.groesse` zählt jetzt Kopf + Inhalt (Quote; die
+   Belegung je Tresor steigt um höchstens 4 KiB je Anhang). Neu: `GET /tresore/<id>/verlauf`.
+   Geändert: Schlüsselwechsel verlangt die umgeschlüsselten früheren Fassungen (`verlauf`),
+   freiwillig nur mit *Verwalten*; Ersetzen von Anhängen nur, wenn markiert.
+2. **Tresor-Dienst** (CT 153) gleich danach mit demselben Image neu starten. Erster Lauf: je
+   verwaltetem Tresor einmal «gemerkte Konten einmalig aus der Mitgliederliste übernommen (n)» im
+   Log – das ist der Übergang; danach entscheidet der Dienst selbst. Der Dienst auf CT 153 hat
+   schon verankerte Admins (`node tresor-dienst.js admins`); ein Dienst **ohne** Anker gibt ab
+   jetzt keine Zugänge mehr, bis `admin-verankern` lief (Log: «Kein Admin-Schlüssel verankert»).
+   Ein Dienst der alten Version scheitert mit dem neuen Server an jedem Schlüsselwechsel, sobald
+   ein verwalteter Tresor frühere Fassungen hat – darum zusammen ausrollen.
+3. **App 0.7.3** verteilen (Android, Computer). Apps bis 0.7.2 können am neuen Server keinen
+   Schlüsselwechsel mehr machen, sobald es frühere Fassungen gibt (Meldung «zu viele
+   gleichzeitige Änderungen»); Lesen und Schreiben gehen weiter. Nach dem Update erledigt die
+   App offene Wechsel beim nächsten Entsperren.
+4. **Im Log des Dienstes beobachten** (`docker compose logs tresor-dienst | grep ALARM`):
+   - «Server meldet … als aktiv, laut authentik nicht in der Gruppe» oder «Server führt es nicht
+     mehr als Mitglied»: Der Server weicht von authentik ab – prüfen.
+   - «Zugang … mit älterer Version» / «anderem Schlüssel als gemerkt»: Der Server spielt einen
+     alten Stand ein (Dump/Backup zurückgespielt?) – Dienst gibt in diesem Tresor nichts mehr.
+   - «Schlüsselwechsel nach Austritt offen – keine neuen Zugänge»: Wechsel scheitert; Grund in
+     der Zeile davor.
+5. **Admins:** Seite Tresor-Dienst zeigt rot «Veraltete Liste», wenn der Server eine ältere
+   Admin-Liste liefert als das Gerät schon gesehen hat → melden.
+6. **App-Anmeldung:** Issuer `https://authentik.rosenweg4303.ch/application/o/passwort/` und
+   Client `passwort` stehen jetzt fest in den Apps (Web weiter vom Server). Ändert sich das in
+   authentik, braucht es eine neue App-Version (oder `--dart-define=OIDC_ISSUER=…`).
+
+**Zurückrollen:** Der alte Server läuft mit der Migration 011 weiter (die Spalte heisst gleich).
+Ein alter Dienst liest die neue Ablage (unbekannte Felder bleiben unbeachtet, gehen aber beim
+Speichern verloren – danach übernimmt der neue Dienst die gemerkten Konten wieder einmal aus der
+Mitgliederliste). Anhänge mit Kopf v2 öffnen Apps bis 0.7.2 normal (sie ignorieren die neuen
+Felder, prüfen den Hash aber nicht).
+
 ## Update / Zurückrollen
 
 ```bash

@@ -649,7 +649,22 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
     });
   }));
 
-  /** Papierkorb hinein/heraus; ebenfalls mit Versionsprüfung. */
+  // Alle früheren Fassungen eines Tresors (für den Schlüsselwechsel: umschlüsseln statt löschen).
+  api.get('/tresore/:tresor/verlauf', asynchron(async (req, res) => {
+    const m = await mitglied(req, res);
+    if (!m) return;
+    const { rows } = await pool.query(
+      'SELECT eintrag_id, version, umschlag, schluessel_version FROM eintrag_verlauf WHERE tresor_id = $1 ORDER BY eintrag_id, version', [m.tresorId]);
+    res.json({
+      fassungen: rows.map((v) => ({ eintragId: v.eintrag_id, version: v.version, umschlag: b64(v.umschlag), schluesselVersion: v.schluessel_version })),
+    });
+  }));
+
+  /**
+   * Papierkorb hinein/heraus; ebenfalls mit Versionsprüfung. Der Inhalt bleibt, also
+   * auch sein Autor (geaendert_von/geaendert_ueber, V1): Wer nur löscht und zurückholt,
+   * wird nicht zum Schreiber der Fassung (sonst fiele sie aus «jüngste je Schreiber»).
+   */
   function papierkorb(geloescht) {
     return asynchron(async (req, res) => {
       const id = P.uuid(req.params.id, 'id');
@@ -661,9 +676,9 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
         if (!alt) return { status: 404, body: { fehler: 'unbekannt' } };
         if (alt.version !== basis) return { status: 409, body: { fehler: 'konflikt', aktuell: eintragJson(alt) } };
         const { rows: [neu] } = await db.query(
-          `UPDATE eintrag SET geloescht=${geloescht ? 'now()' : 'NULL'}, version=version+1, aenderung=nextval('aenderung_seq'),
-                  geaendert=now(), geaendert_von=$3, geaendert_ueber=$4 WHERE id=$1 AND tresor_id=$2 RETURNING *`,
-          [id, m.tresorId, m.konto.id, schreiber(req)],
+          `UPDATE eintrag SET geloescht=${geloescht ? 'now()' : 'NULL'}, version=version+1, aenderung=nextval('aenderung_seq')
+            WHERE id=$1 AND tresor_id=$2 RETURNING *`,
+          [id, m.tresorId],
         );
         await protokoll(db, m.konto.id, geloescht ? 'eintrag_geloescht' : 'eintrag_wiederhergestellt', { tresor: m.tresorId, eintrag: id });
         return { status: 200, body: eintragJson(neu) };

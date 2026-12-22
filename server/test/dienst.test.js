@@ -155,11 +155,18 @@ test('Verwalteter Tresor: Bestätigen, automatische Freigabe, Rechte, Austritt m
   r = await bestaetigen(admin, dId);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal((await bestaetigen(admin, dId)).body.fehler, 'schon_bestaetigt');
+  // Ohne verankerten Admin (dritte Prüfung, N4): kein Vertrauen beim ersten Mal, erst «admin-verankern».
+  e = await d.lauf();
+  assert.equal(e.ohneAnker, true);
+  assert.equal(d.ablage().admins['v-admin'], undefined, 'bestätigender Admin nicht still verankert');
+  const { rows: [{ n: anfragen }] } = await u.pool.query("SELECT count(*)::int AS n FROM bestaetigung WHERE zweck = 'konto' AND konto_id = ANY($1::uuid[])", [[anna.id, bert.id]]);
+  assert.equal(anfragen, 0, 'ohne Anker fragt der Dienst nicht an');
+  assert.deepEqual(await d.adminManuellVerankern(admin.id, async (x) => x.pruefcode === KR.pruefcode(B(admin.c.einrichtung.boxPublic), B(admin.c.einrichtung.signPublic))), { verankert: true });
 
   // Lauf: einrichten; AD-Mitglieder mit Konto warten auf die Bestätigung ihres Schlüssels (H2)
   e = await d.lauf();
   assert.equal(e.status, 'bestaetigt');
-  assert.equal(e.eingerichtet, 1);
+  assert.equal(e.eingerichtet, 0, 'schon im Lauf ohne Anker eingerichtet');
   assert.equal(e.freigegeben, 0);
   assert.deepEqual(e.wartet.sort(), ['Person v-anna', 'Person v-bert']);
   assert.equal((await tresorVon(anna, tId)).wartetAuf, 'admin');
@@ -309,6 +316,7 @@ test('Widerruf und neuer Dienstschlüssel: Mitglieder schalten den neuen Dienst 
   assert.ok(rows.every((x) => x.konto_id === neu && x.status === 'ausstehend'));
   assert.equal((await d.lauf()).status, 'wartet');
   assert.equal((await bestaetigen(admin, neu)).status, 200);
+  await d.adminManuellVerankern(admin.id, async () => true);
 
   // Neuer Tresor: der neue Dienst richtet ein; eva wartet auf die Bestätigung
   let e = await d.lauf();
@@ -427,6 +435,7 @@ test('Signale wecken den Dienst: neue Konten, verwaltete Tresore, Bestätigungen
 async function frischerDienst(admin, gruppe) {
   const { d, kontoId: dId } = await dienstEinrichten();
   assert.equal((await bestaetigen(admin, dId)).status, 200);
+  await d.adminManuellVerankern(admin.id, async () => true);
   const tId = uuid();
   assert.equal((await admin.api.post('/tresore', { id: tId, art: 'verwaltet', adGruppe: gruppe })).status, 201);
   return { d, dId, tId };
