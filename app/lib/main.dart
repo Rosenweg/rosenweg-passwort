@@ -20,11 +20,13 @@ import 'dienste/desktop_umgebung.dart';
 import 'dienste/geraet_kanal.dart';
 import 'dienste/geteilt.dart';
 import 'dienste/passkey.dart';
+import 'dienste/passkey_anbieter.dart';
 import 'dienste/push.dart';
 import 'dienste/signale.dart';
 import 'dienste/tresor_dienst.dart';
 import 'seiten/autofill_seite.dart';
 import 'seiten/einstellungen.dart';
+import 'seiten/passkey_seite.dart';
 
 /// Server: im Browser die eigene Adresse; in der App passwort.rosenweg4303.ch
 /// (zum Entwickeln --dart-define=PASSWORT_SERVER=…).
@@ -132,5 +134,20 @@ Future<void> autofillMain() async {
     runApp(AutofillApp(ablauf: AutofillAblauf(dienst: dienst, bruecke: bruecke)));
   } catch (e) {
     runApp(AutofillFehlerApp(fehler: e, schliessen: bruecke.schliessen));
+  }
+}
+
+/// Einstieg für Passkeys (Android 14+, PasskeyActivity): eigene Flutter-Instanz wie beim
+/// Ausfüllen – entsperren, Passkey wählen bzw. neuen Passkey in einem Eintrag speichern.
+@pragma('vm:entry-point')
+Future<void> passkeyMain() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final bruecke = PasskeyKanalBruecke();
+  try {
+    final kanal = await GeraetKanal.laden();
+    final dienst = await _dienstBauen(kanal, nurAutofill: true);
+    runApp(PasskeyApp(ablauf: PasskeyAblauf(dienst: dienst, bruecke: bruecke)));
+  } catch (e) {
+    runApp(PasskeyFehlerApp(fehler: e, schliessen: bruecke.schliessen));
   }
 }

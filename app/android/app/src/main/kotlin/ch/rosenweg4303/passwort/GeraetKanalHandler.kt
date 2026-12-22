@@ -2,6 +2,7 @@
 package ch.rosenweg4303.passwort
 
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -9,7 +10,9 @@ import android.os.Build
 import android.provider.Settings
 import android.view.WindowManager
 import android.view.autofill.AutofillManager
+import androidx.credentials.CredentialManager
 import androidx.fragment.app.FragmentActivity
+import ch.rosenweg4303.passwort.passkey.PasskeyAnbieter
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
@@ -105,6 +108,35 @@ class GeraetKanalHandler(
             "autofillAusschalten" -> {
                 activity.getSystemService(AutofillManager::class.java)?.disableAutofillServices()
                 result.success(null)
+            }
+            // Passkeys (Etappe 4c): Anbieter fuer Credential Manager, erst ab Android 14
+            "passkeyStatus" -> {
+                val aktiv = Build.VERSION.SDK_INT >= 34 && try {
+                    activity.getSystemService(android.credentials.CredentialManager::class.java)
+                        ?.isEnabledCredentialProviderService(ComponentName(activity, PasskeyAnbieter::class.java)) == true
+                } catch (_: Exception) {
+                    false
+                }
+                result.success(mapOf("unterstuetzt" to (Build.VERSION.SDK_INT >= 34), "aktiv" to aktiv))
+            }
+            "passkeyEinrichten" -> {
+                // Systemeinstellung «Passwoerter, Passkeys und Konten» mit Rosenweg Passwort
+                val ok = Build.VERSION.SDK_INT >= 34 && try {
+                    activity.startActivity(Intent(Settings.ACTION_CREDENTIAL_PROVIDER, Uri.parse("package:${activity.packageName}")))
+                    true
+                } catch (_: ActivityNotFoundException) {
+                    try {
+                        // Rueckfall: die Einstellung, die Credential Manager selbst kennt
+                        val opt = android.app.ActivityOptions.makeBasic()
+                        @Suppress("DEPRECATION")
+                        opt.setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                        CredentialManager.create(activity).createSettingsPendingIntent().send(activity, 0, null, null, null, null, opt.toBundle())
+                        true
+                    } catch (_: Exception) {
+                        false
+                    }
+                }
+                result.success(ok)
             }
             // Geteilte Rosenweg-Telefone (GeteiltTresor): PIN-Huelle im Keystore, ohne Abfrage
             "geteiltPin" -> result.success(geteilt.pinGesetzt())

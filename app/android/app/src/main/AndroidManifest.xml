@@ -87,6 +87,39 @@
                 android:name="android.autofill"
                 android:resource="@xml/autofill_dienst" />
         </service>
+        <!-- Passkeys (Etappe 4c, Android 14+): Erstellen und Anmelden mit eigener Flutter-Oberflaeche
+             (Einstieg passkeyMain). Nicht exportiert: starten kann sie nur Android ueber die
+             PendingIntents des Anbieters. -->
+        <activity
+            android:name=".passkey.PasskeyActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/LaunchTheme"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize">
+            <meta-data
+              android:name="io.flutter.embedding.android.NormalTheme"
+              android:resource="@style/NormalTheme"
+              />
+        </activity>
+        <!-- Passkey-Anbieter (Credential Manager): nur Android (BIND_CREDENTIAL_PROVIDER_SERVICE) darf
+             ihn binden; vor Android 14 aus (values-v34/passkey.xml). -->
+        <service
+            android:name=".passkey.PasskeyAnbieter"
+            android:enabled="@bool/passkey_anbieter"
+            android:exported="true"
+            android:label="@string/passkey_anbieter_name"
+            android:icon="@mipmap/ic_launcher"
+            android:permission="android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.credentials.CredentialProviderService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.credentials.provider"
+                android:resource="@xml/passkey_anbieter" />
+        </service>
         <!-- Signale im Hintergrund (PasswortZustellung.kt): bei jedem Prozessstart (auch nach
              dem Neustart) die Zustellung einrichten, falls die App sie eingeschaltet hat. -->
         <provider
