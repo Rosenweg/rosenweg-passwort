@@ -5,7 +5,7 @@
 | Liest Datenbank/Backup | nur Umschläge, IDs, Zeiten, ungefähre Grössen (256-Byte-Blöcke) | Zero-Knowledge |
 | Übernimmt authentik-Konto | kann sich anmelden, aber ohne eines der Geräte nichts öffnen und keine Geräte anmelden (Signatur nötig); kann Geräte entfernen und Freigaben anfragen (wird protokolliert) | Passkey/Gerät/Code nötig; zusammen mit einem Gerät mit Konto-Hülle reicht es (siehe unten) |
 | Server tauscht Umschläge oder Schlüssel | wird erkannt: AAD bindet IDs/Version, Tresorzugänge sind signiert, eigene Schlüssel werden gegen die Selbstsignatur und das entschlüsselte Geheimnis geprüft | Client prüft |
-| Server spielt alten Stand ein (Rollback) | Client sieht ältere Fassung eines Eintrags | **nicht verhindert** (bewusst; spätere Etappe: signierter Tresorstand) |
+| Server spielt alten Stand ein (Rollback) | Client sieht ältere Fassung eines Eintrags | **teilweise:** eine ältere Schlüsselversion eines Tresors oder ein anderer Aussteller bei gleicher Version hält den Tresor zu (die App merkt sich je Tresor Aussteller und höchste Version in der verschlüsselten Ablage). Einzelne Einträge auf eine ältere Fassung zurücksetzen kann der Server weiterhin (signierter Tresorstand: spätere Etappe) |
 | Server liefert manipulierten Web-Code | könnte Schlüssel abgreifen | strenge CSP, keine fremden Skripte; die Apps sind davon nicht betroffen (Code aus dem signierten Paket). Web bleibt zweite Wahl |
 | Schadsoftware im Browser/auf dem Gerät | sieht entsperrte Daten | ausserhalb des Modells; automatisches Sperren, Zwischenablage nach 30 s leer |
 | Verliert Wiederherstellungscode und alle Passkeys | persönlicher Tresor verloren; Gruppentresore nach «Konto zurücksetzen» wieder über Freischalten | Erinnerung beim Einrichten, neuer Code in den Einstellungen |
@@ -62,7 +62,12 @@ zusätzlich an der authentik-Anmeldung, ohne die der Server den Umschlag nicht h
 Die authentik-Anmeldung läuft in einem Browser-Tab der App (Custom Tab) mit PKCE; der Rücksprung
 `ch.rosenweg4303.passwort.oidc:/anmeldung` kann von einer anderen App abgefangen werden, die
 dasselbe Schema anmeldet – sie erhielte nur einen Code, den sie ohne den PKCE-Verifier der App
-nicht einlösen kann.
+nicht einlösen kann. Seit App 0.6.1 nimmt die App stattdessen den geprüften App-Link
+`https://passwort.rosenweg4303.ch/app-anmeldung`, sobald der Server ihn meldet
+(`OIDC_APP_RUECKSPRUNG`): Android gibt diese Adresse nur an die App, deren Zertifikat in
+`/.well-known/assetlinks.json` steht (Rosenweg-Zertifikat, öffentlich). Öffnet Android den Link
+nicht direkt, leitet der Server auf das eigene Schema weiter (Rückfall, Schutz wie bisher durch
+PKCE). Die Rückkehr nimmt die App nur mit dem `state` ihrer laufenden Anmeldung an.
 
 ## Ausfüllen in anderen Apps (Autofill, Etappe 3b)
 
@@ -82,7 +87,11 @@ sofort.
   Samsung Internet, Edge, Brave, Vivaldi, DuckDuckGo, Opera, Vanadium …), und nur wenn die
   installierte App mit dem Schlüssel des Herstellers signiert ist (SHA-256 aus der Liste
   privilegierter Browser von Google). Die Domain kommt aus `webDomain` der Felder; Felder aus
-  einem anderen Rahmen (fremdes iframe) als das Passwortfeld bleiben leer.
+  einem anderen Rahmen (fremdes iframe) als das Passwortfeld bleiben leer. Gefüllt werden nur
+  **sichtbare** Felder (samt sichtbaren Vorfahren). Nur eine Seite über **https** (`webScheme`,
+  Android 9+) bekommt die Regeln unten; über http oder mit unbekanntem Schema (Android 8) passen
+  nur Einträge, die genau diese `http://`-Adresse gespeichert haben, und Speichern merkt dann
+  `http://` (T4, Prüfung 12/2026).
 - **App:** zählt der Paketname, belegt durch die Signierzertifikate der installierten App.
 - **Abgelehnt** (kein Vorschlag, kein Speichern): die Passwort-App selbst, Webinhalt in Apps,
   die nicht auf der Liste stehen (auch WebViews in Apps und unbekannte Browser), ein Browser mit
@@ -103,6 +112,8 @@ sofort.
 | Phishing-Seite (`bank.ch.boese.example`, `boesebank.ch`) | nichts vorgeschlagen | nur Adresse oder Unterseite zählt; ähnlich aussehende Namen passen nie. Keine Suche über alle Einträge auf der Auswahlseite |
 | Webseite auf einer fremden Unterseite einer öffentlichen Endung (`boese.github.io`) | nichts von `github.io`-Einträgen | vollständige Public Suffix List (ICANN- und private Endungen, mit Platzhaltern und Ausnahmen), fest eingebaut in `app/lib/dienste/psl_daten.dart`, ohne Netzabfrage zur Laufzeit. Neue Endungen kommen erst mit einer neuen App-Version (`app/tool/psl_aktualisieren.py`) |
 | Seite mit fremdem iframe | Benutzerfeld des fremden Rahmens bleibt leer | Domain des Passwortfelds zählt, Felder anderer Domains fallen weg |
+| Seite mit versteckten Feldern (liest Benutzer/Passwort unbemerkt mit) | nichts | nur sichtbare Felder werden gefüllt |
+| Angreifer im Netz verändert eine http-Seite (oder lenkt von https auf http um) | nichts aus https-Einträgen | ohne https nur genau gespeicherte `http://`-Adressen |
 | Fremde App gibt eine `webDomain` vor (WebView oder gefälschte Ansicht) | nichts | Webseiten nur aus Browsern der Liste mit Hersteller-Signatur |
 | Nachgebauter Browser mit gleichem Paketnamen (ausserhalb des Stores) | nichts | Signatur muss zur Liste passen |
 | Nachgebaute App mit gleichem Paketnamen | nichts, wenn die Signatur beim Speichern gemerkt wurde; bei «nur Paketname» Warnung und Rückfrage | Signatur im Eintrag; Digital Asset Links; Warnhinweis |
@@ -144,6 +155,7 @@ Gerät, nicht gegen Schadsoftware unter demselben Benutzer.
 | Computer offen, App entsperrt | sieht, was offen ist | sperrt nach Untätigkeit und 5 min minimiert (einstellbar, auch sofort) |
 | Schadsoftware unter demselben Benutzer | kann den Schlüsselbund-Eintrag lesen (Windows, Linux; macOS nach Rückfrage) und die entsperrte App beobachten. Auf macOS/Windows hat sie damit `D`, braucht aber noch die authentik-Anmeldung der App (Refresh-Token liegt im selben Eintrag) | ausserhalb des Modells, wie Schadsoftware im Browser. Auf Linux hilft die Konto-Hülle etwas: ohne frische authentik-Anmeldung keine Serverhälfte |
 | Anderes Programm fängt die Rückkehr von authentik ab (Port auf 127.0.0.1) | höchstens den Autorisierungscode – ohne den PKCE-Verifier der App wertlos; der Port ist zufällig, lauscht nur auf 127.0.0.1 und nur für eine Anmeldung | PKCE (S256), `state` |
+| Anderes Programm oder eine Webseite schickt dem Port eine eigene Antwort | nichts: die App nimmt nur eine Anfrage mit dem `state` dieser Anmeldung an; andere bekommen 400, der Port bleibt für die echte Rückkehr offen (auch ein fremdes `error` bricht die Anmeldung nicht ab, T3) | `state` |
 | Zwischenablage (Verlauf, Clipboard-Manager, andere Programme) | kopierte Passwörter, solange sie drin sind | nach 30 s geleert, wenn noch das Kopierte drin ist; Verlaufsprogramme (z. B. Windows Win+V, KDE Klipper) können es trotzdem behalten – dort den Verlauf ausschalten |
 | Bildschirmaufnahme, Bildschirmfreigabe | Windows (ab 10 Version 2004) und macOS: Fenster schwarz, solange der Tresor offen ist (Content Protection). macOS 15 und neuer: manche Aufnahmeprogramme halten sich nicht mehr daran. Linux: keine Möglichkeit | Nicht während einer Freigabe entsperren |
 | Rosenweg-Station, jemand anderes setzt sich an eine offene Sitzung | sieht, was offen ist, und kann die gesperrte App wieder entsperren und Bestätigungen (Tresor-Dienst) abschliessen: An der Station genügt die stille Kerberos-Anmeldung als frische Anmeldung, auch nach dem automatischen Sperren (Entscheid 21.12.2026, Stefan: «SSO-Login soll auch gehen und auch vom Passwortmanager genutzt werden»). Die Station-Sitzung ist mit dem AD-Passwort angemeldet, und ihr Bildschirm sperrt mit der Sitzung; wer an die offene Sitzung kommt, hat damit ohnehin den mitreisenden Schlüsselbund | Bildschirmsperre und Zwangsabmeldung der Station (os-stationen) sind hier die eigentliche Sperre; die App sperrt nach Untätigkeit (schützt vor einem Blick, nicht vor jemandem in der Sitzung). Geht Kerberos nicht, frische Anmeldung im Browser (`prompt=login`) |
@@ -155,14 +167,16 @@ Gerät, nicht gegen Schadsoftware unter demselben Benutzer.
 | Angreifer / Fall | Was er erreicht | Schutz |
 |---|---|---|
 | Server trägt ein eigenes Konto als «ausstehend» ein oder tauscht den Schlüssel einer wartenden Person | würde mitlesen, wenn ein Mitglied blind freischaltet | Freischalten nur nach Vergleich des Prüfcodes (beim ersten Mal); bekannte Schlüssel verschlüsselt in der Ablage; gleiche Konto-ID mit anderem Schlüssel wird nie freigeschaltet |
-| Server schiebt einen selbst erzeugten Tresorschlüssel unter (Zugang mit eigenem Signaturschlüssel) | würde neue Einträge mitlesen | Zugänge sind signiert; fremde Aussteller merkt sich die App beim ersten Mal («gesehen»), ein späterer anderer Schlüssel derselben Konto-ID sperrt den Tresor. **Grenze:** den allerersten Aussteller-Schlüssel prüft die App nicht per Prüfcode (Vertrauen beim ersten Mal); ein untergeschobener Schlüssel fiele aber auf, weil die bestehenden Einträge sich damit nicht öffnen lassen |
+| Server schiebt einen selbst erzeugten Tresorschlüssel unter (Zugang mit eigenem Signaturschlüssel) | würde neue Einträge mitlesen | Zugänge sind signiert. Einen Zugang von einem Aussteller, dessen Schlüssel die App noch nicht kennt, öffnet sie erst nach dem Vergleich des Prüfcodes («wartet auf Prüfung», seit der Prüfung 12/2026). Je Tresor merkt sie sich Aussteller und höchste Schlüsselversion: ein anderer Aussteller bei gleicher Version oder eine ältere Version hält den Tresor zu; ein später anderer Schlüssel derselben Konto-ID ebenso. (Früher stand hier, ein untergeschobener Schlüssel fiele auf, weil sich die Einträge nicht öffnen liessen. Das stimmte nicht: Der Server kann die alten Einträge einfach zurückhalten, und neue Einträge entstehen dann unter seinem Schlüssel.) Bestehende «gesehen»-Aussteller aus früheren Versionen gelten weiter |
 | Entferntes Mitglied (oder AD-Austritt) | hat den alten Tresorschlüssel und kennt, was es gesehen hat | sofort kein Server-Zugriff; danach Schlüsselwechsel (alle Einträge neu, Version + 1) und Liste «diese Passwörter ändern». **Grenze:** Passwörter, die die Person gesehen hat, schützt nur das Ändern beim Dienst selbst |
 | Entferntes Mitglied mit Kopie der Datenbank | könnte Einträge lesen, die bis zum Schlüsselwechsel mit dem alten Schlüssel entstanden | der Wechsel läuft automatisch, sobald ein Mitglied mit Rolle Bearbeiten/Verwalten die App öffnet; bis dahin zeigt der Tresor «Schlüsselwechsel ausstehend» |
-| Übernimmt das authentik-Konto eines Mitglieds | kann sich anmelden, aber ohne Passkey/Code nichts öffnen; kann «Konto zurücksetzen» – dann wartet ein **neuer** Schlüssel auf Freischaltung | wer freischaltet, sieht die Warnung «neuer Schlüssel (Konto zurückgesetzt)» und muss den Prüfcode mit der Person vergleichen; der alte persönliche Tresor bleibt in der Datenbank (nicht gelöscht) |
+| Übernimmt das authentik-Konto eines Mitglieds | kann sich anmelden, aber ohne Passkey/Code nichts öffnen; kann «Konto zurücksetzen» (nur mit frischer authentik-Anmeldung, deren nonce zu genau diesem Vorgang gehört – ein abgegriffenes Zugriffstoken allein genügt nicht) – dann wartet ein **neuer** Schlüssel auf Freischaltung | wer freischaltet, sieht die Warnung «neuer Schlüssel (Konto zurückgesetzt)» und muss den Prüfcode mit der Person vergleichen; der alte persönliche Tresor bleibt in der Datenbank (nicht gelöscht) |
 | Übernimmt ein Admin-Konto (technik/Präsident) | kann Gruppentresore und verwaltete AD-Tresore anlegen, aber keinen bestehenden Tresor öffnen; Bestätigungen für den Tresor-Dienst nur zusätzlich mit seinem Kontoschlüssel (siehe unten) | Admin-Rechte sind Server-Verwaltung; neue AD-Verknüpfungen gibt es nur noch als verwaltete Tresore |
 | authentik-API liefert falsche oder unvollständige Daten | Abgleich könnte Mitglieder entfernen oder als «ausstehend» eintragen | unvollständige Listen brechen ab; fehlende Gruppe → Tresor übersprungen; fehlen die meisten Konten (falscher `sub`-Modus) → nichts entfernt; neu Eingetragene brauchen Freischalten mit Prüfcode |
 | Alle Verwalter weg | Tresor ohne jemanden, der Mitglieder pflegen kann | Server lässt den letzten aktiven Verwalter weder herabstufen noch austreten; App warnt unter zwei Verwaltern. auch der AD-Abgleich lässt den letzten aktiven Verwalter drin (Warnung im Log, Protokolleintrag). **Grenze:** dieser Verwalter behält so Zugriff, auch wenn er in authentik nicht mehr in der Gruppe oder deaktiviert ist – bis ein weiterer Verwalter bestimmt ist und ihn entfernt |
-| Rollback durch den Server | alte Mitgliederliste, alte Ablage oder alte Schlüsselversion | **nicht verhindert** (wie in Etappe 1). Eine zurückgespielte Ablage führt höchstens zu erneuten Prüfcode-Fragen, nicht zu stillem Vertrauen |
+| Server meldet ein eigenes Konto als «aktiv» (oder tauscht den Schlüssel eines aktiven Mitglieds) und verlangt einen Schlüsselwechsel | würde beim Wechsel den neuen Tresorschlüssel bekommen | Beim Wechsel versiegelt die App nur an Mitglieder, deren Schlüssel geprüft ist oder deren bisheriger Zugang nachweislich von einem vertrauten Schlüssel signiert ist (eigener, geprüfter oder bekanntes Mitglied mit Freischalt-Recht). Alle anderen lässt sie aus; sie warten danach auf Freischaltung mit Prüfcode, und die App nennt sie in der Meldung zum Wechsel (K1) |
+| Rollback durch den Server | alte Schlüsselversion, alte Mitgliederliste oder alte Ablage | ältere Schlüsselversion: Tresor bleibt zu (siehe oben). Alte Mitgliederliste oder Ablage: **nicht verhindert**; eine zurückgespielte Ablage führt höchstens zu erneuten Prüfcode-Fragen, nicht zu stillem Vertrauen |
+| Server macht Einträge kaputt oder spielt eine alte Fassung ein | Eintrag lässt sich nicht öffnen bzw. zeigt einen alten Stand | Der Server behält die letzten fünf Fassungen je Eintrag (verschlüsselt wie der Eintrag); die App zeigt sie unter «Frühere Fassungen» und stellt eine davon wieder her, auch bei einem Eintrag, der sich nicht öffnen lässt. Nach einem Schlüsselwechsel ist der Verlauf leer (alte Fassungen gehören zum alten Schlüssel). Ein unlesbarer Tresorname zeigt «Unbekannter Name» statt die App anzuhalten; den Namen des persönlichen Tresors ändert der Server nicht (M1) |
 | Server sieht Metadaten | wer in welchem Tresor ist, Rollen, wer wann freigeschaltet hat, Anzahl und Grösse der Einträge | bewusst (Protokoll, Rechteprüfung); Tresornamen und Inhalte bleiben verschlüsselt |
 
 Rollen setzt der Server durch: Lesen = nur lesen; Bearbeiten = Einträge schreiben, Wartende
@@ -173,8 +187,8 @@ einem eigenen Programm Einträge verschlüsseln; der Server nimmt sie aber nicht
 ## Verwaltete AD-Tresore (Tresor-Dienst)
 
 > **Verwaltete AD-Tresore kann der Tresor-Dienst lesen.** Er hält ihren Schlüssel, damit neue
-> Mitglieder der AD-Gruppe ohne Prüfcode Zugang bekommen und Austritte sofort einen
-> Schlüsselwechsel auslösen. Für diese Tresore gilt also nicht mehr «nur die Mitglieder können
+> Mitglieder der AD-Gruppe ohne Prüfcode unter Mitgliedern Zugang bekommen (nach der Bestätigung
+> ihres Schlüssels durch einen Admin) und Austritte sofort einen Schlüsselwechsel auslösen. Für diese Tresore gilt also nicht mehr «nur die Mitglieder können
 > lesen», sondern «die Mitglieder und der Tresor-Dienst». **Persönliche Tresore und
 > Gruppentresore mit eigener Mitgliederliste bleiben Zero-Knowledge** – der Dienst ist dort nie
 > Mitglied und der Server lässt ihn nicht hinein. Passwörter, die nur bestimmte Personen sehen
@@ -189,7 +203,8 @@ er ist darum so zu schützen wie die Datenbank-Sicherung *zusammen mit* dem Schl
 |---|---|---|
 | Liest den Passwort-Server oder die Datenbank | nichts Neues: auch die Tresore des Dienstes sind nur Umschläge | Kontoschlüssel des Dienstes liegt nur auf seinem LXC; die Kopie beim Server ist mit dem Wiederherstellungscode (Papier) verschlüsselt |
 | Server schiebt einen eigenen «Dienst» unter | würde neue Mitglieder mit einem Schlüssel versorgen, den er kennt | Apps nehmen Zugänge vom Dienst nur an, wenn ein Admin dessen Schlüssel mit seinem Kontoschlüssel signiert hat (Kette Admin → Dienst, `docs/krypto.md`); der Admin vergleicht dabei den Fingerabdruck mit der Ausgabe auf dem Dienst-LXC und meldet sich frisch bei authentik an |
-| Server tauscht den Schlüssel einer Person aus, die der Dienst schon kennt | der Dienst würde dem falschen Schlüssel Zugang geben | Der Dienst merkt sich je Person den Schlüssel, dem er Zugang gab; ein anderer braucht die Bestätigung eines Admins (frische Anmeldung, Fingerabdruck, Signatur). Die Person sieht in der App «wartet auf Bestätigung durch einen Admin» |
+| Server legt ein Konto für ein AD-Mitglied an (das noch keins hat) oder schiebt einem neuen Mitglied einen eigenen Schlüssel unter | der Dienst würde dem falschen Schlüssel Zugang geben | **Kein Zugang ohne Bestätigung (H2, behoben 12/2026):** Der Dienst gibt jedem Konto – auch dem ersten Mitglied eines neuen Tresors – erst Zugang, wenn ein Admin dessen Schlüssel bestätigt hat (Fingerabdruck mit der Person verglichen, frische Anmeldung, Signatur mit dem Kontoschlüssel des Admins). Die Signatur prüft der Dienst selbst (Kette Admin → Kontoschlüssel), nicht die Angabe des Servers; eine gefälschte oder auf ein anderes Konto umgehängte Bestätigung zählt nicht. Ausnahme: der Admin, der den Dienst selbst bestätigt hat (seine Signatur über die Dienstschlüssel zeigt, dass sein Schlüssel echt ist). Ein Konto, das der Dienst schon einer anderen Person (`sub`) zugeordnet hat, bekommt nie Zugang. Admins sehen offene Bestätigungen sofort (Signal, Hinweis in der App) |
+| Server tauscht den Schlüssel einer Person aus, die der Dienst schon kennt | der Dienst würde dem falschen Schlüssel Zugang geben | Der Dienst merkt sich je Person den Schlüssel, dem er Zugang gab; ein anderer braucht die Bestätigung eines Admins (frische Anmeldung, Fingerabdruck, Signatur). Beim Schlüsselwechsel versiegelt er nur an gemerkte Schlüssel (K1). Die Person sieht in der App «wartet auf Bestätigung durch einen Admin» |
 | Server tauscht den Schlüssel eines Admins aus | würde eigene Bestätigungen ausstellen | Dienst und Apps merken sich Admin-Schlüssel beim ersten Sehen; ein anderer Schlüssel derselben Konto-ID gilt nie. Der Dienst nimmt Bestätigungen nur von Admin-Schlüsseln, die er schon **vor** der Anfrage kannte |
 | authentik-Admin setzt das Passwort einer Person zurück, meldet sich als sie an und macht «Konto zurücksetzen» | neuer Schlüssel für eine bekannte Person | kein automatischer Zugang: der Dienst bittet um Bestätigung; diese kann nur ein Admin geben, der nicht die Person selbst ist, mit frischer Anmeldung und Fingerabdruck-Vergleich (persönlich/Telefon). Die Person selbst sieht den Hinweis, sobald sie die App öffnet |
 | Admin-Konto übernommen (authentik und Passkey/Code des Admins) | kann einen falschen Dienst oder falsche Schlüssel bestätigen | nur mit Kontoschlüssel des Admins **und** frischer authentik-Anmeldung; alles steht im Protokoll (`schluessel_bestaetigt`) und jeder Admin kann widerrufen |
@@ -202,15 +217,16 @@ er ist darum so zu schützen wie die Datenbank-Sicherung *zusammen mit* dem Schl
 Mitglieder verwalteter Tresore. Ohne Hilfe eines Passwort-Admins kann er
 
 - **eine Person in die AD-Gruppe aufnehmen** (auch sich selbst oder ein Konto, das er
-  kontrolliert): sie bekommt beim nächsten Lauf automatisch Zugang;
-- **für eine Person, die noch nie Zugang bekam, ein Konto vortäuschen** (Passwort zurücksetzen,
-  als sie anmelden, Rosenweg Passwort einrichten): Erstmitglieder gibt der Dienst ohne Rückfrage
-  frei – es gibt keinen früheren Schlüssel, mit dem er vergleichen könnte;
-- **ein neues authentik-Konto anlegen und in die Gruppe nehmen** (gleiche Wirkung);
+  kontrolliert): sie bekommt Zugang, **sobald ein Admin ihren Schlüssel bestätigt** – der Admin
+  vergleicht dabei den Fingerabdruck mit der Person selbst;
 - **jemanden aus der Gruppe nehmen**: Zugang weg, Schlüsselwechsel (das ist gewollt).
 
-Nicht mehr möglich ist es, still den Schlüssel einer Person zu ersetzen, der der Dienst schon
-Zugang gab: das braucht einen zweiten Admin mit eigenem Kontoschlüssel. Jede automatische
+Nicht mehr möglich (seit 12/2026) ist es, für eine Person, die noch nie Zugang bekam, ein Konto
+vorzutäuschen (Passwort zurücksetzen, als sie anmelden, Rosenweg Passwort einrichten) und damit
+still Zugang zu bekommen, oder still den Schlüssel einer Person zu ersetzen, der der Dienst schon
+Zugang gab: beides braucht die Bestätigung eines Admins mit eigenem Kontoschlüssel, der nicht
+die betroffene Person ist. **Grenze:** Ein Admin, der blind bestätigt (ohne Vergleich mit der
+Person), gibt den Zugang frei; der Dialog sagt das. Jede automatische
 Freigabe steht im Tresorprotokoll (`automatisch_freigegeben`, für alle Mitglieder sichtbar).
 
 ### Restrisiken
@@ -225,8 +241,16 @@ Freigabe steht im Tresorprotokoll (`automatisch_freigegeben`, für alle Mitglied
   weiterhin einen gültig signierten Dienstschlüssel bzw. einen Admin-Schlüssel, den der Dienst
   schon kennt.
 - **Rollback der Ablage des Dienstes** (gemerkte Schlüssel): Ein Server, der eine alte Ablage
-  einspielt, kann den Dienst Personen «vergessen» lassen; deren neue Schlüssel gelten dann als
-  Erstmitglied. Grenze wie beim Rollback oben.
+  einspielt, kann den Dienst Personen «vergessen» lassen; deren Schlüssel brauchen dann wieder
+  eine Bestätigung (kein stilles Vertrauen).
+- **Neuer Dienstschlüssel** (`einrichten --ersetzen`): Der neue Dienst kennt die früheren
+  Admins nicht als vertraut; Mitglieder, die ein anderer Admin bestätigt hatte, muss der Admin
+  des neuen Dienstes nochmals bestätigen.
+- **Zuordnung Konto ↔ Person:** Die Bestätigung bindet Konto-ID und Schlüssel, nicht den
+  authentik-`sub`. Der Dienst lässt ein Konto, das er einer Person zugeordnet hat, nie für eine
+  andere gelten; ein Server, der ein bestätigtes Konto *vor* der ersten Freigabe einer anderen
+  Person zuordnet, bliebe aber unbemerkt. Der Admin sieht beim Bestätigen den Namen, den der
+  Server meldet – darum den Fingerabdruck immer mit der Person selbst vergleichen.
 - **Der Dienst kann lesen** (siehe oben) – das ist der Preis für «ohne Prüfcode».
 
 ## Geteilte Telefone (Etappe 3e)
@@ -267,7 +291,7 @@ Passwort-Server + das Telefon** zugleich.
 | Jemand am Telefon, während die Person angemeldet ist (sie hat sich nicht abgemeldet) | mit der PIN: öffnet den Tresor; ohne: 5 Versuche, dann gesperrt | Automatisch sperren wie sonst; abmelden in Rosenweg Gerät sperrt sofort und blendet die App aus |
 | Telefon gestohlen, gerootet | ohne PIN nichts (5 Versuche über den Server); die Serverhälfte braucht ausserdem ein gültiges Token der Anlage (Telefon muss dort als geteiltes Telefon bekannt sein) | Telefon an der Anlage sperren; Gerät in den Einstellungen entfernen |
 | Wer die PIN kennt (zugeschaut) und ein Telefon mit eingerichteter PIN in der Hand hat, auf dem die Person angemeldet ist | öffnet den Tresor | nicht verhindert – wie beim persönlichen Handy die Grenze. Abmelden in Rosenweg Gerät beendet die Möglichkeit |
-| Token der Anlage abgegriffen (300 s) | Liste der Umschläge, Geräteliste, PIN-Versuche (zählen mit), Freigabe-Anfragen | nie Admin, kein Zurücksetzen, kein Entsperren mit dem Konto, keine Bestätigungen, kein Tresor-Dienst, kein Abgleich; Geräte nur Art `geteilt`; Ersetzen einer PIN nur mit frischer authentik-Anmeldung |
+| Token der Anlage abgegriffen (300 s) | Liste der Umschläge, Geräteliste, PIN-Versuche (zählen mit), Freigabe-Anfragen | Der Server lässt mit diesem Token nur eine feste Liste von Endpunkten zu (Allowlist, H3, seit 12/2026) – alles andere, auch künftig neue Endpunkte, ist gesperrt: nie Admin, kein Zurücksetzen, kein Entsperren mit dem Konto, keine Bestätigungen, keine Tresor- oder Mitgliederverwaltung, kein Schlüsselwechsel, kein Tresor-Dienst, kein Abgleich; Geräte nur Art `geteilt`; Ersetzen einer PIN nur mit frischer authentik-Anmeldung |
 | Andere App auf dem Telefon will ein Token | nichts: Rosenweg Gerät gibt `passwort_token` nur an `ch.rosenweg4303.passwort` mit derselben Signatur | Signatur-Berechtigung `ch.rosenweg4303.permission.ANLAGE` und Paketprüfung im `AnlageProvider` |
 | PIN in Rosenweg Gerät geändert | die alte PIN öffnet hier weiter, bis die Person die neue übernimmt | Übernehmen nur mit frischer authentik-Anmeldung; wer die alte PIN missbraucht sieht, muss die neue übernehmen oder das Gerät entfernen |
 | App-Daten gelöscht (oder Katalog mit `persoenlich: true`) | Keystore-Schlüssel weg, PIN öffnet nichts mehr | App merkt es, meldet das Gerät ab; danach Code oder Freigabe und neue PIN. Darum steht die App im Katalog mit `persoenlich: false` |
@@ -334,6 +358,29 @@ Ansicht offen ist; der Server sieht dabei dieselben Abrufe wie bei der Schnellsu
 fest in der App (7776 Wörter, 12,9 Bit je Wort); die Anzeige der Bits geht vom Zufall aus, nicht
 von der Schätzung.
 
+## Sicherheitsprüfung 12/2026
+
+Eine Prüfung im Dezember 2026 hat folgende Funde ergeben; alle sind behoben (App 0.6.1, Server
+mit Migration 007). Jeder Fund hat einen Regressionstest, der vor dem Fix fehlschlug
+(`server/test/sicherheit.test.js`, `server/test/dienst.test.js`, `app/test/sicherheit_test.dart`,
+`app/test/autofill_test.dart`, `app/test/desktop_test.dart`, Kotlin-Tests in
+`app/android/autofill-logik`).
+
+| Fund | Was ging | Jetzt |
+|---|---|---|
+| K1 | Beim Schlüsselwechsel versiegelte die App (und der Dienst) an jedes Konto, das der Server als aktives Mitglied meldete | nur an geprüfte bzw. nachweislich vertraut freigeschaltete Schlüssel (App) bzw. an gemerkte (Dienst); die anderen werden ausgelassen und warten auf Freischaltung. Der Server nimmt ausgelassene Mitglieder nur mit dieser Liste an (`ausgelassen`) |
+| H1 | Zugänge von unbekannten Ausstellern öffnete die App still («gesehen»); ältere Schlüsselversionen auch | unbekannter Aussteller: «wartet auf Prüfung» mit Prüfcode; verwaltete Tresore immer mit der Kette Admin → Dienst; je Tresor Aussteller und höchste Version in der Ablage (Rollback und Ausstellerwechsel halten den Tresor zu) |
+| H2 | Der Tresor-Dienst gab einem Konto mit dem `sub` eines AD-Mitglieds beim ersten Mal ohne Rückfrage Zugang | nur nach Bestätigung durch einen Admin, deren Signatur der Dienst selbst prüft (siehe Tresor-Dienst) |
+| H3 | Das Token der Anlage (geteilte Telefone) war über eine Sperrliste begrenzt | Allowlist: nur ausdrücklich erlaubte Endpunkte |
+| M1 | Name des persönlichen Tresors änderbar, kaputter Name hielt die App an, kein Weg zurück bei kaputten Einträgen, «Konto zurücksetzen» mit jedem Zugriffstoken | persönlicher Name fest; «Unbekannter Name»; Verlauf der letzten fünf Fassungen mit Wiederherstellen; Zurücksetzen nur mit frischer Anmeldung (nonce je Vorgang, einmal verwendbar) |
+| M2 | Der grosse JSON-Parser (Schlüsselwechsel, bis 50 MB) lief für jede Anfrage, auch ohne Anmeldung | nur auf der Route des Schlüsselwechsels, nach der Anmeldung; sonst 256 kB |
+| T1 | Beliebig viele Signal-Karten je Konto | höchstens 20 je Konto (die älteste fällt weg) |
+| T2 | Zustellungs-Token: erst bei anderen Geräten gelöscht, dann der Besitz geprüft | erst Besitz prüfen, dann ändern |
+| T3 | Der Rücksprung auf dem Computer (127.0.0.1) nahm die erste passende Anfrage, auch mit fremdem `state` | nur mit dem `state` dieser Anmeldung; fremde Anfragen bekommen 400, der Port bleibt offen |
+| T4 | Autofill füllte auch versteckte Felder und Seiten ohne https | nur sichtbare Felder; ohne https (oder unbekanntem Schema, Android vor 9) nur Einträge mit genau dieser gespeicherten `http://`-Adresse |
+| T6 | Der Rücksprung der Android-Anmeldung lief über ein eigenes Schema, das jede App anmelden kann (PKCE schützt den Code, nicht die Rückkehr) | geprüfter App-Link `https://passwort.rosenweg4303.ch/app-anmeldung` (`assetlinks.json` mit dem Rosenweg-Zertifikat, `autoVerify`), sobald der Server `OIDC_APP_RUECKSPRUNG` meldet; das alte Schema bleibt als Rückfall |
+| Betrieb | Port 3000 auf allen Adressen von CT 152 | nur auf der Adresse, über die edge-traefik ihn erreicht (`PASSWORT_BIND`, Vorgabe 100.64.2.65) |
+
 ## Web-Oberfläche
 
 - CSP: `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline';
@@ -353,8 +400,16 @@ von der Schätzung.
 - Rate-Limit am Proxy für `/api/v1` (der Server selbst hat keins); wichtig auch für
   `/geraete/:id/entsperren` und `/freigaben`.
 - Desktop: Geräteschlüssel an die Hardware binden (Secure Enclave auf dem Mac, Windows Hello `KeyCredentialManager`/TPM) statt Schlüsselbund mit Abfrage als Tor der App.
-- Schutz vor Rollback (signierter Stand je Tresor, auch Mitgliederliste und Schlüsselversion).
-- Prüfcode auch für den ersten Aussteller eines Zugangs und für Admin-Schlüssel (heute Vertrauen beim ersten Mal).
+- Schutz vor Rollback einzelner Einträge und der Mitgliederliste (signierter Stand je Tresor);
+  Schlüsselversion und Aussteller je Tresor sind seit 12/2026 geschützt.
+- Prüfcode für Admin-Schlüssel (heute Vertrauen beim ersten Mal); der erste Aussteller eines
+  Zugangs braucht seit 12/2026 den Prüfcode.
+- Schlüsselwechsel: Ein Mitglied, das ein anderes Mitglied freigeschaltet hat, dessen Schlüssel
+  die eigene App noch nie gesehen hat, nimmt die App beim ersten Wechsel anhand der Signatur des
+  Freischaltenden mit und merkt sich dann den Schlüssel; tauscht der Server ihn *vor* diesem ersten
+  Wechsel, fiele das erst beim Freischaltenden selbst auf (die Signatur deckt den Empfänger nicht ab).
+- Android-App-Link (T6): ob Chrome Custom Tabs die Weiterleitung von authentik direkt an die App
+  geben, ist auf den Handys zu prüfen; sonst greift der Rückfall über das eigene Schema.
 - Benachrichtigung per Mail, wenn ein Schlüssel auf Bestätigung wartet (heute in der App und als
   Signal an Android-Handys der Admins).
 - Geteilte Telefone: Die App kann die eingegebene PIN nicht gegen Rosenweg Gerät prüfen; tippt die

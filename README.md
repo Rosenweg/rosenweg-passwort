@@ -87,6 +87,7 @@ Desktop-App (Linux, Windows, macOS; Flutter, dieselbe Krypto-Schicht)
 | Geteilte Rosenweg-Telefone: Anmeldung über Rosenweg Gerät (Token der Anlage), Entsperren mit der persönlichen PIN (Argon2id + Serverhälfte + Keystore), 5 Versuche mit Zähler beim Server, Personenwechsel sperrt sofort | fertig (Etappe 3e, App 0.5.0), **noch nicht ausgerollt**; braucht Rosenweg Gerät 1.4-rosenweg.105 und die PBX-API mit `passwort-token` (Migration 006, `betrieb/AUSROLLEN.md` Abschnitt 15) |
 
 | Einmalcodes (TOTP, RFC 6238): Feld im Eintrag, Code mit Restzeit, QR-Code mit der Kamera (Android) bzw. aus Bild oder eingefügter Adresse (Computer, Web), Code beim Ausfüllen in die Zwischenablage; Passwort-Gesundheit (doppelt, schwach, alt) je Tresor oder für alle; Generator mit Passphrasen | fertig (Etappe 4a, App 0.6.0), Server unverändert |
+| Sicherheitsprüfung 12/2026: Schlüsselwechsel nur an vertraute Schlüssel, unbekannte Aussteller mit Prüfcode, Rollback-Schutz je Tresor, Tresor-Dienst nur mit Admin-Bestätigung, Allowlist für das Token der Anlage, frühere Fassungen (5) wiederherstellen, Zurücksetzen nur frisch, geprüfter App-Link, Autofill nur sichtbar und https | fertig (App 0.6.1), **noch nicht ausgerollt** (Migration 007, `betrieb/AUSROLLEN.md` Abschnitt 16; neue Redirect-URI in authentik); siehe `docs/sicherheit.md` |
 
 Noch nicht: Play Store; Anhänge, Passkeys speichern (Etappe 4). Das Datenmodell ist dafür vorbereitet (`anhang`).
 
