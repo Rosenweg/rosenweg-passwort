@@ -1011,11 +1011,11 @@ bis zur Deinstallation liegen; sie enthält keine Schlüssel). Vor 0.8.0: App 0.
 Apps kennen es nicht, löschen es aber nicht); anmelden geht mit ihr nicht. Den Anbieter vorher in
 den Einstellungen des Handys ausschalten.
 
-## 22. Vierte Prüfung 12/2026 (App 0.8.1, keine Migration)
+## 22. Vierte Prüfung 12/2026 (App 0.8.3, keine Migration)
 
 Fixes der vierten Prüfung (`docs/sicherheit.md`, «Vierte Prüfung 12/2026»). **Keine Migration**,
 Ablage-Format unverändert. Reihenfolge: **Server und Tresor-Dienst zusammen (gleiches Image) →
-App 0.8.1 bald danach.** Voraussetzung: Abschnitte 20 und 21 sind ausgerollt.
+App 0.8.3 bald danach.** Voraussetzung: Abschnitte 20 und 21 sind ausgerollt.
 
 1. **Server** wie unter «Update» ausrollen (Dump ist ohne Migration nicht nötig, schadet aber
    nicht). Neu im Schlüsselwechsel: Feld `verwerfen` (unlesbare Fassungen/Anhänge löschen,
@@ -1043,17 +1043,17 @@ App 0.8.1 bald danach.** Voraussetzung: Abschnitte 20 und 21 sind ausgerollt.
      hat (Protokoll der Fassung/des Eintrags).
    - «Zugang zu … von …, das in diesem Tresor nicht (mehr) gemerkt …»: Ein fremder Zugang wurde
      abgelehnt – deutet auf einen Versuch hin, dem Dienst einen Schlüssel unterzuschieben.
-4. **App 0.8.1** verteilen (Android, Computer; Web kommt mit dem Server-Image). Nach dem Entfernen
+4. **App 0.8.3** verteilen (Android, Computer; Web kommt mit dem Server-Image). Nach dem Entfernen
    wechselt sie jetzt immer; meldet der Server «kein Wechsel nötig», steht eine Warnung im
    Ergebnis-Dialog → melden. Beim ersten Entsperren prüft sie die Anhang-Köpfe jedes
    Gruppentresors einmal (ein GET je Tresor).
-5. **Ältere Apps** (bis 0.8.0) an diesem Server: wie bisher; nur ein Wechsel in einem Tresor mit
-   unlesbaren Stücken scheitert bei ihnen weiter (sie kennen `verwerfen` nicht) – mit 0.8.1
+5. **Ältere Apps** (bis 0.8.2) an diesem Server: wie bisher; nur ein Wechsel in einem Tresor mit
+   unlesbaren Stücken scheitert bei ihnen weiter (sie kennen `verwerfen` nicht) – mit 0.8.3
    klappt er.
 
 **Zurückrollen:** Server und Dienst auf das vorige Image (keine Migration, Ablage unverändert).
 Ein alter Dienst kennt `verwerfen` nicht (P4-4 wieder offen) und entscheidet wieder mit der
-Server-Zuordnung (P4-1 bis P4-3 wieder offen). App 0.8.0 läuft mit dem neuen Server.
+Server-Zuordnung (P4-1 bis P4-3 wieder offen). App 0.8.2 läuft mit dem neuen Server.
 
 ## Update / Zurückrollen
 

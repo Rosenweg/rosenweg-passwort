@@ -422,14 +422,27 @@ class EintragRoh {
 
 /// Alles, was beim Schlüsselwechsel zum Server geht.
 class Schluesselwechsel {
-  Schluesselwechsel(this.neu, this.body);
+  Schluesselwechsel(this.neu, this.body, {this.verworfen = const []});
   final Tresorschluessel neu;
   final Map<String, Object?> body;
+
+  /// Beschreibung jedes verworfenen (unlesbaren) Stücks, z. B. «Fassung 3 von Eintrag …».
+  final List<String> verworfen;
 }
+
+/// Platzhalter für einen unlesbaren Eintrag, der beim Schlüsselwechsel verworfen wird.
+const unlesbarVerworfenTitel = '(unlesbar, beim Schlüsselwechsel verworfen)';
 
 /// Neuen Tresorschlüssel erzeugen, alle Einträge umschlüsseln und für jedes
 /// aktive Mitglied einen Zugang ausstellen. Wirft KryptoFehler, wenn ein
-/// Eintrag oder ein Mitgliedsschlüssel nicht stimmt – dann geht nichts zum Server.
+/// Mitgliedsschlüssel nicht stimmt – dann geht nichts zum Server.
+///
+/// Was sich mit dem alten Schlüssel nicht öffnen lässt (vierte Prüfung, P4-4: z. B.
+/// eine Fassung, die ein Insider mit Müll angelegt hat), blockiert den Wechsel nicht
+/// mehr: Fassungen und Anhang-Köpfe gehen als «verwerfen» mit (der Server löscht sie),
+/// ein unlesbarer aktueller Eintrag bekommt einen Platzhalter mit dem neuen Schlüssel
+/// und landet im Papierkorb (seine lesbaren Fassungen bleiben). [Schluesselwechsel.verworfen]
+/// nennt alles, was verworfen wurde.
 Schluesselwechsel schluesselwechselVorbereiten({
   required Krypto k,
   required Tresorschluessel alt,
@@ -445,14 +458,34 @@ Schluesselwechsel schluesselwechselVorbereiten({
 }) {
   final neu = k.neuerTresorschluessel(alt.tresorId, alt.version + 1);
   try {
+    final verworfen = <String>[];
+    final verwerfenEintraege = <String>[];
+    final verwerfenVerlauf = <Map<String, Object?>>[];
+    final verwerfenAnhaenge = <String>[];
+    // Nur ob es sich mit dem alten Schlüssel öffnen lässt zählt, nicht die Version, die der Server nennt.
+    Uint8List? lesbar(Uint8List Function() f, String was) {
+      try {
+        return f();
+      } on KryptoFehler {
+        verworfen.add(was);
+        return null;
+      } on FormatException {
+        verworfen.add(was);
+        return null;
+      }
+    }
+
     final umgeschluesselt = [
       for (final e in eintraege)
         {
           'id': e.id,
           'basisVersion': e.version,
-          'umschlag': b64(e.schluesselVersion == alt.version
-              ? k.eintragUmschluesseln(alt, neu, e.id, e.umschlag)
-              : throw KryptoFehler('Eintrag mit fremder Schlüsselversion')),
+          'umschlag': b64(lesbar(() => k.eintragUmschluesseln(alt, neu, e.id, e.umschlag), 'Eintrag ${e.id}') ??
+              () {
+                // Platzhalter mit dem neuen Schlüssel; der Server legt den Eintrag in den Papierkorb.
+                verwerfenEintraege.add(e.id);
+                return k.eintragVerschluesseln(neu, e.id, Eintrag(titel: unlesbarVerworfenTitel).toJson());
+              }()),
         },
     ];
     final zugaenge = [
@@ -465,30 +498,43 @@ Schluesselwechsel schluesselwechselVorbereiten({
     // Anhänge (Etappe 4b): nur der Kopf mit dem Dateischlüssel, die Dateien bleiben.
     final ak = AnhangKrypto(k);
     // Mit Entfernten trägt der Kopf danach «ersetzen» (A1): neu verschlüsseln, egal was der Server meldet.
-    final koepfe = anhaenge == null
-        ? null
-        : [for (final a in anhaenge) {'id': a.id, 'kopf': b64(ak.kopfUmschluesseln(alt, neu, a, ersetzen: mitEntfernten))}];
+    List<Map<String, Object?>>? koepfe;
+    if (anhaenge != null) {
+      koepfe = [];
+      for (final a in anhaenge) {
+        final kopf = lesbar(() => ak.kopfUmschluesseln(alt, neu, a, ersetzen: mitEntfernten), 'Anhang ${a.id} (Eintrag ${a.eintragId})');
+        if (kopf == null) {
+          verwerfenAnhaenge.add(a.id);
+        } else {
+          koepfe.add({'id': a.id, 'kopf': b64(kopf)});
+        }
+      }
+    }
     // Frühere Fassungen (dritte Prüfung, V2): gehören zum Tresor, werden umgeschlüsselt statt gelöscht.
-    final fassungen = [
-      for (final f in verlauf)
-        {
-          'eintragId': f.eintragId,
-          'version': f.version,
-          'umschlag': b64(f.schluesselVersion == alt.version
-              ? k.eintragUmschluesseln(alt, neu, f.eintragId, f.umschlag)
-              : throw KryptoFehler('Fassung mit fremder Schlüsselversion')),
-        },
-    ];
-    return Schluesselwechsel(neu, {
-      'basisVersion': alt.version,
-      'name': b64(k.tresornameVerschluesseln(neu, name)),
-      'zugaenge': zugaenge,
-      if (ausgelassen.isNotEmpty) 'ausgelassen': ausgelassen,
-      'eintraege': umgeschluesselt,
-      'verlauf': fassungen,
-      'anhaenge': ?koepfe,
-      if (mitEntfernten) 'neuVerschluesseln': true,
-    });
+    final fassungen = <Map<String, Object?>>[];
+    for (final f in verlauf) {
+      final u = lesbar(() => k.eintragUmschluesseln(alt, neu, f.eintragId, f.umschlag), 'Fassung ${f.version} von Eintrag ${f.eintragId}');
+      if (u == null) {
+        verwerfenVerlauf.add({'eintragId': f.eintragId, 'version': f.version});
+      } else {
+        fassungen.add({'eintragId': f.eintragId, 'version': f.version, 'umschlag': b64(u)});
+      }
+    }
+    return Schluesselwechsel(
+      neu,
+      {
+        'basisVersion': alt.version,
+        'name': b64(k.tresornameVerschluesseln(neu, name)),
+        'zugaenge': zugaenge,
+        if (ausgelassen.isNotEmpty) 'ausgelassen': ausgelassen,
+        'eintraege': umgeschluesselt,
+        'verlauf': fassungen,
+        'anhaenge': ?koepfe,
+        if (verworfen.isNotEmpty) 'verwerfen': {'eintraege': verwerfenEintraege, 'verlauf': verwerfenVerlauf, 'anhaenge': verwerfenAnhaenge},
+        if (mitEntfernten) 'neuVerschluesseln': true,
+      },
+      verworfen: verworfen,
+    );
   } catch (_) {
     neu.vernichten();
     rethrow;
@@ -520,6 +566,8 @@ class WechselErgebnis {
     required this.zuAendern,
     this.hinweisId,
     this.ausgelassen = const [],
+    this.verworfen = const [],
+    this.serverWiderspruch,
   });
   final String tresorId;
   final String tresorName;
@@ -536,6 +584,14 @@ class WechselErgebnis {
   /// Namen der Mitglieder, die keinen neuen Zugang bekamen (Schlüssel nicht
   /// geprüft): Sie warten wieder auf Freischaltung mit Prüfcode.
   final List<String> ausgelassen;
+
+  /// Unlesbare Stücke (Einträge, Fassungen, Anhänge), die beim Wechsel verworfen
+  /// wurden (vierte Prüfung, P4-4).
+  final List<String> verworfen;
+
+  /// Der Server meinte, ein Wechsel sei nicht nötig – die App hat trotzdem
+  /// gewechselt (vierte Prüfung, E1-Rest). Sichtbar melden.
+  final String? serverWiderspruch;
 }
 
 // ───────────────────────── Tresor-Dienst ─────────────────────────

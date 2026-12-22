@@ -442,7 +442,7 @@ scheitern sie.
 | Admin-Liste | Hinweis | Ein Server konnte eine ältere, echt signierte Admin-Liste ausliefern | **behoben**: Die App merkt sich die höchste Version im sicheren Speicher (wie N3) und zeigt eine ältere rot als «Veraltete Liste»; der Dienst signiert immer über der höchsten selbst vergebenen Version | Erstes Gerät / neu installiert: kein Vergleich (wie N3) |
 | N6b | Hinweis | Doku zu optimistisch (siehe N6 oben, präzisiert) | Doku korrigiert | `GET /geraete` mit Anlage-Token liefert weiterhin Angaben aller Geräte des Kontos (nicht umgesetzt) |
 
-## Vierte Prüfung 12/2026 (App 0.8.1, Server ohne neue Migration)
+## Vierte Prüfung 12/2026 (App 0.8.3, Server ohne neue Migration)
 
 Eine vierte Prüfung von `main` (4a9f631) hat mit PoCs gezeigt, dass die Fixes D1/D2 im
 Tresor-Dienst wieder umgehbar waren – jedes Mal an einer Stelle, an der der Dienst eine Angabe des

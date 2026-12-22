@@ -100,6 +100,15 @@ Future<void> zuAendernZeigen(BuildContext context, TresorDienst d, WechselErgebn
                 '${e.entfernte.isEmpty ? '' : ', weil ${e.entfernte.join(', ')} nicht mehr Mitglied ist'}. '
                 'Neue Einträge sind damit geschützt. Die folgenden Passwörter könnte die Person aber schon gesehen haben – '
                 'ändere sie beim jeweiligen Dienst und danach hier.'),
+            if (e.serverWiderspruch != null) ...[const SizedBox(height: 12), Hinweis(e.serverWiderspruch!, art: HinweisArt.warnung)],
+            if (e.verworfen.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Hinweis(
+                'Beim Wechsel liess sich mit dem alten Schlüssel nicht alles öffnen. Verworfen (unlesbare Einträge liegen im Papierkorb, '
+                'ältere lesbare Fassungen bleiben): ${e.verworfen.join('; ')}',
+                art: HinweisArt.fehler,
+              ),
+            ],
             const SizedBox(height: 12),
             if (e.zuAendern.isEmpty) const Text('Keine – im Tresor waren noch keine Einträge.'),
             Flexible(

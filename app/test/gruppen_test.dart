@@ -125,20 +125,26 @@ void main() {
       expect(geoeffnet.schluessel.extractBytes(), w.neu.schluessel.extractBytes());
     });
 
-    test('Eintrag mit fremder Version oder verändertem Umschlag → nichts geht raus', () {
+    test('Version des Servers zählt nicht; veränderter Umschlag wird verworfen (P4-4), Platzhalter im Papierkorb', () {
       final ich = k.neueKontoschluessel();
       final alt = k.neuerTresorschluessel(k.neueId(), 1);
       final id = k.neueId();
       final u = k.eintragVerschluesseln(alt, id, {'titel': 'x'});
-      expect(
-        () => schluesselwechselVorbereiten(k: k, alt: alt, name: 'T', ich: ich, meinKonto: k.neueId(), aktive: const [],
-            eintraege: [EintragRoh(id: id, version: 1, umschlag: u, schluesselVersion: 2)]),
-        throwsA(isA<KryptoFehler>()));
+      // Falsche Versionsangabe des Servers: lässt sich trotzdem öffnen, wird normal umgeschlüsselt.
+      final w1 = schluesselwechselVorbereiten(k: k, alt: alt, name: 'T', ich: ich, meinKonto: k.neueId(), aktive: const [],
+          eintraege: [EintragRoh(id: id, version: 1, umschlag: u, schluesselVersion: 2)]);
+      expect(w1.verworfen, isEmpty);
+      expect(w1.body.containsKey('verwerfen'), isFalse);
+      final e1 = (w1.body['eintraege'] as List).single as Map<String, Object?>;
+      expect(k.eintragEntschluesseln(w1.neu, id, ausB64(e1['umschlag'] as String))['titel'], 'x');
+      // Veränderter Umschlag: verworfen, Platzhalter mit dem neuen Schlüssel, nichts wirft.
       final kaputt = Uint8List.fromList(u)..[30] ^= 1;
-      expect(
-        () => schluesselwechselVorbereiten(k: k, alt: alt, name: 'T', ich: ich, meinKonto: k.neueId(), aktive: const [],
-            eintraege: [EintragRoh(id: id, version: 1, umschlag: kaputt, schluesselVersion: 1)]),
-        throwsA(isA<KryptoFehler>()));
+      final w2 = schluesselwechselVorbereiten(k: k, alt: alt, name: 'T', ich: ich, meinKonto: k.neueId(), aktive: const [],
+          eintraege: [EintragRoh(id: id, version: 1, umschlag: kaputt, schluesselVersion: 1)]);
+      expect(w2.verworfen, ['Eintrag $id']);
+      expect((w2.body['verwerfen'] as Map)['eintraege'], [id]);
+      final e2 = (w2.body['eintraege'] as List).single as Map<String, Object?>;
+      expect(k.eintragEntschluesseln(w2.neu, id, ausB64(e2['umschlag'] as String))['titel'], unlesbarVerworfenTitel);
     });
   });
 
