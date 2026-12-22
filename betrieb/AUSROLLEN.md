@@ -1011,6 +1011,50 @@ bis zur Deinstallation liegen; sie enthält keine Schlüssel). Vor 0.8.0: App 0.
 Apps kennen es nicht, löschen es aber nicht); anmelden geht mit ihr nicht. Den Anbieter vorher in
 den Einstellungen des Handys ausschalten.
 
+## 22. Vierte Prüfung 12/2026 (App 0.8.3, keine Migration)
+
+Fixes der vierten Prüfung (`docs/sicherheit.md`, «Vierte Prüfung 12/2026»). **Keine Migration**,
+Ablage-Format unverändert. Reihenfolge: **Server und Tresor-Dienst zusammen (gleiches Image) →
+App 0.8.3 bald danach.** Voraussetzung: Abschnitte 20 und 21 sind ausgerollt.
+
+1. **Server** wie unter «Update» ausrollen (Dump ist ohne Migration nicht nötig, schadet aber
+   nicht). Neu im Schlüsselwechsel: Feld `verwerfen` (unlesbare Fassungen/Anhänge löschen,
+   unlesbare Einträge mit Platzhalter in den Papierkorb), Protokoll `beim_wechsel_verworfen`.
+2. **Tresor-Dienst** (CT 153) gleich danach mit demselben Image neu starten. Keine
+   Ablage-Migration mit Rückfrage nötig: Die gemerkten subs stammen aus der eigenen Ablage
+   (`freigegeben` ist nach sub geordnet, `tresore[<id>].konten` hält Konto → sub seit 0.7.3).
+   Läuft der Dienst noch mit einer Ablage von vor 0.7.3 (Abschnitt 20 nicht ausgerollt), übernimmt
+   er je Tresor einmal die Personen aus `freigegeben`, die laut authentik in der Gruppe sind –
+   nie die Zuordnung des Servers; Log «gemerkte Konten einmalig aus der eigenen Freigabeliste
+   übernommen (n)». **Grenze:** Wer die Gruppe *vor* diesem Update verlassen hat und noch einen
+   alten Zugang hält, ist darin nicht enthalten (wie bisher): nach dem Update die Mitglieder jedes
+   verwalteten Tresors (App, Seite Mitglieder) mit der AD-Gruppe vergleichen. Abschnitt 20 und 22
+   lassen sich zusammen ausrollen (Migration 011 läuft mit).
+3. **Erster Lauf beobachten** (`docker compose logs tresor-dienst | grep -E 'ALARM|verworfen'`):
+   - «der Server führt Konto … unter sub …, gemerkt ist …»: Der Server ordnet ein Konto anders
+     zu als der Dienst es kennt – das Konto bekommt nichts mehr, in seinen Tresoren wird
+     gewechselt. Prüfen (DB `konto.sub` gegen authentik), nicht «wegklicken».
+   - «Konto … hatte Zugang … nicht mehr in der AD-Gruppe … trotzdem gewechselt»: Ein Austritt,
+     den der Server nicht (mehr) führte – jetzt nachgeholt. Erwartbar einmalig nach dem Update.
+   - «… gemerkten Personen fehlen in authentik – nichts getan»: authentik-Token/sub-Modus prüfen;
+     der Healthcheck ist dann rot (Status `authentik_zweifel`), bis authentik wieder stimmt.
+   - «… nicht lesbar … wird beim Wechsel verworfen»: Jemand hat Unlesbares abgelegt
+     (Insider oder Server). Im Tresorprotokoll `beim_wechsel_verworfen` nachsehen, wer es angelegt
+     hat (Protokoll der Fassung/des Eintrags).
+   - «Zugang zu … von …, das in diesem Tresor nicht (mehr) gemerkt …»: Ein fremder Zugang wurde
+     abgelehnt – deutet auf einen Versuch hin, dem Dienst einen Schlüssel unterzuschieben.
+4. **App 0.8.3** verteilen (Android, Computer; Web kommt mit dem Server-Image). Nach dem Entfernen
+   wechselt sie jetzt immer; meldet der Server «kein Wechsel nötig», steht eine Warnung im
+   Ergebnis-Dialog → melden. Beim ersten Entsperren prüft sie die Anhang-Köpfe jedes
+   Gruppentresors einmal (ein GET je Tresor).
+5. **Ältere Apps** (bis 0.8.2) an diesem Server: wie bisher; nur ein Wechsel in einem Tresor mit
+   unlesbaren Stücken scheitert bei ihnen weiter (sie kennen `verwerfen` nicht) – mit 0.8.3
+   klappt er.
+
+**Zurückrollen:** Server und Dienst auf das vorige Image (keine Migration, Ablage unverändert).
+Ein alter Dienst kennt `verwerfen` nicht (P4-4 wieder offen) und entscheidet wieder mit der
+Server-Zuordnung (P4-1 bis P4-3 wieder offen). App 0.8.2 läuft mit dem neuen Server.
+
 ## Update / Zurückrollen
 
 ```bash

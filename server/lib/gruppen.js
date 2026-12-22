@@ -326,6 +326,25 @@ function einbinden(api, h) {
     return antwort(200, { freigeschaltet: zugaenge.length });
   }));
 
+  /** «verwerfen» im Schlüsselwechsel lesen (P4-4): {eintraege:[id], verlauf:[{eintragId,version}], anhaenge:[id]}. */
+  function verwerfenLesen(v) {
+    if (v === undefined || v === null) return { eintraege: [], verlauf: [], anhaenge: [] };
+    if (typeof v !== 'object' || Array.isArray(v)) throw new P.EingabeFehler('verwerfen');
+    const liste = (x, feld, max) => {
+      if (x === undefined) return [];
+      if (!Array.isArray(x) || x.length > max) throw new P.EingabeFehler(`verwerfen.${feld}`);
+      return x;
+    };
+    return {
+      eintraege: liste(v.eintraege, 'eintraege', 20000).map((x, i) => P.uuid(x, `verwerfen.eintraege.${i}`)),
+      verlauf: liste(v.verlauf, 'verlauf', 200000).map((f, i) => ({
+        eintragId: P.uuid(f?.eintragId, `verwerfen.verlauf.${i}.eintragId`),
+        version: P.ganzzahl(f?.version, `verwerfen.verlauf.${i}.version`, { min: 1 }),
+      })),
+      anhaenge: liste(v.anhaenge, 'anhaenge', 100000).map((x, i) => P.uuid(x, `verwerfen.anhaenge.${i}`)),
+    };
+  }
+
   // ───── Schlüsselwechsel: atomar, mit Versionsprüfung ─────
   // Grosser JSON-Parser (alle Einträge) erst hier, also nach der Anmeldung (app.js).
   api.post('/tresore/:tresor/schluesselwechsel', jsonGross, mitTransaktion(async (req, res, db) => {
@@ -369,6 +388,11 @@ function einbinden(api, h) {
       version: P.ganzzahl(v?.version, `verlauf.${i}.version`, { min: 1 }),
       umschlag: P.umschlag(v?.umschlag, `verlauf.${i}.umschlag`, 64 * 1024),
     }));
+    // Vierte Prüfung (P4-4): Was der Wechselnde mit dem alten Schlüssel nicht lesen kann (z. B. eine
+    // Fassung, die ein Insider mit Müll angelegt hat), meldet er unter «verwerfen»: Fassungen und
+    // Anhänge werden gelöscht, Einträge (mit Platzhalter) in den Papierkorb gelegt. Sonst
+    // blockierte ein einziges unlesbares Stück jeden Wechsel.
+    const verwerfen = verwerfenLesen(b.verwerfen);
     // Client entscheidet selbst, dass Anhänge neu verschlüsselt werden (A1): z. B. der Dienst
     // nach einem AD-Austritt, den der Server nicht als Entfernen führt.
     const neuVerschluesseln = b.neuVerschluesseln === true;
@@ -395,15 +419,28 @@ function einbinden(api, h) {
         || new Set(eintraege.map((e) => e.id)).size !== eintraege.length) {
       return antwort(409, { fehler: 'eintraege_geaendert' });
     }
-    const anhangFehler = await anhaenge.wechselPruefen(db, t.id, neueKoepfe);
+    // P4-4: Ein unlesbarer aktueller Eintrag kommt mit einem Platzhalter (neuer Schlüssel) und
+    // landet im Papierkorb; seine lesbaren Fassungen bleiben (Wiederherstellen in der App).
+    if (new Set(verwerfen.eintraege).size !== verwerfen.eintraege.length || verwerfen.eintraege.some((id) => !versionen.has(id))) {
+      return antwort(409, { fehler: 'eintraege_geaendert' });
+    }
+    const anhangFehler = await anhaenge.wechselPruefen(db, t.id, neueKoepfe, { verwerfen: verwerfen.anhaenge });
     if (anhangFehler) return anhangFehler;
-    // Jede frühere Fassung genau einmal.
+    // Jede frühere Fassung genau einmal: umgeschlüsselt oder verworfen.
     const { rows: fassungen } = await db.query('SELECT eintrag_id, version FROM eintrag_verlauf WHERE tresor_id = $1 FOR UPDATE', [t.id]);
     const fassungSoll = new Set(fassungen.map((f) => `${f.eintrag_id}|${f.version}`));
-    const fassungIst = new Set(verlauf.map((f) => `${f.eintragId}|${f.version}`));
-    if (fassungIst.size !== verlauf.length || fassungSoll.size !== fassungIst.size || [...fassungIst].some((x) => !fassungSoll.has(x))) {
+    const fassungListe = [...verlauf, ...verwerfen.verlauf].map((f) => `${f.eintragId}|${f.version}`);
+    const fassungIst = new Set(fassungListe);
+    if (fassungIst.size !== fassungListe.length || fassungSoll.size !== fassungIst.size || [...fassungIst].some((x) => !fassungSoll.has(x))) {
       return antwort(409, { fehler: 'verlauf_geaendert', fassungen: fassungSoll.size });
     }
+
+    // Verworfene Fassungen und Anhänge löschen (vor dem Umschreiben), im Protokoll festhalten.
+    const etwasVerworfen = verwerfen.eintraege.length || verwerfen.verlauf.length || verwerfen.anhaenge.length;
+    for (const f of verwerfen.verlauf) {
+      await db.query('DELETE FROM eintrag_verlauf WHERE eintrag_id = $1 AND version = $2 AND tresor_id = $3', [f.eintragId, f.version, t.id]);
+    }
+    if (verwerfen.anhaenge.length) await db.query('DELETE FROM anhang WHERE tresor_id = $1 AND id = ANY($2::uuid[])', [t.id, verwerfen.anhaenge]);
 
     // Umschlüsseln ändert den Inhalt nicht: Autor und Zeit der Fassung bleiben (V1).
     for (const e of eintraege) {
@@ -411,6 +448,14 @@ function einbinden(api, h) {
         `UPDATE eintrag SET umschlag = $2, schluessel_version = $3, version = version + 1, aenderung = nextval('aenderung_seq')
           WHERE id = $1`,
         [e.id, e.umschlag, neu]);
+    }
+    if (verwerfen.eintraege.length) {
+      await db.query('UPDATE eintrag SET geloescht = coalesce(geloescht, now()) WHERE tresor_id = $1 AND id = ANY($2::uuid[])', [t.id, verwerfen.eintraege]);
+    }
+    if (etwasVerworfen) {
+      await protokoll(db, z.konto.id, 'beim_wechsel_verworfen', { tresor: t.id }, {
+        version: neu, eintraege: verwerfen.eintraege, verlauf: verwerfen.verlauf, anhaenge: verwerfen.anhaenge,
+      });
     }
     for (const f of verlauf) {
       await db.query('UPDATE eintrag_verlauf SET umschlag = $3, schluessel_version = $4 WHERE eintrag_id = $1 AND version = $2',
@@ -453,7 +498,10 @@ function einbinden(api, h) {
           WHERE m.tresor_id = $1 AND m.status = 'aktiv' AND m.konto_id <> $2 AND k.art = 'person'`,
         [t.id, z.konto.id, { version: neu, eintraege: zuAendern, entfernt: [...new Set(namen.map((n) => n.name))] }]);
     }
-    return antwort(200, { schluesselVersion: neu, zuAendern, ausgelassen, anhaengeNeuVerschluesseln: anhaengeNeu });
+    return antwort(200, {
+      schluesselVersion: neu, zuAendern, ausgelassen, anhaengeNeuVerschluesseln: anhaengeNeu,
+      verworfen: { eintraege: verwerfen.eintraege.length, verlauf: verwerfen.verlauf.length, anhaenge: verwerfen.anhaenge.length },
+    });
   }));
 
   // ───── Name ändern (Verwalten) ─────

@@ -252,8 +252,9 @@ Freigabe steht im Tresorprotokoll (`automatisch_freigegeben`, für alle Mitglied
   bestätigt hatte, muss der Admin des neuen Dienstes nochmals bestätigen.
 - **Zuordnung Konto ↔ Person:** Die Bestätigung bindet Konto-ID und Schlüssel, nicht den
   authentik-`sub`. Der Dienst lässt ein Konto, das er einer Person zugeordnet hat, nie für eine
-  andere gelten; ein Server, der ein bestätigtes Konto *vor* der ersten Freigabe einer anderen
-  Person zuordnet, bliebe aber unbemerkt. Der Admin sieht beim Bestätigen den Namen, den der
+  andere gelten; führt der Server es später unter einem anderen sub, gilt es als ausgetreten
+  (vierte Prüfung, ALARM). Ein Server, der ein bestätigtes Konto *vor* der ersten Freigabe einer
+  anderen Person zuordnet, bliebe aber unbemerkt. Der Admin sieht beim Bestätigen den Namen, den der
   Server meldet – darum den Fingerabdruck immer mit der Person selbst vergleichen.
 - **Der Dienst kann lesen** (siehe oben) – das ist der Preis für «ohne Prüfcode».
 
@@ -440,6 +441,46 @@ scheitern sie.
 | N4-Präzisierung | Hinweis | Ohne jeden Anker verankerte der Dienst den Admin, der ihn bestätigt hatte (Vertrauen beim ersten Mal) | **behoben**: Ohne Anker verankert er niemanden und gibt keine Zugänge, bis `admin-verankern` am Dienst lief. Der Dienst auf CT 153 hat schon Anker; für ihn ändert sich nichts | Ein neu aufgesetzter Dienst braucht nach dem Bestätigen einmal `admin-verankern` |
 | Admin-Liste | Hinweis | Ein Server konnte eine ältere, echt signierte Admin-Liste ausliefern | **behoben**: Die App merkt sich die höchste Version im sicheren Speicher (wie N3) und zeigt eine ältere rot als «Veraltete Liste»; der Dienst signiert immer über der höchsten selbst vergebenen Version | Erstes Gerät / neu installiert: kein Vergleich (wie N3) |
 | N6b | Hinweis | Doku zu optimistisch (siehe N6 oben, präzisiert) | Doku korrigiert | `GET /geraete` mit Anlage-Token liefert weiterhin Angaben aller Geräte des Kontos (nicht umgesetzt) |
+
+## Vierte Prüfung 12/2026 (App 0.8.3, Server ohne neue Migration)
+
+Eine vierte Prüfung von `main` (4a9f631) hat mit PoCs gezeigt, dass die Fixes D1/D2 im
+Tresor-Dienst wieder umgehbar waren – jedes Mal an einer Stelle, an der der Dienst eine Angabe des
+Servers als Entscheidungsgrundlage nahm. Statt einer weiteren Einzelkorrektur hat die
+Entscheidungslogik jetzt **eine Invariante** (oben in `server/lib/tresordienst.js`):
+
+> Wer den Schlüssel eines verwalteten Tresors bekommt oder behält, entscheidet der Dienst nur aus
+> **authentik** (aktiv und in der AD-Gruppe, geprüft über den sub, den *er selbst* zum Konto
+> gemerkt hat) und **seiner eigenen Ablage** (gemerkte Konten je Tresor, Schlüssel-Pin je Person,
+> höchste Version mit Fingerabdruck). Alles vom Server ist Transport: Schlüssel und Zugänge prüft
+> er kryptografisch, Listen (Mitglieder, Konten, `wechselNoetig`, Markierungen) sind nur ein
+> Hinweis, dass es etwas Neues gibt – sie können einen Wechsel zusätzlich auslösen, aber nie einen
+> verhindern oder jemanden aufnehmen.
+
+Daraus folgt: **Austritt** = gemerktes Konto, dessen gemerkter sub laut authentik nicht mehr in der
+Gruppe ist, oder das der Server unter einem anderen sub führt (ALARM) → Wechsel mit Entfernten;
+den neuen Schlüssel bekommen nur gemerkte Konten in der Gruppe mit gemerktem Schlüssel und der
+Dienst. **Fremde Zugänge** nur von in diesem Tresor gemerkten Konten in der Gruppe; Version und
+Fingerabdruck erst nach gelungenem Wechsel merken. **Im Zweifel** (authentik liefert die gemerkten
+Personen grossteils nicht) tut er nichts, statt mit weniger Prüfung weiterzumachen.
+
+Die PoCs sind als Regressionstests im Repo (`server/test/pruefung4.test.js` P4-1 bis P4-4,
+`app/test/pruefung4_test.dart` E1-Rest, P4-4, Ersetzen nach Neustart); vor den Fixes gelangen sie,
+jetzt scheitern sie.
+
+| Fund | Schwere | Was ging | Stand | Was bleibt |
+|---|---|---|---|---|
+| P4-1 | hoch | Ob der Dienst überhaupt prüfte (`vertrauen`), hing an der Kontoliste des Servers: Mit 40 Schein-Konten ohne authentik-Person schaltete der Server die Prüfung ab, der Wechsel lief ohne AD-Abgleich, und eine Ausgetretene bekam den **neuen** Schlüssel | **behoben**: Der Zweifel zählt nur gemerkte Personen (eigene Ablage), die in authentik fehlen. Im Zweifel nichts (kein Wechsel, keine Freigabe), ALARM, Healthcheck rot. Einen Wechsel ohne AD-Abgleich (`sollIds = null`) gibt es nicht mehr | Fehlt wirklich mehr als die Hälfte der gemerkten Personen in authentik (Massenlöschung), bleibt der Dienst stehen, bis das geklärt ist |
+| P4-2 | hoch | Austritt und «Wechsel offen» prüfte der Dienst über die Zuordnung Konto → sub des Servers: Ordnete der Server das Konto einer Ausgetretenen einer anderen AD-Person zu (und verschwieg sie in der Mitgliederliste), wechselte er nie, und neue Mitglieder bekamen den alten Schlüssel | **behoben**: Austritt über den gemerkten sub; ein Konto, das der Server unter einem anderen sub führt als gemerkt, gilt als ausgetreten (ALARM) und bekommt nichts | Die **erste** Zuordnung eines neuen Kontos (vor der ersten Freigabe) kommt weiter vom Server, abgesichert durch die Bestätigung des Schlüssels durch einen Admin (siehe Restrisiken oben) |
+| P4-3 | mittel/hoch | Fremde Zugänge nahm der Dienst von jedem Konto aus seiner globalen Freigabeliste an – auch von einer Ausgetretenen – und merkte sich die höhere Version sofort. Mit dem Server: Dienst schlüsselte mit ihrem Schlüssel um (ihre Einträge wären gelandet), scheiterte der Wechsel, hielt er danach den echten Schlüssel für einen Rollback und sperrte sich aus | **behoben**: fremde Zugänge nur von Konten, die in diesem Tresor gemerkt und laut authentik in der Gruppe sind (unbekannter Tresor nach neuem Dienstschlüssel: Konto in der Gruppe mit gemerktem oder bestätigtem Schlüssel); Version und Fingerabdruck erst nach gelungenem Wechsel. Bei Austritten wechselt er mit Entfernten | Ein Mitglied in der Gruppe kann (mit dem Server) dem Dienst einen eigenen Schlüssel mit eigenen Einträgen unterschieben; der Dienst wechselt sofort weg. Schreiben kann das Mitglied ohnehin |
+| P4-4 | mittel (DoS) | Eine unlesbare frühere Fassung (oder ein unlesbarer Eintrag, Anhang-Kopf), von einem Insider angelegt, liess jeden Wechsel scheitern – im Dienst wie in der App. Nach dem Austritt blieb der alte Schlüssel in Gebrauch, und es gab keine neuen Zugänge | **behoben**: Unlesbares geht als `verwerfen` mit: Fassungen und Anhänge löscht der Server, ein unlesbarer aktueller Eintrag bekommt einen Platzhalter mit dem neuen Schlüssel und liegt danach im Papierkorb (seine lesbaren Fassungen bleiben). Protokoll `beim_wechsel_verworfen`; App und Dienst nennen jedes verworfene Stück | Wer den Wechsel macht, kann so auch Lesbares als «unlesbar» verwerfen (nach dem Entfernen jedes Mitglied mit Schreibrecht); das steht im Protokoll. Ein böser Server kann ohnehin löschen |
+| E1-Rest | mittel | Die App entschied «war aktiv» nach der Mitgliederliste des Servers; log er dort und bei `wechselNoetig`, wechselte sie still nicht | **behoben**: Nach dem Entfernen wechselt die App immer (auch wenn nur noch die entfernende Person übrig ist); meldet der Server «kein Wechsel nötig», zeigt sie das als Warnung im Ergebnis | Verweigert der Server den Wechsel, bleibt der alte Schlüssel (sichtbarer Fehler) |
+| Niedrig | – | (a) Die App merkte sich «Anhänge ersetzen» nur im Speicher: nach einem Neustart oder auf einem anderen Gerät zählte nur noch die Markierung des Servers. (b) Der Dienst hielt das Ersetzen für erledigt, wenn der Server auf «ersetzen» 404 antwortete | **behoben**: (a) Die App prüft die Köpfe jedes Gruppentresors einmal je Start und Schlüsselversion selbst (`ersetzen` im Kopf). (b) 404 zählt nicht als erledigt; der nächste Lauf holt die Liste neu und prüft die Köpfe | Ein Server, der Anhänge verschwinden lässt, bleibt möglich (kein Rollback-Schutz für Anhänge) |
+
+**Ablage:** Format unverändert. Die gemerkten subs je Konto stehen seit 0.7.3 in der Ablage
+(`tresore[<id>].konten`); eine Ablage von vor 0.7.3 (`konten` fehlt) übernimmt der Dienst jetzt
+aus der eigenen Freigabeliste, soweit die Person laut authentik in der Gruppe ist – nicht mehr aus
+der Mitgliederliste des Servers.
 
 ## Anhänge und Einmalcode beim Ausfüllen (Etappe 4b)
 

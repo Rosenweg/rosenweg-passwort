@@ -279,6 +279,11 @@ function eintragUmschluesseln({ tresorId, eintragId, alt, altVersion, neu, neuVe
   }
 }
 
+/** Eintrag verschlüsseln (JSON, pad 256, AAD eintrag|tresor|eintrag|version) – für Platzhalter (P4-4). */
+function eintragVerschluesseln(schl, tresorId, version, eintragId, daten) {
+  return verschluesseln(schl, s().pad(Buffer.from(JSON.stringify({ v: 1, ...daten }), 'utf8'), 256), zusatzdaten('eintrag', [tresorId, eintragId, version]));
+}
+
 // ───── Anhänge (Etappe 4b, docs/krypto.md «Anhänge») ─────
 // Kopf = Umschlag(T, pad(JSON {v, schluessel, name, typ, groesse, kv, inhalt}, 256), AAD anhang|tresor|eintrag|anhang|version)
 // Inhalt = Umschlag(F, pad(Datei, 4096), AAD anhang-datei|tresor|eintrag|anhang)
@@ -394,7 +399,7 @@ module.exports = {
   verschluesseln, entschluesseln,
   kontoschluesselAus, signieren, oeffentlich, oeffentlichePruefen, signaturOk, pruefcode, gleich,
   codeAus, codeLesen, codeSchluessel, wiederherstellungErstellen, wiederherstellen,
-  zugangErstellen, zugangOeffnen, zugangBindungText, zugangBindungPruefen, neuerSchluessel, tresornameVerschluesseln, tresornameEntschluesseln, eintragUmschluesseln,
+  zugangErstellen, zugangOeffnen, zugangBindungText, zugangBindungPruefen, neuerSchluessel, tresornameVerschluesseln, tresornameEntschluesseln, eintragUmschluesseln, eintragVerschluesseln,
   anhangErstellen, anhangKopfOeffnen, anhangInhaltOeffnen, anhangKopfUmschluesseln, anhangInhaltHash,
   ablageSchluessel, ablageVerschluesseln, ablageEntschluesseln,
   bestaetigungPruefen, schluesselBestaetigen,

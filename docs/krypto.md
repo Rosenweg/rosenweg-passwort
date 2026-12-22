@@ -387,6 +387,14 @@ Neu sind nur die Ablage, das Umschlüsseln und die Regeln, wann die App wem vert
   liefert alle). Der Server nimmt den Wechsel nur an, wenn jede Fassung genau einmal dabei ist
   (sonst 409 `verlauf_geaendert`); er löscht keine mehr. Umschlüsseln ändert Autor und Zeit
   weder des Eintrags noch der Fassungen.
+- **Unlesbares verwerfen** (vierte Prüfung, P4-4): Was sich mit `T` nicht öffnen lässt, geht als
+  `verwerfen: {eintraege: [id], verlauf: [{eintragId, version}], anhaenge: [id]}` mit. Fassungen
+  und Anhänge darin schickt der Client nicht umgeschlüsselt (der Server löscht sie); jeder
+  Eintrag kommt weiter in `eintraege` – ein unlesbarer mit einem Platzhalter (`{"v":1,"titel":
+  "(unlesbar, beim Schlüsselwechsel verworfen)"}` unter `T'`), den der Server danach in den
+  Papierkorb legt. Die Prüfung «jede Fassung, jeder Anhang genau einmal» zählt `verwerfen` mit.
+  Protokoll `beim_wechsel_verworfen`; die Antwort nennt die Anzahl unter `verworfen`. Ob etwas
+  lesbar ist, entscheidet nur das Öffnen, nicht die Schlüsselversion, die der Server nennt.
 - **Wer wechseln darf** (V2): Freiwillig (ohne vorheriges Entfernen) nur Rolle *Verwalten*. Nach
   dem Entfernen jedes Mitglied mit Schreibrecht; wer nicht verwaltet, darf in `ausgelassen` nur
   Mitglieder ohne Empfängerbindung und keine Verwalter angeben (sonst 403 `auslassen_verboten`).
@@ -394,8 +402,11 @@ Neu sind nur die Ablage, das Umschlüsseln und die Regeln, wann die App wem vert
   entfernt meldet, nie auf. Meldet der Server eines davon weiter als aktiv, bricht sie ab. Ein
   Wechsel mit Entfernten schickt `neuVerschluesseln: true` und markiert die Anhang-Köpfe
   (`ersetzen`, siehe Anhänge).
-- Der Tresor-Dienst versiegelt beim Wechsel nur an Konten in der AD-Gruppe, denen er in diesem
-  Tresor Zugang gab, mit genau dem gemerkten Schlüssel (D1, unten).
+- Der Tresor-Dienst versiegelt beim Wechsel nur an Konten, denen er in diesem Tresor Zugang gab,
+  deren gemerkter sub laut authentik in der AD-Gruppe ist, mit genau dem gemerkten Schlüssel (D1,
+  vierte Prüfung; unten).
+- Die App wechselt nach dem Entfernen immer (vierte Prüfung, E1-Rest), unabhängig von
+  `wechselNoetig` und der Mitgliederliste des Servers.
 - Verlauf (`eintrag_verlauf`, seit Migration 009, N6): 30 Tage alle Fassungen, dazu immer die
   jüngste je anderem Schreiber (Konto, auf geteilten Telefonen Konto × Telefon in
   `geaendert_ueber`); höchstens 200 je Eintrag, die ältesten zuerst, die jüngste je Schreiber nie.
@@ -480,10 +491,19 @@ eingebaute ist.
   `schluessel_geaendert`). Ohne Rückfrage nur: derselbe Schlüssel wie bei der letzten Freigabe,
   oder der Admin, dessen Signatur über die Dienstschlüssel stimmt. Ein Konto, das in seiner Ablage
   unter einem anderen `sub` steht, nie.
-- **Fremde Zugänge (N7):** Einen Zugang zu einem verwalteten Tresor, den nicht er selbst
-  ausgestellt hat (z. B. nach einem neuen Dienstschlüssel), nimmt er nur von einem Konto an, dem er
-  mit genau diesem Schlüssel schon Zugang gab (`freigegeben`), oder dessen Schlüssel ein
-  verankerter Admin auf seine eigene Anfrage bestätigt hat; sonst fragt er diese Bestätigung an.
+- **Fremde Zugänge (N7, vierte Prüfung P4-3):** Einen Zugang zu einem verwalteten Tresor, den
+  nicht er selbst ausgestellt hat, nimmt er nur an von einem Konto, das **in diesem Tresor**
+  gemerkt ist (`tresore[<id>].konten`), dessen gemerkter sub laut authentik in der Gruppe ist und
+  dessen Schlüssel dem Pin in `freigegeben` entspricht. Kennt er den Tresor gar nicht (nach einem
+  neuen Dienstschlüssel): Konto laut authentik in der Gruppe, mit Schlüssel aus `freigegeben` oder
+  von einem verankerten Admin auf seine Anfrage bestätigt (sonst fragt er an). Die Version muss
+  höher sein als die gemerkte; gemerkt wird sie erst, wenn der sofortige Wechsel auf einen eigenen
+  Schlüssel gelungen ist.
+- **Invariante (vierte Prüfung):** Austritt, Empfänger eines Wechsels und «Wechsel offen» ergeben
+  sich nur aus authentik (über den *gemerkten* sub) und der eigenen Ablage; Listen des Servers
+  lösen höchstens zusätzlich einen Wechsel aus. Führt der Server ein Konto unter einem anderen sub
+  als gemerkt, gilt es als ausgetreten (ALARM). Fehlt mehr als die Hälfte der gemerkten Personen
+  (mindestens drei) in authentik, tut der Dienst nichts (Status `authentik_zweifel`, Healthcheck rot).
 - **Je Tresor** (dritte Prüfung, D1/D2): `tresore[<id>] = {version, fp, konten, ersetzen}` –
   höchste Schlüsselversion, `fp` = SHA-256(`rosenweg-tresorschluessel|<id>|<v>|` ‖ T), die Konten
   (Konto-ID → `sub`), denen er Zugang gab, und ob Anhänge noch zu ersetzen sind. Einen eigenen
@@ -493,8 +513,9 @@ eingebaute ist.
   mehr als Mitglied führt. Den neuen Schlüssel bekommen nur (AD-Gruppe ∩ gemerkte Konten mit
   genau dem Schlüssel aus `freigegeben`) und er selbst; wen der Server sonst als aktiv meldet,
   steht in `ausgelassen`. Gelingt der Wechsel nicht, gibt er in diesem Tresor niemandem mehr
-  Zugang, bis er gelingt. Alte Ablagen ohne `konten` übernimmt er einmal aus der
-  Mitgliederliste des Servers (nur Konten aus `freigegeben` mit passendem Schlüssel).
+  Zugang, bis er gelingt. Alte Ablagen ohne `konten` übernimmt er einmal aus `freigegeben`
+  (Personen, die laut authentik in der Gruppe sind; seit der vierten Prüfung nicht mehr aus der
+  Mitgliederliste des Servers).
 - **Ohne Anker** (dritte Prüfung, N4): Ist kein Admin verankert, verankert er niemanden selbst
   und gibt keine Zugänge, bis `tresor-dienst.js admin-verankern` lief.
 - **Ablage:** Alles liegt in seiner Ablage beim Server (Format wie oben, `v: 1`,

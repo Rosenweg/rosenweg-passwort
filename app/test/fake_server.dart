@@ -25,6 +25,7 @@ class FakeServer {
   final eintraege = <String, Map<String, Map<String, dynamic>>>{}; // tresor → id → Eintrag
   final verlauf = <String, List<Map<String, dynamic>>>{}; // Eintrag-ID → frühere Fassungen (neueste zuerst)
   final anhaenge = <String, Map<String, Map<String, dynamic>>>{}; // tresor → id → Anhang (mit Inhalt)
+  final verworfen = <Map<String, Object?>>[]; // «verwerfen» der Schlüsselwechsel (P4-4)
   var anhangQuote = 100 * 1024 * 1024;
   var anhangMax = 10 * 1024 * 1024;
 
@@ -573,17 +574,32 @@ class FakeApi implements PasswortApi {
     }
     final alle = s.eintraege[t] ?? {};
     final fassungen = (d['verlauf'] as List? ?? const []).cast<Map<String, Object?>>();
+    // Vierte Prüfung (P4-4): unlesbare Fassungen/Anhänge löschen, unlesbare Einträge in den Papierkorb.
+    final verwerfen = (d['verwerfen'] as Map?)?.cast<String, Object?>() ?? const {};
+    final wegFassungen = (verwerfen['verlauf'] as List? ?? const []).cast<Map<String, Object?>>();
+    final wegAnhaenge = (verwerfen['anhaenge'] as List? ?? const []).cast<String>();
+    final wegEintraege = (verwerfen['eintraege'] as List? ?? const []).cast<String>();
     final soll = {for (final e in alle.keys) for (final f in s.verlauf[e] ?? const <Map<String, dynamic>>[]) '$e|${f['version']}'};
-    final ist = {for (final f in fassungen) '${f['eintragId']}|${f['version']}'};
-    if (soll.length != ist.length || ist.length != fassungen.length || !soll.containsAll(ist)) throw _fehler(409, 'verlauf_geaendert');
+    final istListe = [for (final f in [...fassungen, ...wegFassungen]) '${f['eintragId']}|${f['version']}'];
+    final ist = istListe.toSet();
+    if (soll.length != ist.length || ist.length != istListe.length || !soll.containsAll(ist)) throw _fehler(409, 'verlauf_geaendert');
+    if (!wegEintraege.every(alle.containsKey)) throw _fehler(409, 'eintraege_geaendert');
     final neu = (d['eintraege'] as List).cast<Map<String, Object?>>();
     if (neu.length != alle.length || !neu.every((e) => alle[e['id']]?['version'] == e['basisVersion'])) {
       throw _fehler(409, 'eintraege_geaendert');
     }
     final anh = s.anhaenge[t] ?? {};
     final koepfe = (d['anhaenge'] as List?)?.cast<Map<String, Object?>>() ?? const [];
-    if (koepfe.length != anh.length || !koepfe.every((a) => anh.containsKey(a['id']))) throw _fehler(409, 'anhaenge_geaendert');
+    final kopfIds = [...koepfe.map((a) => a['id']), ...wegAnhaenge];
+    if (kopfIds.length != anh.length || kopfIds.toSet().length != kopfIds.length || !kopfIds.every(anh.containsKey)) {
+      throw _fehler(409, 'anhaenge_geaendert');
+    }
     final v = (tr['version'] as int) + 1;
+    for (final f in wegFassungen) {
+      s.verlauf[f['eintragId']]!.removeWhere((x) => x['version'] == f['version']);
+    }
+    wegAnhaenge.forEach(anh.remove);
+    if (verwerfen.isNotEmpty) s.verworfen.add(verwerfen);
     for (final f in fassungen) {
       s.verlauf[f['eintragId']]!.firstWhere((x) => x['version'] == f['version']).addAll({'umschlag': f['umschlag'], 'schluesselVersion': v});
     }
@@ -598,6 +614,7 @@ class FakeApi implements PasswortApi {
     }
     for (final e in neu) {
       alle[e['id']]!.addAll({'umschlag': e['umschlag'], 'schluesselVersion': v, 'version': (alle[e['id']]!['version'] as int) + 1, 'aenderung': ++s._aenderung});
+      if (wegEintraege.contains(e['id'])) alle[e['id']]!['geloescht'] ??= DateTime.now().toUtc().toIso8601String();
     }
     for (final z in zugaenge) {
       s.mitglieder[t]![z['kontoId']]!.addAll({'versiegelt': z['versiegelt'], 'signatur': z['signatur'], 'bindung': z['bindung'], 'von': _ich, 'version': v});

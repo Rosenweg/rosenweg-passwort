@@ -1834,7 +1834,7 @@ class TresorDienst extends ChangeNotifier {
   /// [entfernt]: Konten, die dieses Gerät gerade entfernt hat (dritte Prüfung, E1). Sie
   /// und alle, die der Server als entfernt meldet, bekommen nie einen neuen Zugang;
   /// führt der Server eines davon weiter als aktiv, bricht der Wechsel ab.
-  Future<WechselErgebnis> schluesselWechseln(String tId, {Set<String> entfernt = const {}}) async {
+  Future<WechselErgebnis> schluesselWechseln(String tId, {Set<String> entfernt = const {}, String? serverWiderspruch}) async {
     for (var versuch = 0; versuch < 3; versuch++) {
       final t = tresore.firstWhere((t) => t.id == tId);
       final alt = _schluessel[tId];
@@ -1923,8 +1923,12 @@ class TresorDienst extends ChangeNotifier {
         entfernte: entfernte,
         zuAendern: [for (final id in (r['zuAendern'] as List).cast<String>()) (id, titel[id] ?? '')],
         ausgelassen: [for (final m in ausgelassen) m.name],
+        verworfen: w.verworfen,
+        serverWiderspruch: serverWiderspruch,
       );
-      if (ergebnis.zuAendern.isNotEmpty || entfernte.isNotEmpty || ausgelassen.isNotEmpty) wechsel.add(ergebnis);
+      if (ergebnis.zuAendern.isNotEmpty || entfernte.isNotEmpty || ausgelassen.isNotEmpty || ergebnis.verworfen.isNotEmpty || serverWiderspruch != null) {
+        wechsel.add(ergebnis);
+      }
       // Anhänge, die ein Entfernter kannte: gleich im Hintergrund neu verschlüsseln – das
       // entscheidet die App selbst (A1), nicht die Zahl, die der Server zurückmeldet.
       if (mitEntfernten && (anhaenge?.isNotEmpty ?? false)) _ersetzenOffen.add(tId);
@@ -2060,15 +2064,19 @@ class TresorDienst extends ChangeNotifier {
     await tresoreLaden();
   }
 
-  /// Entfernen; war die Person aktiv, gleich danach Schlüssel wechseln.
+  /// Entfernen und danach immer den Schlüssel wechseln (vierte Prüfung, E1-Rest): Ob die
+  /// Person den Schlüssel kannte, weiss nur der Server (Mitgliederliste, «wechselNoetig»),
+  /// und dem vertraut die App nicht. Auch wenn nur noch die entfernende Person übrig ist.
+  /// Meint der Server, es sei kein Wechsel nötig, steht das sichtbar im Ergebnis.
   Future<WechselErgebnis?> mitgliedEntfernen(String tId, String wer) async {
-    // War das Mitglied aktiv (kannte es den Schlüssel)? Nicht allein auf die Antwort des Servers verlassen.
-    final vorher = (((await api.mitglieder(tId))['mitglieder'] as List).cast<Map<String, dynamic>>())
-        .any((m) => m['kontoId'] == wer && m['status'] == 'aktiv');
     final r = await api.mitgliedEntfernen(tId, wer);
     await tresoreLaden();
-    if (r['wechselNoetig'] == true || vorher) return schluesselWechseln(tId, entfernt: {wer});
-    return null;
+    return schluesselWechseln(tId,
+        entfernt: {wer},
+        serverWiderspruch: r['wechselNoetig'] == true
+            ? null
+            : 'Der Server meldete nach dem Entfernen, ein Schlüsselwechsel sei nicht nötig. '
+                'Die App hat trotzdem gewechselt. Kommt das öfter vor, bitte den Betrieb informieren.');
   }
 
   /// Selbst austreten.
@@ -2493,8 +2501,18 @@ class TresorDienst extends ChangeNotifier {
   /// Anhänge ersetzt sind (A1: unabhängig von der Zahl des Servers).
   final _ersetzenOffen = <String>{};
 
+  /// Tresore (mit Schlüsselversion), deren Anhang-Köpfe seit dem Start der App schon auf
+  /// «ersetzen» geprüft sind. Vierte Prüfung: [_ersetzenOffen] lebt nur im Speicher; nach
+  /// einem Neustart (oder auf einem anderen Gerät) prüft die App die Köpfe darum einmal
+  /// selbst, statt sich auf die Markierung des Servers zu verlassen.
+  final _ersetzenGeprueft = <String>{};
+
   bool _umschluesselnNoetig(TresorInfo t) =>
-      t.aktiv && !t.verwaltet && t.rolle.darfSchreiben && (t.anhaengeNeuVerschluesseln > 0 || _ersetzenOffen.contains(t.id)) && _schluessel[t.id] != null;
+      t.aktiv &&
+      !t.verwaltet &&
+      t.rolle.darfSchreiben &&
+      (t.anhaengeNeuVerschluesseln > 0 || _ersetzenOffen.contains(t.id) || !_ersetzenGeprueft.contains('${t.id}|${_schluessel[t.id]?.version}')) &&
+      _schluessel[t.id] != null;
 
   /// Offene Anhänge aller Tresore im Hintergrund neu verschlüsseln (nicht doppelt,
   /// nicht am geteilten Telefon). Auch der Knopf «Erneut versuchen».
@@ -2544,8 +2562,11 @@ class TresorDienst extends ChangeNotifier {
         kopf?.vernichten();
       }
     }
+    _ersetzenGeprueft.add('$tId|${t.version}');
+    if (liste.isEmpty && !_ersetzenOffen.contains(tId) && info.anhaengeNeuVerschluesseln == 0) return;
     var fertig = 0;
     var unlesbar = 0;
+    var nichtBestaetigt = 0;
     anhaengeUnlesbar.removeWhere((u) => u.tresorId == tId);
     umschluesselung = AnhangUmschluesselung(tresorName: info.anzeigeName, fertig: 0, alle: liste.length);
     notifyListeners();
@@ -2582,7 +2603,10 @@ class TresorDienst extends ChangeNotifier {
         }
         await api.anhangErsetzen(tId, roh.id, neu.id, t.version, neu.kopf, neu.inhalt);
       } on AntwortFehler catch (f) {
-        if (f.status != 404) rethrow; // 404: inzwischen gelöscht oder von einem anderen Gerät ersetzt
+        if (f.status != 404) rethrow;
+        // 404: inzwischen gelöscht oder von einem anderen Gerät ersetzt – oder der Server behauptet
+        // es nur. Nicht als erledigt zählen: beim nächsten Lauf Liste neu holen und Köpfe prüfen.
+        nichtBestaetigt++;
       } finally {
         alt.vernichten();
       }
@@ -2590,7 +2614,11 @@ class TresorDienst extends ChangeNotifier {
       umschluesselung = AnhangUmschluesselung(tresorName: info.anzeigeName, fertig: fertig, alle: liste.length - unlesbar);
       notifyListeners();
     }
-    _ersetzenOffen.remove(tId);
+    if (nichtBestaetigt == 0) {
+      _ersetzenOffen.remove(tId);
+    } else {
+      _ersetzenOffen.add(tId);
+    }
     if (tId == tresorId && _konto != null) await _anhaengeLaden();
   }
 
