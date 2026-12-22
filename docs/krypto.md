@@ -453,7 +453,9 @@ eingebaute ist.
   Admin-Schlüssel, den ein **schon verankerter** anderer Admin bestätigt hat (Zweck
   `kontoschluessel-bestaetigt`, Anfrage mit Grund `admin_neu` bzw. `admin_schluessel_geaendert`),
   (c) am Dienst selbst: `tresor-dienst.js admin-verankern <konto|sub> [--ersetzen]` nach dem
-  Prüfcode-Vergleich. Bis dahin zählen Bestätigungen dieses Admins nicht.
+  Vergleich mit dem eigenen Prüfcode des Admins (seine App: Einstellungen → «Mein Prüfcode»).
+  Bis dahin zählen Bestätigungen dieses Admins nicht. Ob sein Schlüssel richtig verankert ist,
+  zeigt die App jedem Admin selbst (Admin-Liste, unten).
 - **Schlüssel der Mitglieder:** Je `sub` merkt er sich den Kontoschlüssel, dem er Zugang gab.
   Einem Konto, das er noch nicht kennt (neues Mitglied, auch das erste eines neuen Tresors), oder
   einer bekannten Person mit anderem Schlüssel (Konto zurückgesetzt oder neues Konto mit gleichem
@@ -476,6 +478,45 @@ eingebaute ist.
   zusätzlich in `/daten/ablage-stand.json` (Volume). Leere, ältere oder bei gleicher Version
   andere Ablage → Alarm im Log, der Dienst gibt keine Zugänge mehr (Healthcheck schlägt an), bis
   `tresor-dienst.js ablage-annehmen` ausgeführt ist.
+
+### Admin-Liste (seit App 0.7.2, Migration 010)
+
+Nach jedem Lauf veröffentlicht der Dienst die bei ihm verankerten Admin-Schlüssel, signiert mit
+seinem Dienstschlüssel – nur wenn sie sich geändert haben oder die Liste beim Server fehlt, nicht
+stimmt oder falsch signiert ist (`PUT /dienst/admin-liste`, Version jeweils +1). JSON:
+
+```json
+{"dienstKonto": "<uuid>", "version": 3, "zeit": "2026-12-22T10:15:30.123Z",
+ "admins": [{"sub": "…", "kontoId": "<uuid>", "box": "<b64>", "sign": "<b64>"}], "signatur": "<b64>"}
+```
+
+Signiert wird (Ed25519 mit dem Dienstschlüssel), Admins nach `sub` sortiert:
+
+```
+'rwpw1|dienst-admins|<dienstKonto>|<version>|<zeit>|<anzahl>'
+‖ je Admin: u32-BE Länge(sub) ‖ sub (UTF-8) ‖ Konto-ID (16 Byte) ‖ boxPk (32) ‖ signPk (32)
+```
+
+Die `sub` steht wegen der Längenangabe nicht in den Zusatzdaten (sie darf `|` enthalten).
+Testvektor: `server/test/admin-liste-vektor.json` (Node: `server/test/admin-liste.test.js`,
+Dart: `app/test/admin_liste_test.dart`). Code: `server/lib/pruefen.js` `adminListeText`,
+`app/lib/dienste/admin_liste.dart`.
+
+Die App eines Admins (Seite «Tresor-Dienst», Abschnitt «Dein Admin-Schlüssel») holt die Liste
+(`GET /dienst/admin-liste`, nur Admins und der Dienst) und prüft:
+
+1. Der Dienst beim Server (`/dienst/status`) hat eine gültige Selbstsignatur und passt zum
+   eingebauten Dienstschlüssel (N2); sonst rot.
+2. Die Liste gehört zu diesem Dienst-Konto und die Signatur stimmt; fehlt sie oder stimmt sie
+   nicht: rot («nicht vom Tresor-Dienst signiert»). Keine Liste: rot («noch keine Liste»).
+3. Grün nur, wenn der Eintrag mit der eigenen Konto-ID genau die Schlüssel hat, die die App aus
+   dem eigenen Kontoschlüssel ableitet. Gleiche Konto-ID mit anderen Schlüsseln, oder (laut
+   Server) dieselbe Person unter einem anderen Konto: rot «anderer Schlüssel». Sonst rot «nicht
+   hinterlegt».
+
+Namen und die Angabe «das bist du» liefert der Server dazu, unsigniert und nur zur Anzeige; Grün
+hängt nie davon ab. Der Server prüft die Signatur nur als Plausibilität und nimmt nur höhere
+Versionen an.
 
 ## Konto zurücksetzen (frische Anmeldung)
 

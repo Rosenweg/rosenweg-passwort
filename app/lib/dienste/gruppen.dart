@@ -129,7 +129,7 @@ class TresorInfo {
   /// Text für einen wartenden Tresor.
   String get wartetText => switch (wartetAuf) {
     'admin' => 'Ein Admin muss deinen Schlüssel bestätigen (neues Mitglied oder Konto zurückgesetzt), bevor du '
-        'Zugang bekommst. Zeig ihm dazu deinen Prüfcode (Einstellungen, «Mein Prüfcode»).',
+        'Zugang bekommst. Zeig ihm dazu deinen eigenen Prüfcode (Einstellungen → «Mein Prüfcode»).',
     'dienst' => 'Wartet auf den Tresor-Dienst (meist innert einer Minute).',
     _ => 'Wartet auf Freischaltung durch ein Mitglied.',
   };

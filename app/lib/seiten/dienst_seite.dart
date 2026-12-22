@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Tresor-Dienst (nur Admins): Stand des Dienstes, verwaltete AD-Tresore und
-// Bestätigungen. Bestätigen heisst: Fingerabdruck mit der Ausgabe des Dienstes
-// (oder mit der betroffenen Person) vergleichen, frisch bei authentik
-// anmelden, dann signiert die App die Schlüssel mit dem eigenen Kontoschlüssel.
+// Tresor-Dienst (nur Admins): eigener Admin-Schlüssel beim Dienst (automatisch
+// geprüft), Stand des Dienstes, verwaltete AD-Tresore und Bestätigungen.
+// Bestätigen heisst: Prüfcode des Tresor-Dienstes mit der Ausgabe auf dem Server
+// (bzw. den Prüfcode einer Person mit deren eigenem Prüfcode) vergleichen, frisch
+// bei authentik anmelden, dann signiert die App die Schlüssel mit dem eigenen
+// Kontoschlüssel.
 import 'package:material_ui/material_ui.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
 
+import '../dienste/admin_liste.dart';
 import '../dienste/gruppen.dart';
 import '../dienste/tresor_dienst.dart';
 import '../werkzeuge.dart';
@@ -26,6 +29,8 @@ class _DienstSeiteState extends State<DienstSeite> {
   ({Map<String, dynamic> daten, String fingerabdruck})? _dienst;
   List<Map<String, dynamic>>? _verwaltet;
   List<Bestaetigung>? _bestaetigungen;
+  AdminPruefung? _adminPruefung;
+  String? _adminFehler;
   String? _fehler;
   bool _arbeitet = false;
 
@@ -47,7 +52,65 @@ class _DienstSeiteState extends State<DienstSeite> {
       });
     } catch (e) {
       if (mounted) setState(() => _fehler = TresorDienst.fehlerText(e));
+      return;
     }
+    // Eigener Admin-Schlüssel beim Dienst: signierte Liste des Dienstes, selbst geprüft.
+    try {
+      final p = await d.adminPruefungLaden(_dienst?.daten);
+      if (mounted) {
+        setState(() {
+          _adminPruefung = p;
+          _adminFehler = null;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _adminPruefung = null;
+          _adminFehler = TresorDienst.fehlerText(e);
+        });
+      }
+    }
+  }
+
+  /// Abschnitt «Dein Admin-Schlüssel»: grün/rot aus der signierten Liste des Dienstes,
+  /// dazu die verankerten Admins mit Namen (ohne Codes).
+  List<Widget> _adminAbschnitt(TextTheme textTheme) {
+    final p = _adminPruefung;
+    return [
+      Text('Dein Admin-Schlüssel', style: textTheme.titleMedium),
+      const SizedBox(height: 4),
+      if (p == null && _adminFehler == null) const Padding(padding: EdgeInsets.all(12), child: LadeAnzeige()),
+      if (_adminFehler != null)
+        Hinweis('Die Liste der Admin-Schlüssel liess sich nicht laden: $_adminFehler', art: HinweisArt.fehler),
+      if (p != null)
+        KeyedSubtree(
+          key: Key('admin-pruefung-${p.stand.name}'),
+          child: Hinweis(p.text, art: p.gut ? HinweisArt.gut : p.stand == AdminPruefStand.gesperrt ? HinweisArt.info : HinweisArt.fehler),
+        ),
+      const SizedBox(height: 4),
+      Text('Die App prüft das selbst: Der Tresor-Dienst veröffentlicht die Admin-Schlüssel, die er kennt, mit seiner '
+          'Signatur. Du musst dafür keine Codes vergleichen.', style: textTheme.bodySmall),
+      if (p != null && p.admins.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Card(
+          child: Column(children: [
+            ListTile(
+              dense: true,
+              title: const Text('Beim Tresor-Dienst hinterlegte Admins'),
+              subtitle: p.zeit == null ? null : Text('Stand ${datumZeit(DateTime.parse(p.zeit!).toLocal())}'),
+            ),
+            for (final a in p.admins)
+              ListTile(
+                key: Key('verankert-${a.kontoId}'),
+                leading: Icon(a.kontoId == d.kontoId ? Icons.verified_user_outlined : Icons.admin_panel_settings_outlined),
+                title: Text('${a.name ?? 'Unbekanntes Konto'}${a.kontoId == d.kontoId ? ' (du)' : ''}'),
+                subtitle: a.ich && a.kontoId != d.kontoId ? const Text('Für dich, aber mit einem anderen Konto') : null,
+              ),
+          ]),
+        ),
+      ],
+    ];
   }
 
   Future<void> _bestaetigen(Bestaetigung b) async {
@@ -63,18 +126,29 @@ class _DienstSeiteState extends State<DienstSeite> {
           width: 460,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text(b.dienst
-                ? 'Vergleiche diesen Fingerabdruck mit der Ausgabe des Tresor-Dienstes auf seinem Container '
-                    '(«node tresor-dienst.js pruefcode»). Nur wenn alles übereinstimmt, bestätigen.'
+                ? 'Vergleiche den Prüfcode des Tresor-Dienstes unten mit der Ausgabe auf seinem Server '
+                    '(«node tresor-dienst.js pruefcode», Zeile «Prüfcode des Tresor-Dienstes»). Nicht mit deinem eigenen '
+                    'Prüfcode. Nur wenn alles übereinstimmt, bestätigen.'
                 : b.grund == 'neues_mitglied'
                 ? '${b.name} ist neu in einer AD-Gruppe mit verwaltetem Tresor. Der Tresor-Dienst gibt Zugang erst, '
-                    'wenn du den Schlüssel bestätigst. Vergleiche den Fingerabdruck mit der Person selbst – persönlich '
-                    'oder am Telefon, nicht per Mail (sie sieht ihn in der App unter Einstellungen, «Mein Prüfcode»). Stimmt er nicht, ablehnen '
-                    'und die Technik informieren.'
-                : '${b.name} hat einen neuen Kontoschlüssel (Konto zurückgesetzt?). Vergleiche den Fingerabdruck '
-                    'mit der Person selbst – persönlich oder am Telefon, nicht per Mail. Hat sie das Konto nicht selbst '
-                    'zurückgesetzt, ablehnen und die Technik informieren.'),
+                    'wenn du den Schlüssel bestätigst. Vergleiche den Prüfcode von ${b.name} unten mit dem eigenen Prüfcode '
+                    'dieser Person – persönlich oder am Telefon, nicht per Mail. Sie findet ihn in ihrer App unter '
+                    'Einstellungen → «Mein Prüfcode». Stimmt er nicht, ablehnen und die Technik informieren.'
+                : '${b.name} hat einen neuen Kontoschlüssel (Konto zurückgesetzt?). Vergleiche den Prüfcode von ${b.name} '
+                    'unten mit dem eigenen Prüfcode dieser Person (ihre App: Einstellungen → «Mein Prüfcode») – persönlich '
+                    'oder am Telefon, nicht per Mail. Hat sie das Konto nicht selbst zurückgesetzt, ablehnen und die '
+                    'Technik informieren.'),
             const SizedBox(height: 12),
+            Text(b.dienst ? 'Prüfcode des Tresor-Dienstes' : 'Prüfcode von ${b.name}', style: Theme.of(c).textTheme.labelLarge),
+            const SizedBox(height: 4),
             PruefcodeAnzeige(d.fingerabdruckVon(b)),
+            if (b.dienst) ...[
+              const SizedBox(height: 8),
+              d.dienstPasstSchluessel(b.schluessel)
+                  ? const Hinweis('Stimmt mit dem in die App eingebauten Code des Tresor-Dienstes überein.', art: HinweisArt.gut)
+                  : const Hinweis('Stimmt NICHT mit dem in die App eingebauten Code des Tresor-Dienstes überein – nicht bestätigen.',
+                      art: HinweisArt.fehler),
+            ],
             const SizedBox(height: 12),
             const Text('Danach meldest du dich bei authentik nochmals an (Passwort; an einer Rosenweg-Station '
                 'automatisch mit der Anmeldung der Station) und entsperrst die App. '
@@ -197,7 +271,9 @@ class _DienstSeiteState extends State<DienstSeite> {
                 if (_fehler != null) Hinweis(_fehler!, art: HinweisArt.fehler),
                 if (b == null && _fehler == null) const Padding(padding: EdgeInsets.all(24), child: LadeAnzeige()),
                 if (b != null) ...[
-                  Text('Dienst', style: textTheme.titleMedium),
+                  ..._adminAbschnitt(textTheme),
+                  const SizedBox(height: 16),
+                  Text('Tresor-Dienst', style: textTheme.titleMedium),
                   const SizedBox(height: 4),
                   Card(
                     child: dienst == null
@@ -213,7 +289,18 @@ class _DienstSeiteState extends State<DienstSeite> {
                                 : dienst.daten['bestaetigt'] != null
                                 ? 'Bestätigt und aktiv'
                                 : 'Wartet auf die Bestätigung eines Admins'),
-                            subtitle: Text('Fingerabdruck: ${dienst.fingerabdruck}'),
+                            subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              const SizedBox(height: 4),
+                              d.dienstPasst(dienst.daten)
+                                  ? const StatusSchild('passt zum in die App eingebauten Tresor-Dienst', art: StatusArt.gut,
+                                      key: Key('dienst-pin-gut'))
+                                  : const StatusSchild('nicht der in die App eingebaute Tresor-Dienst – melden',
+                                      art: StatusArt.schlecht, key: Key('dienst-pin-falsch')),
+                              const SizedBox(height: 8),
+                              Text('Code des Tresor-Dienstes – nur beim Einrichten des Dienstes mit der Ausgabe auf dem '
+                                  'Server vergleichen (nicht dein eigener Prüfcode):', style: textTheme.bodySmall),
+                              SelectableText(dienst.fingerabdruck, style: textTheme.bodySmall?.copyWith(fontFamily: 'monospace')),
+                            ]),
                           ),
                   ),
                   const SizedBox(height: 16),

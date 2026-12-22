@@ -796,10 +796,12 @@ Reihenfolge: **Voraussetzungen → Server → Tresor-Dienst → App.**
   Punkt 4) – sonst schlägt die Anmeldung auf Android fehl. Prüfen: `adb shell pm get-app-links
   ch.rosenweg4303.passwort` zeigt `verified`. `OIDC_APP_RUECKSPRUNG` beim Server wird dafür nicht
   mehr gebraucht, schadet aber nicht.
-- **Dienstschlüssel in der App (N2):** Die App hat den Prüfcode des Tresor-Dienstes eingebaut
+- **Dienstschlüssel in der App (N2):** Die App hat den Prüfcode **des Tresor-Dienstes** eingebaut
   (`39069 24985 76392 83530 74797 40560`, `app/lib/dienste/dienst_pin.dart`). Auf CT 153
-  vergleichen: `docker compose run --rm tresor-dienst node tresor-dienst.js pruefcode` muss genau
-  diesen Code zeigen. Die Ausgabe enthält auch den vollen öffentlichen Schlüssel (hex); soll die
+  vergleichen: `docker compose run --rm tresor-dienst node tresor-dienst.js pruefcode` muss in
+  der Zeile «Prüfcode des Tresor-Dienstes» genau diesen Code zeigen. (Das ist nicht der eigene
+  Prüfcode eines Admins; den zeigt die App unter Einstellungen → «Mein Prüfcode».) Die App 0.7.2
+  zeigt auf der Seite «Tresor-Dienst» selbst grün an, ob der Dienst beim Server dazu passt. Die Ausgabe enthält auch den vollen öffentlichen Schlüssel (hex); soll die
   App den vollen Schlüssel statt des Prüfcodes prüfen, beim Bauen
   `--dart-define=DIENST_SCHLUESSEL=<hex>` setzen (bzw. die Vorgabe in `dienst_pin.dart` ersetzen).
   **Ein neuer Dienstschlüssel (`einrichten --ersetzen`) braucht ab jetzt eine neue App-Version**
@@ -827,15 +829,20 @@ Was mit **älteren Apps** passiert, solange der Server neu ist:
   zurückgeholt? Angriff?). Nur wenn erklärt:
   `docker compose run --rm tresor-dienst node tresor-dienst.js ablage-annehmen`, danach neu starten.
 - Admin-Schlüssel werden verankert und nie mehr überschrieben (N4). Gleich nach dem Ausrollen
-  prüfen: `docker compose run --rm tresor-dienst node tresor-dienst.js admins` listet die
-  verankerten Admins mit Prüfcode. Jeden Prüfcode mit «Mein Prüfcode» in der App dieses Admins
-  vergleichen. Stimmt einer nicht: Dienst anhalten und melden (die Anker aus der alten Ablage
-  stammen evtl. vom Server).
+  prüfen (ab Server/Dienst/App 0.7.2, Abschnitt 19): **Jeder Admin öffnet in der App die Seite
+  «Tresor-Dienst» und achtet auf das grüne Häkchen** unter «Dein Admin-Schlüssel» («Dein
+  Admin-Schlüssel ist beim Tresor-Dienst richtig hinterlegt»). Die App prüft das selbst; es
+  muss kein Code abgelesen werden. Rot («anderer Schlüssel», «nicht hinterlegt», «nicht
+  signiert»): Dienst anhalten und melden (die Anker aus der alten Ablage stammen evtl. vom
+  Server). Nur von Hand, falls nötig: `node tresor-dienst.js admins` zeigt je Admin dessen
+  **eigenen** Prüfcode – zu vergleichen mit Einstellungen → «Mein Prüfcode» in der App dieses
+  Admins, **nicht** mit dem Prüfcode des Tresor-Dienstes (`39069 …`).
 - Neuer Admin oder Admin mit neuem Schlüssel (Konto zurückgesetzt): Der Dienst fragt eine
   Bestätigung an (Grund «Admin neu» / «Admin-Schlüssel geändert»); ein **anderer**, schon
-  verankerter Admin bestätigt sie in der App. Gibt es keinen anderen: am Dienst nach
-  Prüfcode-Vergleich `node tresor-dienst.js admin-verankern <konto-id|sub>` (bei geändertem
-  Schlüssel zusätzlich `--ersetzen`).
+  verankerter Admin bestätigt sie in der App (dabei den Prüfcode der Person mit **ihrem eigenen**
+  Prüfcode vergleichen: ihre App, Einstellungen → «Mein Prüfcode»). Gibt es keinen anderen: am
+  Dienst `node tresor-dienst.js admin-verankern <konto-id|sub>` (bei geändertem Schlüssel
+  zusätzlich `--ersetzen`); der Befehl zeigt den eigenen Prüfcode der Person zum Vergleich.
 - Offene Bestätigungen, um die der Dienst nicht selbst gebeten hat (vor dem Update gestellt),
   fragt er einmal neu an; Admins sehen sie dann nochmals.
 
@@ -859,6 +866,38 @@ kommt mit dem Server). Hinweise für die Leute:
 **Zurückrollen:** Server und Dienst können auf den vorherigen Stand zurück (die neuen Spalten
 stören den alten Code nicht). Danach fehlen Sitzungspflicht, Bindungen und Admin-Anker-Schutz
 wieder. Die App 0.7.1 bleibt mit dem alten Server lauffähig.
+
+## 19. Admin-Schlüssel selbst prüfen (App 0.7.2, Migration 010)
+
+Der Tresor-Dienst veröffentlicht die bei ihm verankerten Admin-Schlüssel, signiert mit seinem
+Dienstschlüssel; die App jedes Admins prüft damit selbst, ob ihr eigener Schlüssel richtig
+verankert ist (`docs/krypto.md`, «Admin-Liste»). Ersetzt das Ablesen von Prüfcodes mit
+`tresor-dienst.js admins` aus Abschnitt 18. Reihenfolge: **Server → Tresor-Dienst → App.**
+
+1. **Server** wie unter «Update» ausrollen. Die Migration `010_admin_liste.sql` legt die Tabelle
+   `dienst_admin_liste` an (eine Zeile je Dienst-Konto). Neue Routen: `PUT /dienst/admin-liste`
+   (nur der Dienst), `GET /dienst/admin-liste` (Admins und der Dienst).
+2. **Tresor-Dienst** (CT 153) mit demselben Image neu starten. Beim nächsten Lauf (Signal oder
+   spätestens nach `DIENST_SEKUNDEN`) steht im Log «Admin-Liste veröffentlicht (Version 1, n
+   Admins)». Danach nur noch, wenn sich die Anker ändern. Ein älterer Server (ohne Route) gibt
+   einmal «Admin-Liste nicht veröffentlicht» im Log; sonst läuft der Dienst normal weiter.
+3. **App 0.7.2** verteilen. Dann **jeder Admin**: Menü → Tresor-Dienst, Abschnitt «Dein
+   Admin-Schlüssel»:
+   - grün «Dein Admin-Schlüssel ist beim Tresor-Dienst richtig hinterlegt» → fertig.
+   - rot «anderer Schlüssel hinterlegt» → Dienst anhalten (`docker compose stop tresor-dienst`)
+     und melden: der Anker stammt evtl. vom Server. Richtigstellen am Dienst mit
+     `admin-verankern <sub> --ersetzen` nach Vergleich mit dem eigenen Prüfcode dieses Admins.
+   - rot «nicht hinterlegt» → ein anderer, schon verankerter Admin bestätigt (Seite
+     Tresor-Dienst → Bestätigungen), oder am Dienst `admin-verankern`.
+   - rot «noch keine Liste» → Dienst läuft noch nicht mit der neuen Version oder hatte noch
+     keinen Lauf (Log prüfen).
+   - rot «nicht vom Tresor-Dienst signiert» → melden (Liste beim Server verändert).
+   Darunter zeigt die Seite die beim Dienst hinterlegten Admins mit Namen, und im Abschnitt
+   «Tresor-Dienst» grün, dass der Dienst zum in die App eingebauten passt. Den dort klein
+   gezeigten Code des Tresor-Dienstes braucht man nur beim Einrichten des Dienstes.
+
+**Zurückrollen:** Server und Dienst können zurück (die Tabelle stört den alten Code nicht). Die
+App 0.7.2 zeigt mit einem alten Server oder Dienst rot «noch keine Liste»; sonst läuft sie normal.
 
 ## Update / Zurückrollen
 

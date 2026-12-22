@@ -308,6 +308,68 @@ function einbinden(api, h) {
     return antwort(r.rowCount ? 201 : 200, { ok: true, neu: r.rowCount === 1 });
   }));
 
+  /**
+   * Admin-Liste veröffentlichen: die beim Dienst verankerten Admin-Schlüssel, signiert
+   * mit dem Dienstschlüssel (docs/krypto.md, «Admin-Liste»). Der Server prüft die
+   * Signatur nur als Plausibilität; die Apps prüfen sie selbst gegen den eingebauten
+   * Dienstschlüssel. Nur vorwärts (Version grösser als die gespeicherte).
+   */
+  api.put('/dienst/admin-liste', mitTransaktion(async (req, res, db) => {
+    if (!nurDienst(req, res)) return null;
+    const d = await dienstKonto(db);
+    if (!d) return antwort(409, { fehler: 'kein_konto' });
+    const b = req.body || {};
+    if (!Array.isArray(b.admins) || b.admins.length > 200) throw new P.EingabeFehler('admins');
+    const liste = {
+      dienstKonto: P.uuid(b.dienstKonto, 'dienstKonto'),
+      version: P.ganzzahl(b.version, 'version', { min: 1 }),
+      zeit: P.text(b.zeit, 'zeit', { max: 40, leer: false }),
+      admins: b.admins.map((a, i) => ({
+        sub: P.text(a?.sub, `admins.${i}.sub`, { max: 200, leer: false }),
+        kontoId: P.uuid(a?.kontoId, `admins.${i}.kontoId`),
+        box: b64(P.bytes(a?.box, `admins.${i}.box`, { genau: 32 })),
+        sign: b64(P.bytes(a?.sign, `admins.${i}.sign`, { genau: 32 })),
+      })),
+    };
+    // P.text kürzt Leerzeichen: dann stimmt die Signatur nicht mehr – lieber ablehnen.
+    if (liste.zeit !== b.zeit || liste.admins.some((a, i) => a.sub !== b.admins[i].sub)) throw new P.EingabeFehler('admins', 'leerzeichen');
+    const signatur = P.bytes(b.signatur, 'signatur', { genau: 64 });
+    if (liste.dienstKonto !== d.id) return antwort(409, { fehler: 'anderer_dienst' });
+    const text = P.adminListeText({ ...liste, admins: liste.admins.map((a) => ({ ...a, box: Buffer.from(a.box, 'base64'), sign: Buffer.from(a.sign, 'base64') })) });
+    if (!P.signaturOk(d.sign_public, text, signatur)) throw new P.EingabeFehler('signatur', 'signatur');
+    const { rows: [alt] } = await db.query('SELECT version FROM dienst_admin_liste WHERE dienst_konto = $1 FOR UPDATE', [d.id]);
+    if (alt && alt.version >= liste.version) return antwort(409, { fehler: 'version', version: alt.version });
+    await db.query(
+      `INSERT INTO dienst_admin_liste (dienst_konto, version, inhalt, signatur) VALUES ($1,$2,$3,$4)
+       ON CONFLICT (dienst_konto) DO UPDATE SET version = $2, inhalt = $3, signatur = $4, gespeichert = now()`,
+      [d.id, liste.version, liste, signatur]);
+    await protokoll(db, d.id, 'admin_liste_veroeffentlicht', {}, { version: liste.version, admins: liste.admins.length });
+    return antwort(200, { ok: true, version: liste.version });
+  }));
+
+  /**
+   * Admin-Liste lesen: der Dienst selbst (vergleicht vor dem Veröffentlichen) und Admins.
+   * Zu jedem Eintrag liefert der Server den Namen und «ich» (gleiche authentik-sub wie
+   * die anfragende Person) mit – beides nicht signiert, nur zur Anzeige.
+   */
+  api.get('/dienst/admin-liste', asynchron(async (req, res) => {
+    if (!req.nutzer.dienst && !(await nurAdmin(req, res))) return;
+    const d = await dienstKonto(pool);
+    if (!d) return res.status(404).json({ fehler: 'kein_dienst' });
+    const { rows: [l] } = await pool.query('SELECT version, inhalt, signatur, gespeichert FROM dienst_admin_liste WHERE dienst_konto = $1', [d.id]);
+    if (!l) return res.status(404).json({ fehler: 'keine_liste' });
+    const ids = (l.inhalt.admins || []).map((a) => a.kontoId);
+    const { rows: konten } = await pool.query('SELECT id, name FROM konto WHERE id = ANY($1::uuid[])', [ids]);
+    const name = new Map(konten.map((k) => [k.id, k.name]));
+    res.json({
+      liste: { ...l.inhalt, signatur: b64(l.signatur) },
+      gespeichert: l.gespeichert,
+      angaben: (l.inhalt.admins || []).map((a) => ({
+        kontoId: a.kontoId, name: name.get(a.kontoId) ?? null, ich: !req.nutzer.dienst && a.sub === req.nutzer.sub,
+      })),
+    });
+  }));
+
   // ══════════════════ Für Personen ══════════════════
 
   /** Öffentliche Angaben zum Tresor-Dienst (jede angemeldete Person). */

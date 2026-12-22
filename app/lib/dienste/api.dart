@@ -203,6 +203,16 @@ class PasswortApi {
   Future<void> verwaltetAnlegen(String id, String adGruppe) =>
       _anfrage('POST', '/tresore', {'id': id, 'art': 'verwaltet', 'adGruppe': adGruppe});
   Future<Map<String, dynamic>?> dienstStatus() async => (await _anfrage('GET', '/dienst/status'))['dienst'] as Map<String, dynamic>?;
+  /// Vom Tresor-Dienst signierte Liste der verankerten Admins (nur Admins); null = keine
+  /// (noch nicht veröffentlicht, kein Dienst oder älterer Server).
+  Future<Map<String, dynamic>?> dienstAdminListe() async {
+    try {
+      return await _anfrage('GET', '/dienst/admin-liste');
+    } on AntwortFehler catch (e) {
+      if (e.status == 404) return null;
+      rethrow;
+    }
+  }
   Future<List<Map<String, dynamic>>> verwaltet() async =>
       ((await _anfrage('GET', '/verwaltet'))['tresore'] as List).cast<Map<String, dynamic>>();
   Future<Map<String, dynamic>> bestaetigungen() => _anfrage('GET', '/bestaetigungen');

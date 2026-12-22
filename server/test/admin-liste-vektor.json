@@ -1,0 +1,46 @@
+{
+  "beschreibung": "Admin-Liste des Tresor-Dienstes (docs/krypto.md «Admin-Liste»): gemeinsamer Testvektor für server/test/admin-liste.test.js und app/test/admin_liste_test.dart. Erzeugt mit libsodium (Kontoschlüssel aus festen Geheimnissen, Ed25519 ist deterministisch).",
+  "dienst": {
+    "kontoId": "0d1e2f30-4152-4637-8899-aabbccddeeff",
+    "geheimnis": "1111111111111111111111111111111111111111111111111111111111111111",
+    "box": "dYdJYVEKWOkiECdfxoERk7EpvPyt7GeBQmloWYWe020=",
+    "sign": "BAc4jtAU7MQ2WlbIccMD5ibQOEyJAyJZFZpQBLFlVEI=",
+    "signatur": "RhK8wzePRM+EEroOK2RwumiOPMj0UsWZljWGevhSYmjO6MMc3O2JPGAz1WewzFZOddYduHRGWPGumxV9XncABA==",
+    "pruefcode": "10909 28646 04906 70168 12772 34967"
+  },
+  "admins": [
+    {
+      "sub": "a1b2c3-technik",
+      "kontoId": "11111111-2222-4333-8444-555555555555",
+      "geheimnis": "2222222222222222222222222222222222222222222222222222222222222222",
+      "signatur": "xN4MpWhNLKck1XjYCmHXq9mvrR1Wawt88W1MzwrZTXhrLqUMkv74n5YChWyid2Iuiexkf8wTZROukPA9OgTKBw=="
+    },
+    {
+      "sub": "präsident|ü",
+      "kontoId": "66666666-7777-4888-9999-aaaaaaaaaaaa",
+      "geheimnis": "3333333333333333333333333333333333333333333333333333333333333333",
+      "signatur": "fBW+wIClLu1iMY62S/lcixpnidXP5spCIZmt72+DkuiUwbEEy13uAduvyOY5pFNQkJ4dxuy/KYmEQW2RYJBiBA=="
+    }
+  ],
+  "liste": {
+    "dienstKonto": "0d1e2f30-4152-4637-8899-aabbccddeeff",
+    "version": 3,
+    "zeit": "2026-12-22T10:15:30.123Z",
+    "admins": [
+      {
+        "sub": "a1b2c3-technik",
+        "kontoId": "11111111-2222-4333-8444-555555555555",
+        "box": "AdmRWo006Eq+Tql+YVfw1wjSq1qBeMepxvaSJ1DeIHk=",
+        "sign": "4Wd/bszEPcflwiQn2zxVTM+brb9mL18yUSfYa9ip3sw="
+      },
+      {
+        "sub": "präsident|ü",
+        "kontoId": "66666666-7777-4888-9999-aaaaaaaaaaaa",
+        "box": "KZGv6YaEV0RaJ6CxS3AwqhYe4YyKO2Dcb2FM72TjJg0=",
+        "sign": "trprIwAY4gg2ZlrrJqW3Rf27kkui/vzsf1DOJlcjAhA="
+      }
+    ],
+    "signatur": "p5rJIxR7kCPGtfPP0yAORWW0bdGcgWwt9X61ozxu33lvyJ0eyiV+vH+cDHOeMSPfVL3ijI1MYE9S7IxRLNpNBA=="
+  },
+  "text": "72777077317c6469656e73742d61646d696e737c30643165326633302d343135322d343633372d383839392d6161626263636464656566667c337c323032362d31322d32325431303a31353a33302e3132335a7c320000000e6131623263332d746563686e696b1111111122224333844455555555555501d9915a8d34e84abe4ea97e6157f0d708d2ab5a8178c7a9c6f6922750de2079e1677f6eccc43dc7e5c22427db3c554ccf9badbf662f5f325127d86bd8a9decc0000000d7072c3a4736964656e747cc3bc66666666777748889999aaaaaaaaaaaa2991afe9868457445a27a0b14b7030aa161ee18c8a3b60dc6f614cef64e3260db6ba6b230018e20836665aeb26a5b745fdbb924ba2fefcec7f50ce2657230210"
+}

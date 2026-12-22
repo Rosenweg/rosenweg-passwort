@@ -190,8 +190,9 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
         EinstellungsAbschnitt(
           titel: 'Mein Prüfcode',
           symbol: Icons.verified_user_outlined,
-          erklaerung: 'Wer dich für einen Gruppentresor freischaltet, vergleicht diesen Code mit dir – '
-              'persönlich oder am Telefon. So kann niemand einen falschen Schlüssel unterschieben.',
+          erklaerung: 'Dein eigener Prüfcode (nicht der des Tresor-Dienstes). Wer dich für einen Gruppentresor '
+              'freischaltet oder deinen Schlüssel bestätigt, vergleicht diesen Code mit dir – persönlich oder am Telefon. '
+              'So kann niemand einen falschen Schlüssel unterschieben.',
           zeilen: [
             Padding(padding: const EdgeInsets.all(16), child: PruefcodeAnzeige(d.meinPruefcode)),
           ],
