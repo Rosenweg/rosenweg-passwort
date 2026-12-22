@@ -273,10 +273,20 @@ async function ersatzQuittieren() {
   const { d } = dienstBauen();
   const liste = await d.ersatzListe();
   if (!liste.length) return console.log('Keine ersetzten Schlüssel offen.');
-  console.log('Ersetzte Schlüssel (Konto zurückgesetzt, von einem Admin mit Bindung bestätigt):\n');
-  for (const x of liste) console.log(`  ${x.sub}  Konto ${x.alt} → ${x.neu}  am ${x.zeit}`);
-  console.log('\nNur quittieren, wenn die Person ihr Konto wirklich selbst zurückgesetzt hat (bei ihr nachfragen).');
-  console.log('Sonst: das neue Konto in der App ablehnen und die authentik-Anmeldung der Person prüfen (Passwort, Sitzungen).');
+  const ersetzt = liste.filter((x) => x.art === 'pin');
+  const zurueck = liste.filter((x) => x.art === 'zurueck');
+  if (ersetzt.length) {
+    console.log('Ersetzte Schlüssel (Konto zurückgesetzt, ohne Bindung+Bestätigung oder mit einer nicht neueren Bindung):\n');
+    for (const x of ersetzt) console.log(`  ${x.sub}  Konto ${x.alt} → ${x.neu}  am ${x.zeit}`);
+    console.log('\nNur quittieren, wenn die Person ihr Konto wirklich selbst zurückgesetzt hat (bei ihr nachfragen).');
+    console.log('Sonst: das neue Konto in der App ablehnen und die authentik-Anmeldung der Person prüfen (Passwort, Sitzungen).\n');
+  }
+  if (zurueck.length) {
+    console.log('Wieder aufgetauchte ERSETZTE Konten (ALARM pin_zurueck – der Server liefert ein altes Konto/einen alten Schlüssel):\n');
+    for (const x of zurueck) console.log(`  ${x.sub}  Konto ${x.konto} (ersetzt war ${x.alt})  seit ${x.zeit}`);
+    console.log('\nDas alte Konto bekommt so oder so nie wieder Zugang. Quittieren nimmt nur den ALARM weg. Vorher klären,');
+    console.log('warum der Server es liefert (DB-Rücksicherung? Angriff?) – wer den alten Schlüssel hat, könnte es versuchen.\n');
+  }
   if ((await frage('Alle quittieren? (ja/nein) ')) !== 'ja') return console.log('Nichts geändert.');
   const r = await d.ersatzQuittieren(liste.map((x) => x.sub));
   console.log(`Quittiert: ${r.quittiert}.`);

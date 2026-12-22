@@ -244,7 +244,15 @@ Freigabe steht im Tresorprotokoll (`automatisch_freigegeben`, für alle Mitglied
   (Admin-Liste, `docs/krypto.md`), die App vergleicht sie mit dem eigenen Schlüssel und zeigt auf
   der Seite «Tresor-Dienst» ein grünes Häkchen oder eine rote Meldung.
 - **Widerruf und Zeitpunkte liefert der Server:** Ein böswilliger Server könnte einen Widerruf
-  verschweigen. Den Zeitpunkt einer Anfrage merkt sich der Dienst seit N4 selbst.
+  verschweigen (Unterdrückung eines Widerrufs, siebte Prüfung: weiterhin offen – ein Admin, der
+  ablehnt, sieht nicht, ob der Dienst davon erfährt). Den Zeitpunkt einer Anfrage merkt sich der
+  Dienst seit N4 selbst.
+- **Alte Bestätigungen wiederverwenden (siebte Prüfung):** Der Bestätigungstext eines Admins nennt
+  Konto, Schlüssel und sub, aber keine Nonce des Dienstes; ein Server, der eine alte Bestätigung
+  aufbewahrt, kann sie später wieder vorlegen. Seit 0.8.7 nützt ihm das für ersetzte Konten und
+  Schlüssel nichts mehr (nie wieder angenommen, ALARM `pin_zurueck`), und still ersetzt wird ein Pin
+  nur mit einer neueren Bindung. Eine Dienst-Nonce im Bestätigungstext würde auch den Rest schliessen
+  (Formatwechsel, nicht in 0.8.7).
 - **Rollback der Ablage des Dienstes:** seit N5 erkannt, solange das Volume mit dem lokalen
   Stand erhalten bleibt.
 - **Neuer Dienstschlüssel** (`einrichten --ersetzen`): braucht eine neue App-Version (N2).
@@ -264,6 +272,8 @@ Freigabe steht im Tresorprotokoll (`automatisch_freigegeben`, für alle Mitglied
     einen Admin, der den Prüfcode mit **genau der Person, die die App anzeigt,** vergleicht. Bei
     einer Person mit Pin ersetzt der Dienst den Pin seit 0.8.6 ohne ALARM nur, wenn Bindung (gleicher
     sub) und Bestätigung vorliegen – die Schwelle ist also der Admin mit dem Prüfcode-Vergleich.
+    Seit 0.8.7 muss die Bindung zudem nach der des alten Pins ausgestellt sein, und ein einmal
+    ersetztes Konto kommt nie mehr zurück (siebte Prüfung).
   - **Zuordnungen von vor 0.8.5** (gemerkte Konten, Pins, Admin-Anker) entstanden mit dem sub des
     Servers. Seit 0.8.6 fordert die App die Bindung für diese Konten nach, und der Dienst prüft sie:
     gleicher sub → nachträglich bestätigt, anderer sub → ALARM `sub_abweichend`. Bis eine Person
@@ -595,6 +605,33 @@ für ein neues Mitglied. Einen **Admin-Anker** ersetzt weiterhin nur `admin-vera
 am Dienst (ein Admin kann bestätigen; ein falscher Anker wöge schwerer).
 
 Tests: `server/test/bindung-nachfordern.test.js`, `app/test/pruefung6_test.dart` (Gruppe 0.8.6).
+
+## Siebte Prüfung 12/2026 (App 0.8.7, Server ohne Migration)
+
+Eine siebte Prüfung von `main` (81c249c) fand eine Lücke im stillen Pin-Ersatz von 0.8.6 (P7-1)
+und dass der Tresor-Dienst authentik über HTTP ansprach (P7-2). Die Invariante (oben in
+`server/lib/tresordienst.js`) ist ergänzt:
+
+> Ein ersetzter Pin (Konto-ID oder Schlüssel) bekommt nie wieder Zugang und wird nie wieder
+> angefragt. Still ersetzt wird ein Pin nur mit einer Bindung, die nach der des alten ausgestellt
+> ist. authentik spricht der Dienst nur über https an.
+
+Der PoC ist als Regressionstest im Repo (`server/test/pruefung7.test.js`, Erwartung umgedreht);
+vor dem Fix gelang er, jetzt scheitert er.
+
+| Fund | Schwere | Was ging | Stand | Was bleibt |
+|---|---|---|---|---|
+| P7-1 | mittel | Seit 0.8.6 ersetzt der Dienst einen Pin still, wenn eine gültige Bindung (gleicher sub) und die Bestätigung eines Admins für genau diese Schlüssel vorliegen. Ein böswilliger Server, der die alten privaten Schlüssel K1 hat (etwa weil die Person wegen eines verlorenen/kompromittierten Geräts zurückgesetzt hat), listet nach dem Zurücksetzen (K1 → K2) wieder K1 mit dessen altem Bindungs-Token und der alten Admin-Bestätigung. Der Dienst fragte für K1 selbst neu an, nahm die alte Bestätigung an und setzte den Pin still zurück auf K1 – kein ALARM | **behoben**: (a) Die Ablage führt je sub die ersetzten Pins (Konto-ID + Fingerabdruck der Schlüssel, `ablage.ersetzt`). Ein ersetztes Konto oder ein ersetzter Schlüssel bekommt nie wieder Zugang, wird nie angefragt und nie als Admin verankert; taucht es auf: ALARM `pin_zurueck` bis `ersatz-quittieren` (danach still gesperrt). Für Ablagen von vor 0.8.7 trägt der Dienst frühere Konten einer Person einmalig nach (nur Konto-ID). (b) Still ersetzen nur, wenn `iat` der neuen Bindung grösser ist als das der Bindung des alten Pins (`ablage.bindungen[].iat`, nur steigend); ohne gemerktes iat zählt, wann der Dienst den alten Pin gemerkt hat (`seit`, für bestehende Pins beim ersten Lauf von 0.8.7 gesetzt). Sonst ALARM `pin_ersetzt` | Alte Bestätigungen für andere, nie ersetzte Konten kann ein Server weiterhin wieder vorlegen (keine Dienst-Nonce im Bestätigungstext; Formatwechsel, nicht in dieser Runde). Einen Widerruf kann er verschweigen (Restrisiken oben). Ersetzte Konten aus der Zeit vor 0.8.7 kennt der Dienst nur, wenn er sie gemerkt hatte (Tresor-Konten, Bindungen) – dann nur mit Konto-ID |
+| P7-2 | mittel–hoch | Der Dienst holte Benutzer und Gruppen (Invariante a) und die JWKS (Bindung) über `http://100.64.2.37:9000`, mit dem API-Token im Klartext. Wer im Netz dazwischen sitzt, hätte Gruppen-Mitgliedschaften und JWKS fälschen und das Token mitlesen können | **behoben**: `AUTHENTIK_API_URL` und JWKS-URL nur `https:` mit der normalen TLS-Prüfung von Node; bei `http:` startet der Dienst nicht (klare Meldung), ausser `AUTHENTIK_UNSICHER=1` – dann dauerhaft ALARM `authentik_http`, Healthcheck rot. `NODE_TLS_REJECT_UNAUTHORIZED=0` verweigert er. Vorlage `env.beispiel`: `https://authentik.rosenweg4303.ch` | Der Passwort-Server selbst spricht für den AD-Abgleich weiter über `AUTHENTIK_API_URL` (dort bisher http, eigener Schritt). Kein JWKS-Pin (siehe unten) |
+| Klein | niedrig | Admin-App: Titel und Anleitung des Bestätigungsdialogs nannten die Person mit dem Namen vom Server (gross stand der aus dem Token). App lud eine Bindung hoch, auch wenn sich bei authentik eine andere Person anmeldete. Dart: riesiges oder negatives `iat` warf einen `RangeError` statt `BindungFehler`. Dienst: `ERR_JOSE_GENERIC` und fremde Fehler beim Prüfen eines Tokens galten als «JWKS nicht abrufbar» (`jwks`) statt als ungültige Bindung | **behoben**: Dialog nur mit dem Namen aus dem geprüften Token (vor der Prüfung neutral). Vor dem Hochladen vergleicht die App den sub des Tokens mit dem ihrer Anmeldung; weicht er ab: nicht hochladen, Hinweis. `iat` negativ/riesig → `BindungFehler` (App und Dienst). `jwks` meldet der Dienst nur noch, wenn das Holen der JWKS selbst scheitert (Verbindung, Zeit, kein 200, kein JWKS-JSON); alles andere ist `bindung_ungueltig` | – |
+
+**Kein JWKS-Pin.** Die Prüfung schlug optional vor, die Schlüssel von authentik (kid/Fingerabdruck)
+in der Ablage zu merken und Wechsel ins Log zu schreiben. Weggelassen: Ohne ALARM schützt das
+nicht (authentik rotiert seine Schlüssel regulär), und gegen einen untergeschobenen JWKS schützt
+jetzt TLS mit fester Adresse. Ein Info-Log brächte nur Rauschen.
+
+**Was jetzt am Dienst anfällt:** nichts Neues beim normalen Zurücksetzen. `pin_zurueck` heisst immer:
+Der Server liefert ein Konto, das die Person schon ersetzt hat – Rücksicherung oder Angriff klären.
 
 ## Anhänge und Einmalcode beim Ausfüllen (Etappe 4b)
 
