@@ -189,6 +189,26 @@ void main() {
       expect(k.bestaetigungPruefen(adminOeff, o, sig), isTrue);
     });
 
+    test('Einladung in einen Gruppentresor (Testvektor, achte Prüfung G1)', () {
+      final kv = v['konto'], d = v['dienst'], e = v['einladung'];
+      final von = k.kontoschluesselAus(ausHex(kv['geheimnis']));
+      final vonOeff = k.oeffentlich(von, kv['kontoId']);
+      final o = k.oeffentlich(k.kontoschluesselAus(ausHex(d['geheimnis'])), d['kontoId']);
+      final zeit = e['zeit'] as int;
+      expect(hex(Krypto.einladungText(e['tresorId'], o.kontoId, e['rolle'], zeit, o.box, o.sign)), e['signText']);
+      final sig = k.einladungSignieren(von, e['tresorId'], o, e['rolle'], zeit);
+      expect(hex(sig), e['signatur']);
+      expect(k.einladungPruefen(vonOeff, e['tresorId'], o, e['rolle'], zeit, sig), isTrue);
+      expect(k.einladungPruefen(vonOeff, '00000000-0000-4000-8000-000000000000', o, e['rolle'], zeit, sig), isFalse, reason: 'anderer Tresor');
+      expect(k.einladungPruefen(vonOeff, e['tresorId'], o, 'verwalten', zeit, sig), isFalse, reason: 'andere Rolle');
+      expect(k.einladungPruefen(vonOeff, e['tresorId'], o, e['rolle'], zeit + 1, sig), isFalse, reason: 'andere Zeit');
+      expect(k.einladungPruefen(vonOeff, e['tresorId'], vonOeff, e['rolle'], zeit, sig), isFalse, reason: 'anderer Schlüssel');
+      expect(k.einladungPruefen(o, e['tresorId'], o, e['rolle'], zeit, sig), isFalse, reason: 'anderer Aussteller');
+      expect(k.einladungPruefen(vonOeff, e['tresorId'], o, e['rolle'], zeit, Uint8List(64)), isFalse);
+      // Kontext getrennt: dieselbe Signatur gilt nicht als Bestätigung.
+      expect(k.bestaetigungPruefen(vonOeff, o, sig), isFalse);
+    });
+
     test('Bestätigung einer Person mit sub (Testvektor, fünfte Prüfung)', () {
       final kv = v['konto'], d = v['dienst'], ks = v['dienst']['kontoSub'];
       final admin = k.kontoschluesselAus(ausHex(kv['geheimnis']));

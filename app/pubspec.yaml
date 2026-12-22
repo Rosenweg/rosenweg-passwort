@@ -1,7 +1,7 @@
 name: rosenweg_passwort
 description: "Rosenweg Passwort – Passwortmanager mit Tresoren, Zero-Knowledge, Anmeldung über authentik."
 publish_to: 'none'
-version: 0.8.8+24
+version: 0.9.0+25
 
 environment:
   sdk: ^3.14.3
@@ -20,7 +20,7 @@ dependencies:
     git:
       url: https://github.com/Rosenweg/rosenweg-passwort.git
       path: krypto
-      ref: 2a44745cd7b4f279e5a11808e684fe74604152a6
+      ref: 5b8d021a7a54df6b9f7cfc35dedb63c0074dfc8c
   sodium: ^4.1.5+3
   rosenweg_basis:
     git:

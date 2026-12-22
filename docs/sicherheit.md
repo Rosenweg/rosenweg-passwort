@@ -29,6 +29,7 @@ PRF (Bitwarden). PRF-Passkeys und der Wiederherstellungscode gehen weiterhin.
 | Server (oder Datenbank) kompromittiert | hat Serverhälften und äussere Hüllen, aber keine Geräteschlüssel: kann nichts öffnen. Kann Serverhälften verweigern (dann Code/Passkey) | Doppelte Hülle; der Server sieht nie das Kontogeheimnis |
 | Server **und** authentik kompromittiert | wie «authentik kompromittiert» – braucht weiterhin das Gerät | Geräteschlüssel |
 | Server will sich bei der Freigabe dazwischenschalten | würde das Kontogeheimnis an einen eigenen Schlüssel versiegeln lassen | Prüfcode auf beiden Geräten; Kommitment vor dem Zufall verhindert, dass der Server einen passenden Code sucht (1 : 1 000 000 je Versuch, jeder Versuch braucht eine Bestätigung). Das offene Gerät prüft das Kommitment, das neue Gerät die Freigabe- und Konto-ID und die Schlüssel |
+| Server schiebt dem neuen Gerät ein eigenes Konto unter (und «gibt es selbst frei») | das neue Gerät hätte das Konto des Servers geöffnet und neue Passwörter darin gespeichert (achte Prüfung, F1) | seit 0.9.0 zeigen nach der Freigabe beide Geräte den Prüfcode des Kontos (30 Ziffern); das neue Gerät bleibt gesperrt und schreibt nichts (kein Geräteschlüssel, keine Einträge), bis die Person «stimmt überein» bestätigt |
 | Gestohlenes oder abgefangenes ID-Token (z. B. aus einem anderen Client, Protokoll, Proxy) | nonce bindet es an Gerät und Zufall; ohne Geräteschlüssel nutzlos. Schon benutzt: abgelehnt | Gerätebindung, kurze Frische, **jede nonce nur einmal** (Tabelle `konto_nonce`, gemerkt bis zum Ende der Frische) |
 | Geteiltes oder fremdes Gerät (Familien-PC, Gerät im Büro) | eine Konto-Hülle dort hiesse: wer danach am Gerät sitzt und die authentik-Sitzung dieser Person übernimmt oder ihr Passwort kennt, öffnet den Tresor | Die App fragt vor dem Anlegen «Ist das dein persönliches Gerät?». Bei «Nein» legt sie nichts ab und fragt diese Person in diesem Browser nicht mehr; umstellbar in den Einstellungen. Wer versehentlich «Ja» sagt, schaltet es dort aus oder entfernt das Gerät von einem anderen Gerät aus |
 
@@ -167,7 +168,9 @@ Gerät, nicht gegen Schadsoftware unter demselben Benutzer.
 | Angreifer / Fall | Was er erreicht | Schutz |
 |---|---|---|
 | Server trägt ein eigenes Konto als «ausstehend» ein oder tauscht den Schlüssel einer wartenden Person | würde mitlesen, wenn ein Mitglied blind freischaltet | Freischalten nur nach Vergleich des Prüfcodes (beim ersten Mal); bekannte Schlüssel verschlüsselt in der Ablage; gleiche Konto-ID mit anderem Schlüssel wird nie freigeschaltet |
+| Server meldet eine Person als «wartend», die niemand eingeladen hat (entferntes Mitglied, Person aus einem anderen Tresor mit schon geprüftem Schlüssel) | bis 0.8.7 schaltete die App jede wartende Person mit geprüftem Schlüssel still frei (achte Prüfung, G1) | seit 0.9.0 automatisch nur mit signierter **Einladung** eines Verwalters, dem die App in genau diesem Tresor vertraut; sonst Prüfcode-Frage mit Warnung «niemand hat eingeladen». Wen man selbst entfernt hat, nimmt die App nie wieder auf (auch nicht von Hand, auch nicht beim Schlüsselwechsel), ausser mit einer späteren Einladung |
 | Server schiebt einen selbst erzeugten Tresorschlüssel unter (Zugang mit eigenem Signaturschlüssel) | würde neue Einträge mitlesen | Zugänge sind signiert. Einen Zugang von einem Aussteller, dessen Schlüssel die App noch nicht kennt, öffnet sie erst nach dem Vergleich des Prüfcodes («wartet auf Prüfung», seit der Prüfung 12/2026). Je Tresor merkt sie sich Aussteller und höchste Schlüsselversion: ein anderer Aussteller bei gleicher Version oder eine ältere Version hält den Tresor zu; ein später anderer Schlüssel derselben Konto-ID ebenso. (Früher stand hier, ein untergeschobener Schlüssel fiele auf, weil sich die Einträge nicht öffnen liessen. Das stimmte nicht: Der Server kann die alten Einträge einfach zurückhalten, und neue Einträge entstehen dann unter seinem Schlüssel.) Seit 0.7.1 (N2) zählt «gesehen» nicht mehr als Vertrauen in einen Aussteller; angenommen werden nur geprüfte Aussteller oder derselbe, von dem die App diesen Tresor schon geöffnet hat |
+| Entferntes Mitglied schiebt mit dem Server eine neue Schlüsselversion unter (eigener Zugang für die anderen) | bis 0.8.7 nahm die App eine höhere Version von jedem geprüften Aussteller an – das Mitglied hätte alles Neue gelesen (G2) | seit 0.9.0 nur vom selben Aussteller wie bisher oder von jemandem, der nachweislich (Empfängerbindung eines vertrauten Ausstellers) zur Vorversion gehörte; sonst «wartet auf Prüfung». Selbst Entfernte nie |
 | Entferntes Mitglied (oder AD-Austritt) | hat den alten Tresorschlüssel und kennt, was es gesehen hat | sofort kein Server-Zugriff; danach Schlüsselwechsel (alle Einträge neu, Version + 1) und Liste «diese Passwörter ändern». **Grenze:** Passwörter, die die Person gesehen hat, schützt nur das Ändern beim Dienst selbst |
 | Entferntes Mitglied mit Kopie der Datenbank | könnte Einträge lesen, die bis zum Schlüsselwechsel mit dem alten Schlüssel entstanden | der Wechsel läuft automatisch, sobald ein Mitglied mit Rolle Bearbeiten/Verwalten die App öffnet; bis dahin zeigt der Tresor «Schlüsselwechsel ausstehend» |
 | Übernimmt das authentik-Konto eines Mitglieds | kann sich anmelden, aber ohne Passkey/Code nichts öffnen; kann «Konto zurücksetzen» (nur mit frischer authentik-Anmeldung, deren nonce zu genau diesem Vorgang gehört – ein abgegriffenes Zugriffstoken allein genügt nicht) – dann wartet ein **neuer** Schlüssel auf Freischaltung | wer freischaltet, sieht die Warnung «neuer Schlüssel (Konto zurückgesetzt)» und muss den Prüfcode mit der Person vergleichen; der alte persönliche Tresor bleibt in der Datenbank (nicht gelöscht) |
@@ -653,6 +656,30 @@ jetzt TLS mit fester Adresse. Ein Info-Log brächte nur Rauschen.
 **Was jetzt am Dienst anfällt:** nichts Neues beim normalen Zurücksetzen. `pin_zurueck` heisst immer:
 Der Server liefert ein Konto, das die Person schon ersetzt hat – Rücksicherung oder Angriff klären.
 
+## Achte Prüfung 12/2026 (App 0.9.0, Server mit Migration 014)
+
+Eine achte, breite Prüfung von `main` (c16492b) fand vor allem, dass in Gruppentresoren ohne
+Tresor-Dienst **der Server bestimmte, wer automatisch Zugang bekommt** (G1, G2): Die App schaltete
+jede Person frei, die der Server als wartend meldete, sobald ihr Schlüssel irgendwo geprüft war,
+und nahm eine neue Schlüsselversion von jedem geprüften Aussteller an – auch von einem entfernten
+Mitglied. Neu gilt:
+
+> Wer einen Gruppentresor ohne Dienst öffnen darf, sagen nur signierte Daten von Personen, denen
+> die App **in genau diesem Tresor** vertraut (eigenes Konto, gemerkter Aussteller, Kette über
+> Empfängerbindungen). Ein geprüfter Schlüssel sagt nur, wem er gehört. Wen man selbst entfernt
+> hat, kommt ohne neue Einladung nie zurück.
+
+Die PoCs sind als Regressionstests im Repo (`app/test/pruefung8_test.dart`,
+`server/test/pruefung8-gruppen.test.js`, F1 in `app/test/konto_test.dart`), Erwartung umgedreht.
+
+| Fund | Schwere | Was ging | Stand | Was bleibt |
+|---|---|---|---|---|
+| G1 | hoch | `wartendePruefen` schaltete jede vom Server als wartend gemeldete Person mit geprüftem Schlüssel automatisch frei. Der Server trug so ein entferntes Mitglied wieder ein (G1a) oder setzte eine Person aus «Allgemein» in «Vorstand» (G1b); ein Prüfcode-Vergleich in einem Tresor schaltete dieselbe Person zudem in allen anderen frei, in denen sie (angeblich) wartete | **behoben**: signierte Einladung beim Hinzufügen (`docs/krypto.md`, Migration 014). Automatisch nur mit geprüftem Schlüssel **und** gültiger Einladung eines Verwalters, dem die App im Tresor vertraut; sonst Prüfcode-Frage mit Warnung «niemand hat eingeladen». Ein Vergleich schaltet in anderen Tresoren nur dort frei, wo eine gültige Einladung liegt. Selbst entfernte Konten (Konto-ID oder Schlüssel, in der Ablage) nie wieder – nicht automatisch, nicht von Hand, nicht beim Schlüsselwechsel –, ausser mit einer Einladung, die nach dem Entfernen ausgestellt wurde | Wer von Hand freischaltet, ohne zu fragen, ob die Person in den Tresor gehört, gibt Zugang (Dialog warnt). Die Rolle des Einladenden («Verwalten») meldet der Server; ein Mitglied, dem die App im Tresor vertraut, kann mit dem Server als Verwalter auftreten – es kennt den Tresorschlüssel aber ohnehin. Von **anderen** entfernte Mitglieder mit bei mir geprüftem Schlüssel kann der Server beim Schlüsselwechsel weiter als aktiv melden (die App kennt nur die eigenen Entfernten) |
+| G2 | hoch | `_ausstellerPruefen` nahm eine höhere Schlüsselversion von jedem geprüften Aussteller an. Ein entferntes, geprüftes Mitglied stellte mit dem Server eine eigene Version aus und las danach alles Neue | **behoben**: höhere Version nur vom selben Aussteller wie die Marke oder von jemandem, dessen Zugang zur gemerkten Version eine Empfängerbindung eines dort vertrauten Ausstellers trägt (Server behält den Zugang zur Vorversion, `zugangVorher`). Selbst Entfernte nie. Sonst «wartet auf Prüfung»; der Vergleich gilt dann nur für diesen Tresor und diese Version. Beim Schlüsselwechsel zählen Empfängerbindungen nur noch von im Tresor vertrauten Ausstellern (vorher: jeder geprüfte) | Wer mehrere Wechsel verpasst hat (Marke älter als die Vorversion), wird einmal gefragt. Wechsel, die vor dem Update liefen, haben keinen gespeicherten Zugang zur Vorversion (einmal Prüfcode) |
+| F1 | mittel | Nach einer Geräte-Freigabe entsperrte das neue Gerät sofort. Ein Server, der dem neuen Gerät ein eigenes Konto unterschob und selbst «freigab», fiel nur über den 6-stelligen Code auf, den man mit einem Gerät vergleichen sollte, auf dem gar keine Anfrage erschien | **behoben**: Beide Geräte zeigen danach den Prüfcode des Kontos (30 Ziffern); das neue Gerät bleibt gesperrt und schreibt nichts (kein Geräteschlüssel, keine Einträge), bis «stimmt überein» bestätigt ist | Wer blind bestätigt, übernimmt das falsche Konto (Hinweis im Dialog) |
+
+<!-- ACHTE-PRUEFUNG-TEIL-B -->
+
 ## Anhänge und Einmalcode beim Ausfüllen (Etappe 4b)
 
 **Anhänge** sind Ende-zu-Ende verschlüsselt wie die Einträge (Format in
@@ -731,7 +758,8 @@ gespeichert. Danach sperrt die Seite sofort. Web und Computer zeigen Passkeys be
 | Phishing-Seite (`bank.ch.boese.example`) | nichts: Browser lassen nur eine rpId des eigenen Rechnernamens zu; die App prüft es nochmals | rpId-Regel oben; anders als bei Passwörtern kann die Person nicht «aus Versehen» falsch füllen |
 | Webseite unter einer öffentlichen Endung (`boese.github.io` will rpId `github.io`) | nichts | Public Suffix List in der App |
 | Seite will einen zweiten Passkey für dasselbe Konto (`excludeCredentials`) | Rosenweg Passwort lehnt mit `InvalidStateError` ab | wie WebAuthn verlangt |
-| Mitglied eines Gruppentresors | kann sich mit dem Passkey anmelden – wie mit einem geteilten Passwort | gewollt; persönliche Passkeys in den persönlichen Tresor. Beim Entfernen eines Mitglieds: Passkey bei der Seite löschen und neu anlegen (wie Passwort ändern) |
+| Mitglied eines Gruppentresors | kann sich mit dem Passkey anmelden – wie mit einem geteilten Passwort. Es sieht auch, **für welche Seiten (rpId) und Konten** es im Tresor Passkeys gibt: die Existenz eines Passkeys je rpId ist für alle Mitglieder erkennbar, nicht geheim | gewollt; persönliche Passkeys in den persönlichen Tresor. Beim Entfernen eines Mitglieds: Passkey bei der Seite löschen und neu anlegen (wie Passwort ändern) |
+| Mitglied eines Gruppen- oder verwalteten Tresors schiebt einen Passkey für eine fremde rpId unter (eigenes Konto bei `bank.ch`, gleicher Kontoname) | nichts Stilles mehr: die Passkey-Seite wählt Passkeys aus gemeinsamen Tresoren **nie von selbst**, sondern zeigt immer die Auswahl mit Kontoname und Tresorname und einen Warnhinweis | seit der achten Prüfung (B-5). **Vorher:** war es der einzige Treffer (oder im Auswahlblatt von Android gewählt, das nur Kontonamen zeigt), meldete die Seite gleich an – die Person landete im Konto des Mitglieds und gab dort womöglich Daten ein. Ohne Auswahl nur, wenn genau ein Passkey passt und er im persönlichen Tresor liegt |
 | Geklonter Passkey (jemand mit Tresorzugang kopiert ihn) | Seiten merken es nicht über den Zähler | signCount bleibt 0 (synchronisiert; Seiten werten 0 nicht aus). Schutz ist der Tresor selbst |
 | Übernommenes Handy mit bekannter Handy-PIN | wie beim Autofill: kann Passkeys verwenden | Bildschirmsperre; Gerät in der Geräteliste entfernen |
 | Andere App startet die Passkey-Seite | geht nicht | nicht exportiert; Android startet sie über die PendingIntents des eigenen Dienstes |
@@ -764,7 +792,9 @@ Kontonamen) – **keine Privatschlüssel, kein userHandle, keine Tresor- oder Ei
   `allowCredentials` nur genannte), bietet der Dienst nichts an; fehlt das Verzeichnis oder hat
   die Anfrage keine rpId, wie bisher den allgemeinen Eintrag. Die im Auswahlblatt gewählte
   credentialId geht als Vorauswahl an die Passkey-Seite; gesucht, geprüft (Origin, rpId,
-  `allowCredentials`) und signiert wird nur aus dem entsperrten Tresor. Gibt es den gewählten
+  `allowCredentials`) und signiert wird nur aus dem entsperrten Tresor. Liegt der gewählte
+  Passkey in einem Gruppen- oder verwalteten Tresor, fragt die Seite trotzdem nach (Konto und
+  Tresor, achte Prüfung B-5). Gibt es den gewählten
   Passkey dort nicht mehr, zeigt die Seite die normale Auswahl.
 - **Veraltet:** Ein anderswo entfernter Passkey steht bis zum nächsten Entsperren (App oder
   Passkey-Seite) im Verzeichnis; wählt man ihn, findet die Seite ihn nicht («Kein Passkey»).

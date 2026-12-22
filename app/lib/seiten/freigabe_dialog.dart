@@ -35,6 +35,7 @@ class _FreigabeDialog extends StatefulWidget {
 class _FreigabeDialogState extends State<_FreigabeDialog> {
   String? _code;
   String? _fehler;
+  bool _freigegeben = false;
   bool _arbeitet = false;
   Timer? _timer;
 
@@ -101,7 +102,8 @@ class _FreigabeDialogState extends State<_FreigabeDialog> {
     setState(() => _arbeitet = true);
     try {
       await d.freigeben(_id);
-      if (mounted) Navigator.pop(context, '«${widget.anfrage.name}» ist freigegeben.');
+      // F1: Jetzt den eigenen Prüfcode zeigen; das neue Gerät bleibt gesperrt, bis er dort bestätigt ist.
+      if (mounted) setState(() => _freigegeben = true);
     } catch (e) {
       if (mounted) setState(() => _fehler = _text(e));
     } finally {
@@ -125,7 +127,20 @@ class _FreigabeDialogState extends State<_FreigabeDialog> {
         const SizedBox(height: 12),
         if (_fehler != null)
           Hinweis(_fehler!, art: HinweisArt.fehler)
-        else if (_code == null) ...[
+        else if (_freigegeben) ...[
+          const Text('Freigegeben. Das neue Gerät zeigt jetzt den Prüfcode deines Kontos. Vergleiche ihn mit diesem:'),
+          const SizedBox(height: 12),
+          Semantics(
+            label: 'Prüfcode: ${d.meinPruefcode}',
+            child: ExcludeSemantics(
+              child: SelectableText(d.meinPruefcode, key: const Key('freigabe-kontocode-offen'), textAlign: TextAlign.center,
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 20, fontWeight: FontWeight.bold, letterSpacing: 1)),
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Hinweis('Stimmt er auf dem neuen Gerät nicht überein, dort «Stimmt nicht überein» wählen und die Technik '
+              'informieren. Das neue Gerät speichert nichts, bevor du ihn dort bestätigt hast.', art: HinweisArt.warnung),
+        ] else if (_code == null) ...[
           const Text('Warte auf das neue Gerät …'),
           const SizedBox(height: 16),
           const Center(child: CircularProgressIndicator()),
@@ -146,11 +161,14 @@ class _FreigabeDialogState extends State<_FreigabeDialog> {
       ]),
     ),
     actions: [
-      if (_fehler != null)
+      if (_freigegeben && _fehler == null)
+        FilledButton(key: const Key('freigabe-fertig'), onPressed: () => Navigator.pop(context, '«${widget.anfrage.name}» ist freigegeben.'),
+            child: const Text('Fertig'))
+      else if (_fehler != null)
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Schliessen'))
       else
         TextButton(key: const Key('freigabe-ablehnen'), onPressed: _arbeitet ? null : _ablehnen, child: const Text('Ablehnen')),
-      if (_code != null && _fehler == null)
+      if (_code != null && _fehler == null && !_freigegeben)
         FilledButton(key: const Key('freigabe-bestaetigen'), onPressed: _arbeitet ? null : _freigeben,
             child: const Text('Stimmt überein – freigeben')),
     ],

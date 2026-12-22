@@ -99,6 +99,9 @@ Future<void> main() async {
   // Fünfte Prüfung: Bestätigung mit sub (Zweck kontoschluessel-bestaetigt2)
   const kontoSub = 'ak-sub|0815 Ä';
   final bestaetigungSub = k.kontoBestaetigen(konto, kontoId, dienstOeff, kontoSub);
+  // Achte Prüfung (G1): Einladung in einen Gruppentresor
+  const einladungZeit = 1798000000;
+  final einladung = k.einladungSignieren(konto, tresorId, dienstOeff, 'bearbeiten', einladungZeit);
 
   // Entsperren mit dem Rosenweg-Konto: innere Schicht der Konto-Hülle
   final serverHaelfte = folge(0x44, 32);
@@ -233,6 +236,15 @@ Future<void> main() async {
       'code': k.freigabeCode(freigabeId, freigabePaar.publicKey, freigabeZufall),
       'inhalt': hex(verbinden([Uint8List.fromList([formatVersion]), uuidBytes(freigabeId), uuidBytes(kontoId), geheimnis])),
       'versiegelt': hex(freigabeVersiegelt),
+    },
+    'einladung': {
+      'tresorId': tresorId,
+      'kontoId': dienstId,
+      'vonKonto': kontoId,
+      'rolle': 'bearbeiten',
+      'zeit': einladungZeit,
+      'signText': hex(Krypto.einladungText(tresorId, dienstId, 'bearbeiten', einladungZeit, dienst.boxPublic, dienst.signPublic)),
+      'signatur': hex(einladung),
     },
   };
   if (warteschlange.isNotEmpty) throw StateError('Zufall nicht aufgebraucht');

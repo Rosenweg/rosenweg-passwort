@@ -401,6 +401,25 @@ function schluesselBestaetigen(admin, adminKonto, o, zweck = ZWECK_DIENST) {
   return signieren(admin, bestaetigungText(zweck, o.kontoId, adminKonto, o.box, o.sign));
 }
 
+// ───── Einladung in einen Gruppentresor (achte Prüfung, G1) ─────
+// 'rwpw1|einladung|<tresor>|<konto>|<rolle>|<zeit>' ‖ box ‖ sign der eingeladenen Person.
+function einladungText(tresorId, kontoId, rolle, zeit, box, sign) {
+  if (typeof rolle !== 'string' || !rolle || rolle.includes('|')) throw new KryptoFehler('Ungültige Rolle');
+  if (!Number.isSafeInteger(zeit) || zeit < 0) throw new KryptoFehler('Ungültige Zeit');
+  return signText('einladung', [tresorId, kontoId, rolle, zeit], box, sign);
+}
+
+function einladungPruefen(aussteller, tresorId, o, rolle, zeit, signatur) {
+  try {
+    return signaturOk(aussteller.sign, einladungText(tresorId, o.kontoId, rolle, zeit, o.box, o.sign), signatur);
+  } catch {
+    return false;
+  }
+}
+
+/** Nur für Tests: Einladung erzeugen (das macht sonst die App eines Verwalters). */
+const einladungSignieren = (k, tresorId, o, rolle, zeit) => signieren(k, einladungText(tresorId, o.kontoId, rolle, zeit, o.box, o.sign));
+
 // ───── Admin-Liste (verankerte Admin-Schlüssel, für die Apps) ─────
 // Text wie lib/pruefen.js adminListeText (der Server prüft dieselbe Signatur).
 const { adminListeText } = require('./pruefen');
@@ -428,4 +447,5 @@ module.exports = {
   ablageSchluessel, ablageVerschluesseln, ablageEntschluesseln,
   bestaetigungPruefen, schluesselBestaetigen, kontoBestaetigungText, kontoBestaetigungPruefen, kontoBestaetigen,
   adminListeText, adminListeSignieren, adminListePruefen,
+  einladungText, einladungPruefen, einladungSignieren,
 };

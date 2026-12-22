@@ -393,6 +393,8 @@ class FakeApi implements PasswortApi {
             'kontoId': k, 'name': s.konten[k]!['name'], 'rolle': m['rolle'], 'status': m['status'], 'quelle': m['quelle'],
             'ersetzt': m['ersetzt'], 'zugangVon': m['von'],
             if (m['status'] == 'aktiv' && m['versiegelt'] != null) 'zugang': {'versiegelt': m['versiegelt'], 'signatur': m['signatur'], 'bindung': ?m['bindung']},
+            'einladung': m['einladung'],
+            if (m['vorher'] != null) 'zugangVorher': m['vorher'],
             'schluessel': {'boxPublic': s.konten[k]!['boxPublic'], 'signPublic': s.konten[k]!['signPublic'], 'signatur': s.konten[k]!['signatur']},
           },
       ],
@@ -400,9 +402,12 @@ class FakeApi implements PasswortApi {
   }
 
   @override
-  Future<void> mitgliedHinzufuegen(String t, String kontoId, String rolle) async {
+  Future<void> mitgliedHinzufuegen(String t, String kontoId, String rolle, {Map<String, Object?>? einladung}) async {
     _mitglied(t, min: 'verwalten');
-    s.mitglieder[t]![kontoId] = {'rolle': rolle, 'status': 'ausstehend', 'quelle': 'manuell'};
+    s.mitglieder[t]![kontoId] = {
+      'rolle': rolle, 'status': 'ausstehend', 'quelle': 'manuell',
+      if (einladung != null) 'einladung': {'von': _ich, 'rolle': rolle, ...einladung},
+    };
   }
 
   @override
@@ -598,7 +603,13 @@ class FakeApi implements PasswortApi {
         !ausgelassen.every((k) => aktive.contains(k) && k != _ich)) {
       throw _fehler(409, 'mitglieder_geaendert');
     }
+    // Achte Prüfung (G2): bisherigen Zugang als Vorversion behalten (wie Migration 014).
+    void vorherMerken(Map<String, dynamic> m) {
+      if (m['versiegelt'] == null || m['bindung'] == null) return;
+      m['vorher'] = {'version': m['version'], 'von': m['von'], 'versiegelt': m['versiegelt'], 'signatur': m['signatur'], 'bindung': m['bindung']};
+    }
     for (final k in ausgelassen) {
+      vorherMerken(s.mitglieder[t]![k]!);
       s.mitglieder[t]![k]!
         ..['status'] = 'ausstehend'
         ..remove('versiegelt')
@@ -651,6 +662,7 @@ class FakeApi implements PasswortApi {
       if (wegEintraege.contains(e['id'])) alle[e['id']]!['geloescht'] ??= DateTime.now().toUtc().toIso8601String();
     }
     for (final z in zugaenge) {
+      vorherMerken(s.mitglieder[t]![z['kontoId']]!);
       s.mitglieder[t]![z['kontoId']]!.addAll({'versiegelt': z['versiegelt'], 'signatur': z['signatur'], 'bindung': z['bindung'], 'von': _ich, 'version': v});
     }
     tr['version'] = v;

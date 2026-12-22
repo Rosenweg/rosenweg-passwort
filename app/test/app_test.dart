@@ -216,7 +216,10 @@ void main() {
       final code = await offen.d.freigabeCode(id);
       expect(code, neu.d.neueFreigabe!.code);
       await offen.d.freigeben(id);
-      expect(await neu.d.freigabePruefen(), isTrue);
+      expect(await neu.d.freigabePruefen(), isFalse, reason: 'F1: erst Prüfcode vergleichen');
+      expect(neu.d.freigabeVergleich, offen.d.meinPruefcode);
+      expect(neu.d.phase, AppPhase.gesperrt);
+      await neu.d.freigabeKontoBestaetigen();
       expect(neu.d.phase, AppPhase.offen);
       expect(neu.d.appEntsperrenMoeglich, isTrue);
       expect(server.geraete[neu.d.kontoId]!.where((g) => g['art'] == 'app'), hasLength(2));

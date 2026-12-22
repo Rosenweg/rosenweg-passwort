@@ -350,7 +350,10 @@ void main() {
 
       await offen.d.freigeben(fId);
       expect(offen.d.freigabeAnfragen, isEmpty);
-      expect(await neu.d.freigabePruefen(), isTrue);
+      expect(await neu.d.freigabePruefen(), isFalse, reason: 'F1: erst Prüfcode vergleichen');
+      expect(neu.d.freigabeVergleich, offen.d.meinPruefcode);
+      expect(neu.d.phase, AppPhase.gesperrt);
+      await neu.d.freigabeKontoBestaetigen();
       expect(neu.d.phase, AppPhase.offen);
       expect(neu.d.neueFreigabe, isNull);
       expect(server.freigaben, isEmpty, reason: 'abgeholt und gelöscht');
@@ -358,6 +361,31 @@ void main() {
       expect(neu.d.diesesGeraet, isNotNull);
       expect(neu.d.diesesGeraet, isNot(offen.d.diesesGeraet));
       expect(server.geraete[neu.d.kontoId], hasLength(2));
+    });
+
+    test('F1 (achte Prüfung): vor dem Prüfcode-Vergleich schreibt das neue Gerät nichts; «stimmt nicht» verwirft', () async {
+      final offen = browser('fabienne');
+      await einrichten(offen.d);
+      final neu = browser('fabienne');
+      await neu.d.kontoLaden();
+      await neu.d.freigabeStarten();
+      final fId = neu.d.neueFreigabe!.id;
+      await offen.d.freigabenLaden();
+      await offen.d.freigabeBeantworten(fId);
+      await neu.d.freigabePruefen();
+      await offen.d.freigabeCode(fId);
+      await offen.d.freigeben(fId);
+      final geraeteVorher = server.geraete[neu.d.kontoId]!.length;
+      expect(await neu.d.freigabePruefen(), isFalse);
+      expect(neu.d.freigabeVergleich, offen.d.meinPruefcode, reason: 'beide Geräte zeigen denselben Konto-Prüfcode');
+      expect(neu.d.phase, AppPhase.gesperrt);
+      expect(neu.d.diesesGeraet, isNull, reason: 'noch kein Geräteschlüssel');
+      expect(server.geraete[neu.d.kontoId], hasLength(geraeteVorher));
+      neu.d.freigabeKontoVerwerfen();
+      expect(neu.d.freigabeVergleich, isNull);
+      expect(neu.d.phase, AppPhase.gesperrt);
+      expect(neu.d.freigabeMeldung, contains('nicht überein'));
+      expect(server.geraete[neu.d.kontoId], hasLength(geraeteVorher));
     });
 
     test('Server tauscht den Schlüssel des neuen Geräts: Kommitment passt nicht → abgelehnt', () async {
