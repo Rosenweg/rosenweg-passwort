@@ -1298,6 +1298,9 @@ umstellen (Punkt 1), dann das Image.
    Person angemeldet hat als die in der App angemeldete (Hinweis in den Einstellungen).
 5. **Zurücksetzen** einer Person mit Pin bleibt still (Abschnitt 24, Punkt 9), solange die Bindung
    des neuen Kontos **nach** der des alten ausgestellt ist – beim normalen Zurücksetzen immer so.
+   Einmalig möglich: Wer **vor** dem Update zurückgesetzt hat und erst danach bestätigt wird, löst
+   einmal `pin_ersetzt` aus (für alte Pins ohne gemerktes iat zählt der Zeitpunkt des Updates) –
+   mit der Person klären, dann `ersatz-quittieren`.
 
 **Zurückrollen (0.8.7):** Dienst auf das 0.8.6-Image; die `.env` mit https kann bleiben (0.8.6
 spricht auch https). Die neuen Felder der Ablage (`ersetzt`, `bindungen[].iat`, `seit` je Pin,
