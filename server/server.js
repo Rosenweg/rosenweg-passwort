@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 'use strict';
-const config = require('./lib/config').lesen();
+let config;
+try {
+  config = require('./lib/config').lesen();
+} catch (e) {
+  // z. B. authentik über http: ohne AUTHENTIK_UNSICHER=1 (achte Prüfung): klare Meldung statt Stapel
+  console.error(`rosenweg-passwort startet nicht: ${e.message}`);
+  process.exit(1);
+}
 const db = require('./lib/db');
 const { pruefer } = require('./lib/auth');
 const { erstellen } = require('./lib/app');
@@ -13,7 +20,18 @@ const { anlagePruefer, personSucher } = require('./lib/anlage');
 const anhaenge = require('./lib/anhaenge');
 const { mailHinweiser } = require('./lib/mailhinweis');
 
+/** Achte Prüfung (P8-H2): authentik über http: nur mit AUTHENTIK_UNSICHER=1 – dann laut und wiederholt warnen. */
+function unsicherWarnen() {
+  if (!config.authentikHttp.length) return;
+  const w = () => console.error(`WARNUNG – authentik wird über http: angesprochen (${config.authentikHttp.join(', ')}, AUTHENTIK_UNSICHER=1). `
+    + 'JWKS (Prüfung aller Anmeldungen), Benutzer, Gruppen und das API-Token laufen im Klartext – auf https://authentik.rosenweg4303.ch '
+    + 'umstellen und AUTHENTIK_UNSICHER entfernen (betrieb/AUSROLLEN.md).');
+  w();
+  setInterval(w, 60 * 60 * 1000).unref();
+}
+
 async function start() {
+  unsicherWarnen();
   const pool = db.pool(config.datenbank);
   for (let versuch = 1; ; versuch++) {
     try {

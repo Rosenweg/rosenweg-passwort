@@ -40,8 +40,9 @@ async function person(sub, gruppen) {
 async function bestaetigen(admin, kontoId, zweck) {
   const sk = (await admin.api.get(`/konten/${kontoId}/schluessel`)).body;
   const signatur = admin.c.signieren(await bestaetigungText(u.pool, zweck, kontoId, admin.id, B(sk.boxPublic), B(sk.signPublic)));
-  const idToken = await u.idToken(admin.sub, { nonce: bestaetigungNonce(kontoId, B(sk.boxPublic), B(sk.signPublic)) });
-  assert.equal((await admin.api.post(`/bestaetigungen/${kontoId}`, { signatur: b64(signatur), idToken })).status, 200);
+  const zufall = require('node:crypto').randomBytes(24).toString('base64url');
+  const idToken = await u.idToken(admin.sub, { nonce: bestaetigungNonce(kontoId, B(sk.boxPublic), B(sk.signPublic), zufall) });
+  assert.equal((await admin.api.post(`/bestaetigungen/${kontoId}`, { signatur: b64(signatur), idToken, zufall })).status, 200);
 }
 const logs = [];
 let d;

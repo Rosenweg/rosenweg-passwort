@@ -233,34 +233,44 @@ class _DienstSeiteState extends State<DienstSeite> {
     );
   }
 
-  Future<void> _widerrufen(Bestaetigung b) async {
+  /// Widerrufen/Ablehnen bzw. ([zurueck]) einen Widerruf des Tresor-Dienstes zurücknehmen.
+  /// Seit der achten Prüfung mit frischer Anmeldung und Signatur (wie Bestätigen).
+  Future<void> _widerrufen(Bestaetigung b, {bool zurueck = false}) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text(b.dienst ? 'Tresor-Dienst widerrufen?' : 'Schlüssel ablehnen?'),
+        title: Text(zurueck ? 'Widerruf zurücknehmen?' : (b.dienst ? 'Tresor-Dienst widerrufen?' : 'Schlüssel ablehnen?')),
         content: SizedBox(
           width: 440,
-          child: Text(b.dienst
+          child: Text('${zurueck
+              ? 'Der Tresor-Dienst arbeitet danach wieder mit der früheren Bestätigung. Nur zurücknehmen, wenn der '
+                  'Widerruf ein Versehen war – nicht, wenn der Dienst-LXC übernommen sein könnte.'
+              : b.dienst
               ? 'Die Apps nehmen danach nichts mehr vom Tresor-Dienst an: Neue Mitglieder bekommen keinen Zugang, '
                   'bis der Dienst neu eingerichtet und wieder bestätigt ist (siehe Betriebsanleitung).'
-              : '${b.name} bekommt mit diesem Schlüssel keinen Zugang zu den verwalteten Tresoren.'),
+              : '${b.name} bekommt mit diesem Schlüssel keinen Zugang zu den verwalteten Tresoren.'}\n\n'
+              'Dafür meldest du dich bei authentik nochmals an; die App signiert dann mit deinem Kontoschlüssel.'),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(b.dienst ? 'Widerrufen' : 'Ablehnen')),
+          FilledButton(
+            key: Key(zurueck ? 'zuruecknehmen-weiter' : 'widerrufen-weiter'),
+            onPressed: () => Navigator.pop(c, true),
+            child: Text(zurueck ? 'Zurücknehmen' : (b.dienst ? 'Widerrufen' : 'Ablehnen')),
+          ),
         ],
       ),
     );
     if (ok != true) return;
     setState(() => _arbeitet = true);
     try {
-      await d.bestaetigungWiderrufen(b);
-      await _laden();
+      await d.widerrufenStarten(b, zurueck: zurueck); // verlässt im Browser die Seite
     } catch (e) {
       if (mounted) zeigeMeldung(context, TresorDienst.fehlerText(e), fehler: true);
     } finally {
       if (mounted) setState(() => _arbeitet = false);
     }
+    if (mounted && d.anmeldung.bleibtInApp) await _laden();
   }
 
   Widget _bestaetigungZeile(Bestaetigung b) {
@@ -293,8 +303,16 @@ class _DienstSeiteState extends State<DienstSeite> {
           ),
         if (b.widerrufen == null && !(b.selbst && b.offen))
           TextButton(
-            onPressed: _arbeitet ? null : () => _widerrufen(b),
+            key: Key('widerrufen-${b.kontoId}'),
+            onPressed: _arbeitet || d.anmeldungLaeuft ? null : () => _widerrufen(b),
             child: Text(b.dienst ? 'Widerrufen' : 'Ablehnen'),
+          ),
+        // Achte Prüfung: einen Widerruf des Dienstes zurücknehmen (frische Anmeldung, Signatur).
+        if (b.dienst && b.widerrufen != null)
+          TextButton(
+            key: Key('zuruecknehmen-${b.kontoId}'),
+            onPressed: _arbeitet || d.anmeldungLaeuft ? null : () => _widerrufen(b, zurueck: true),
+            child: const Text('Widerruf zurücknehmen'),
           ),
       ]),
     );

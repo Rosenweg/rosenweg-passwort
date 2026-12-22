@@ -74,8 +74,9 @@ async function dienstEinrichten(h) {
 async function bestaetigen(admin, kontoId, zweck) {
   const sk = (await admin.api.get(`/konten/${kontoId}/schluessel`)).body;
   const signatur = admin.c.signieren(await bestaetigungText(u.pool, zweck, kontoId, admin.id, B(sk.boxPublic), B(sk.signPublic)));
-  const idToken = await u.idToken(admin.sub, { nonce: bestaetigungNonce(kontoId, B(sk.boxPublic), B(sk.signPublic)) });
-  const r = await admin.api.post(`/bestaetigungen/${kontoId}`, { signatur: b64(signatur), idToken });
+  const zufall = require('node:crypto').randomBytes(24).toString('base64url');
+  const idToken = await u.idToken(admin.sub, { nonce: bestaetigungNonce(kontoId, B(sk.boxPublic), B(sk.signPublic), zufall) });
+  const r = await admin.api.post(`/bestaetigungen/${kontoId}`, { signatur: b64(signatur), idToken, zufall });
   assert.equal(r.status, 200, JSON.stringify(r.body));
 }
 const zugangVon = async (tId, kontoId) => (await u.pool.query(
@@ -379,8 +380,9 @@ test('Bindung: Bestätigung einer Person ohne Bindung lehnt der Server ab (409 o
   await g.d.lauf();
   const sk = (await g.admin.api.get(`/konten/${p.id}/schluessel`)).body;
   const signatur = g.admin.c.signieren(await bestaetigungText(u.pool, KR.ZWECK_KONTO, p.id, g.admin.id, B(sk.boxPublic), B(sk.signPublic)));
-  const idToken = await u.idToken(g.admin.sub, { nonce: bestaetigungNonce(p.id, B(sk.boxPublic), B(sk.signPublic)) });
-  const r = await g.admin.api.post(`/bestaetigungen/${p.id}`, { signatur: b64(signatur), idToken });
+  const zufall = require('node:crypto').randomBytes(24).toString('base64url');
+  const idToken = await u.idToken(g.admin.sub, { nonce: bestaetigungNonce(p.id, B(sk.boxPublic), B(sk.signPublic), zufall) });
+  const r = await g.admin.api.post(`/bestaetigungen/${p.id}`, { signatur: b64(signatur), idToken, zufall });
   assert.equal(r.status, 409);
   assert.equal(r.body.fehler, 'ohne_bindung');
   const liste = (await g.admin.api.get('/bestaetigungen')).body.bestaetigungen;

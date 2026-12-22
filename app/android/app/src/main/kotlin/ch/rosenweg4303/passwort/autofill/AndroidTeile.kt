@@ -75,6 +75,31 @@ object Zertifikate {
         emptyList()
     }
 
+    /**
+     * SHA-256 der **aktuellen** Signierzertifikate (ohne fruehere aus einem Schluesselwechsel):
+     * Android 9+ apkContentsSigners (GET_SIGNING_CERTIFICATES), darunter GET_SIGNATURES. Leer,
+     * wenn nicht lesbar.
+     */
+    fun aktuell(ctx: Context, paket: String): List<String> = try {
+        val pm = ctx.packageManager
+        val signaturen: Array<Signature> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(paket, PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()))
+            } else {
+                pm.getPackageInfo(paket, PackageManager.GET_SIGNING_CERTIFICATES)
+            }
+            info.signingInfo?.apkContentsSigners ?: emptyArray()
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(paket, PackageManager.GET_SIGNATURES).signatures ?: emptyArray()
+        }
+        signaturen.map { sig ->
+            MessageDigest.getInstance("SHA-256").digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.distinct()
+    } catch (_: Exception) {
+        emptyList()
+    }
+
     fun appName(ctx: Context, paket: String): String = try {
         val pm = ctx.packageManager
         pm.getApplicationLabel(pm.getApplicationInfo(paket, 0)).toString()

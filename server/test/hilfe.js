@@ -40,8 +40,9 @@ async function umgebung({ authentik = null, env = {} } = {}) {
   const { pruefer } = require('../lib/auth');
   const pruefen = pruefer(config.oidc, { jwks: createLocalJWKSet({ keys: [jwk] }) });
 
-  async function token(sub, { aud = 'passwort', iss = ISSUER, ablauf = '5m', name = `Person ${sub}`, gruppen } = {}) {
-    return new SignJWT({ name, email: `${sub}@test`, azp: aud, ...(gruppen ? { groups: gruppen } : {}) })
+  // nonce: wie authentik ein Access-Token nach einer Anmeldung mit nonce ausstellt (azp bleibt).
+  async function token(sub, { aud = 'passwort', iss = ISSUER, ablauf = '5m', name = `Person ${sub}`, gruppen, nonce } = {}) {
+    return new SignJWT({ name, email: `${sub}@test`, azp: aud, ...(gruppen ? { groups: gruppen } : {}), ...(nonce ? { nonce } : {}) })
       .setProtectedHeader({ alg: 'RS256', kid: 'test' })
       .setIssuer(iss).setAudience(aud).setSubject(sub).setIssuedAt().setExpirationTime(ablauf)
       .sign(privateKey);
@@ -59,9 +60,9 @@ async function umgebung({ authentik = null, env = {} } = {}) {
    * Bindung Konto → Person (sechste Prüfung): ID-Token mit nonce über Konto und Schlüssel, wie die
    * App es beim Anlegen/Zurücksetzen von authentik holt. [opt]: andere Angaben im Token (Tests).
    */
-  async function bindungToken(sub, kontoId, box, sign, { iat, exp = '5m', aud = 'passwort', iss = ISSUER, nonce, name = `Person ${sub}`, schl = privateKey } = {}) {
+  async function bindungToken(sub, kontoId, box, sign, { iat, exp = '5m', aud = 'passwort', iss = ISSUER, nonce, name = `Person ${sub}`, schl = privateKey, azp } = {}) {
     const { bindungNonce } = require('../lib/bindung');
-    const j = new SignJWT({ nonce: nonce ?? bindungNonce(kontoId, box, sign), name, preferred_username: sub, email: `${sub}@test`, auth_time: Math.floor(Date.now() / 1000) })
+    const j = new SignJWT({ nonce: nonce ?? bindungNonce(kontoId, box, sign), name, preferred_username: sub, email: `${sub}@test`, auth_time: Math.floor(Date.now() / 1000), ...(azp ? { azp } : {}) })
       .setProtectedHeader({ alg: 'RS256', kid: 'test' })
       .setIssuer(iss).setAudience(aud).setSubject(sub);
     if (iat !== undefined) j.setIssuedAt(iat); else j.setIssuedAt();
@@ -163,4 +164,25 @@ async function bestaetigungText(pool, zweck, kontoId, adminId, box, sign) {
   return KR.kontoBestaetigungText(kontoId, adminId, k.authentik_sub, box, sign);
 }
 
-module.exports = { umgebung, uuid, ISSUER, DIENST_TOKEN, ANLAGE_GEHEIMNIS, bestaetigungText };
+/**
+ * Achte Prüfung (A1): Ein Admin widerruft eine Bestätigung bzw. nimmt einen Widerruf zurück wie die
+ * App – frisches ID-Token (nonce über Konto, Schlüssel und Zufall) und Signatur über Konto, Admin,
+ * Zeit und Schlüssel. [admin]: { api, c, id, sub } wie in den Tests; [u]: Testumgebung.
+ */
+async function widerrufen(u, admin, kontoId, { zurueck = false, zeit = new Date().toISOString(), authTime, signatur, ohneToken = false } = {}) {
+  const KR = require('../lib/krypto');
+  const { widerrufNonce } = require('../lib/dienst');
+  const sk = (await admin.api.get(`/konten/${kontoId}/schluessel`)).body;
+  const box = Buffer.from(sk.boxPublic, 'base64');
+  const sign = Buffer.from(sk.signPublic, 'base64');
+  const zufall = crypto.randomBytes(24).toString('base64url');
+  const nonce = widerrufNonce(zurueck ? 'widerruf-zuruecknehmen' : 'widerrufen', kontoId, box, sign, zufall);
+  const idToken = ohneToken ? undefined : await u.idToken(admin.sub, { nonce, authTime });
+  const zweck = zurueck ? KR.ZWECK_WIDERRUF_ZURUECK : KR.ZWECK_WIDERRUF;
+  const sig = signatur ?? admin.c.signieren(KR.widerrufText(zweck, kontoId, admin.id, zeit, box, sign));
+  return admin.api.post(`/bestaetigungen/${kontoId}/${zurueck ? 'widerruf-zuruecknehmen' : 'widerrufen'}`, {
+    signatur: Buffer.from(sig).toString('base64'), idToken, zufall, zeit,
+  });
+}
+
+module.exports = { umgebung, uuid, ISSUER, DIENST_TOKEN, ANLAGE_GEHEIMNIS, bestaetigungText, widerrufen };

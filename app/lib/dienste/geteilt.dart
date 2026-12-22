@@ -28,6 +28,7 @@ import 'package:passwort_krypto/passwort_krypto.dart';
 import 'package:sodium/sodium_sumo.dart';
 
 import 'anmeldung.dart';
+import 'argon2_grenzen.dart';
 
 /// Kontext für crypto_kdf der PIN (genau 8 Zeichen).
 const _kdfPin = 'rwpwpin1';
@@ -56,6 +57,8 @@ class GeteiltKrypto {
   static bool pinGueltig(String pin) => RegExp(r'^[0-9]{4,12}$').hasMatch(pin);
 
   PinSchluessel pinSchluessel(String pin, Uint8List salz, Argon2Parameter p) {
+    // Nie mit schwachen Parametern (achte Prüfung P1), auch wenn ein Aufrufer sie durchreicht.
+    Argon2Grenzen.pruefen(p, wofuer: 'die PIN');
     final roh = _s.crypto.pwhash.callRaw(
       outLen: 32,
       password: Int8List.fromList(utf8.encode(pin)),
@@ -269,6 +272,11 @@ class KanalTelefon implements GeteiltesTelefon {
 
   @override
   Future<AnlageToken?> token() async {
+    // Achte Prüfung B-2: vor jeder Verbindung prüfen, dass der Provider Rosenweg Gerät ist
+    // (Paket und Signatur) – nicht eine App, die die Authority belegt hat.
+    if (!await kanal.anlageEcht()) {
+      throw GeraetFehler('Rosenweg Gerät auf diesem Telefon ist nicht echt (anderes Paket oder andere Signatur).');
+    }
     final m = await rufen('passwort_token', arg: '1');
     if (m['nicht_angemeldet'] == true) return null;
     final art = m['fehler_art'] as String?;
@@ -310,6 +318,9 @@ class KanalTelefon implements GeteiltesTelefon {
 /// Was [KanalTelefon] vom Android-Kanal braucht (GeraetKanal erfüllt es).
 abstract interface class KanalFuerTelefon {
   String get name;
+
+  /// Anlage-Provider ist Rosenweg Gerät (Paket und Signatur, achte Prüfung B-2).
+  Future<bool> anlageEcht();
   Future<bool> geteiltPin();
   Future<Uint8List> geteiltEinpacken({required String geraetId, required Uint8List innen, required Uint8List aad});
   Future<Uint8List?> geteiltAuspacken({required String geraetId, required Uint8List aussen, required Uint8List aad});

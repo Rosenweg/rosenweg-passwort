@@ -12,8 +12,10 @@ class AuthentikFehler extends Error {}
  * TLS-Prüfung von Node (Benutzer/Gruppen sind Invariante a, JWKS prüft die Bindung, das API-Token
  * geht mit). Liefert true, wenn die URL http: ist und [unsicher] (AUTHENTIK_UNSICHER=1) das
  * ausdrücklich erlaubt (dann dauerhaft ALARM «authentik_http»), false bei https:. Sonst wirft sie.
+ * Achte Prüfung (P8-H2): Gleiches gilt für den Passwort-Server (OIDC_ISSUER, OIDC_ISSUER_INTERN,
+ * AUTHENTIK_API_URL; [wer] = «der Passwort-Server», dort mit deutlicher Warnung im Log).
  */
-function transportPruefen(name, url, { unsicher = false, env = process.env } = {}) {
+function transportPruefen(name, url, { unsicher = false, env = process.env, wer = 'der Tresor-Dienst' } = {}) {
   let u;
   try {
     u = new URL(url);
@@ -21,14 +23,14 @@ function transportPruefen(name, url, { unsicher = false, env = process.env } = {
     throw new AuthentikFehler(`${name}: «${url}» ist keine URL.`);
   }
   if (env.NODE_TLS_REJECT_UNAUTHORIZED === '0') {
-    throw new AuthentikFehler('NODE_TLS_REJECT_UNAUTHORIZED=0 ist gesetzt – der Tresor-Dienst startet nicht ohne TLS-Prüfung.');
+    throw new AuthentikFehler(`NODE_TLS_REJECT_UNAUTHORIZED=0 ist gesetzt – ${wer} startet nicht ohne TLS-Prüfung.`);
   }
   if (u.protocol === 'https:') return false;
   if (u.protocol === 'http:' && unsicher) return true;
   if (u.protocol === 'http:') {
-    throw new AuthentikFehler(`${name} ist «${url}» (http:) – der Tresor-Dienst spricht mit authentik nur über https: `
+    throw new AuthentikFehler(`${name} ist «${url}» (http:) – ${wer} spricht mit authentik nur über https: `
       + '(Benutzer, Gruppen, JWKS und das API-Token liefen sonst im Klartext). Bitte auf https://authentik.rosenweg4303.ch '
-      + 'umstellen (betrieb/AUSROLLEN.md §25). Nur zur Not: AUTHENTIK_UNSICHER=1 (dann dauerhaft ALARM «authentik_http»).');
+      + 'umstellen (betrieb/AUSROLLEN.md). Nur zur Not: AUTHENTIK_UNSICHER=1 (dann dauerhaft ALARM bzw. WARNUNG im Log).');
   }
   throw new AuthentikFehler(`${name}: «${url}» – nur https: erlaubt.`);
 }

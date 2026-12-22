@@ -18,6 +18,7 @@ const crypto = require('node:crypto');
 const P = require('./pruefen');
 const { transaktion } = require('./db');
 const { DIENST_SUB, AnmeldeFehler } = require('./auth');
+const { nonceVerbrauchen } = require('./konto');
 const { mitgliedEntfernen, tresorSperren, bindungLesen } = require('./gruppen');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -48,13 +49,36 @@ function erlaubtFuerDienst(methode, pfad) {
 const ZWECK_TEXT = { dienst: 'dienstschluessel', konto: 'kontoschluessel-bestaetigt' };
 const ZWECK_KONTO_SUB = 'kontoschluessel-bestaetigt2';
 
+/** Zufall der App für die nonce einer frischen Anmeldung (wie beim Entsperren). */
+const ZUFALL = /^[A-Za-z0-9_-]{22,86}$/;
+/** Signierte Zeit eines Widerrufs (ISO 8601, UTC) und wie weit sie von jetzt abweichen darf. */
+const ZEIT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/;
+const WIDERRUF_ZEIT_S = 600;
+const ZWECK_WIDERRUF = 'bestaetigung-widerruf';
+const ZWECK_WIDERRUF_ZURUECK = 'bestaetigung-widerruf-zurueck';
+
 /**
- * nonce der frischen Anmeldung: bindet sie an genau diese Schlüssel
- * (base64url von SHA-256 über 'rwpw1|bestaetigen|<konto>|<box hex>|<sign hex>').
+ * nonce der frischen Anmeldung: bindet sie an genau diese Schlüssel und, seit der achten
+ * Prüfung (A4), an einen Zufall der App (jede nonce gilt nur einmal, Tabelle konto_nonce)
+ * (base64url von SHA-256 über 'rwpw1|bestaetigen|<konto>|<box hex>|<sign hex>|<zufall>').
  */
-function bestaetigungNonce(kontoId, box, sign) {
+function bestaetigungNonce(kontoId, box, sign, zufall) {
+  if (typeof zufall !== 'string' || !ZUFALL.test(zufall)) throw new P.EingabeFehler('zufall');
   return crypto.createHash('sha256')
-    .update(`rwpw1|bestaetigen|${kontoId}|${Buffer.from(box).toString('hex')}|${Buffer.from(sign).toString('hex')}`)
+    .update(`rwpw1|bestaetigen|${kontoId}|${Buffer.from(box).toString('hex')}|${Buffer.from(sign).toString('hex')}|${zufall}`)
+    .digest('base64url');
+}
+
+/**
+ * nonce der frischen Anmeldung vor einem Widerruf ([zweck] «widerrufen») bzw. dessen
+ * Rücknahme («widerruf-zuruecknehmen»), achte Prüfung (A1):
+ * base64url(SHA-256('rwpw1|<zweck>|<konto>|<box hex>|<sign hex>|<zufall>')).
+ */
+function widerrufNonce(zweck, kontoId, box, sign, zufall) {
+  if (zweck !== 'widerrufen' && zweck !== 'widerruf-zuruecknehmen') throw new Error(`widerrufNonce: ${zweck}`);
+  if (typeof zufall !== 'string' || !ZUFALL.test(zufall)) throw new P.EingabeFehler('zufall');
+  return crypto.createHash('sha256')
+    .update(`rwpw1|${zweck}|${kontoId}|${Buffer.from(box).toString('hex')}|${Buffer.from(sign).toString('hex')}|${zufall}`)
     .digest('base64url');
 }
 
@@ -76,16 +100,24 @@ function einbinden(api, h) {
 
   async function dienstKonto(db) {
     const { rows: [d] } = await db.query(
-      `SELECT k.*, b.bestaetigt, b.widerrufen, b.bestaetigt_von, b.signatur AS b_signatur
+      `SELECT k.*, b.bestaetigt, b.widerrufen, b.bestaetigt_von, b.signatur AS b_signatur, b.widerrufen_von, b.widerruf_zeit,
+              b.widerruf_signatur, b.zurueck, b.zurueck_von, b.zurueck_zeit, b.zurueck_signatur
          FROM konto k LEFT JOIN bestaetigung b ON b.konto_id = k.id
         WHERE k.authentik_sub = $1 AND k.ersetzt_durch IS NULL`, [DIENST_SUB]);
     return d || null;
   }
 
+  const widerrufJson = (b) => (b.widerrufen
+    ? { vonKonto: b.widerrufen_von ?? null, zeit: b.widerruf_zeit ?? null, signatur: b64(b.widerruf_signatur) }
+    : null);
+
   // «signatur» ist die Selbstsignatur des Kontos, die des Admins heisst «bestaetigungSignatur».
   const dienstJson = (d) => ({
     kontoId: d.id, name: d.name, boxPublic: b64(d.box_public), signPublic: b64(d.sign_public), signatur: b64(d.schluessel_signatur),
     bestaetigt: d.bestaetigt, vonKonto: d.bestaetigt_von, bestaetigungSignatur: b64(d.b_signatur), widerrufen: d.widerrufen,
+    // Achte Prüfung (A1): Widerruf und Rücknahme mit Signatur des Admins; der Dienst prüft sie selbst.
+    widerruf: widerrufJson(d),
+    zurueck: d.zurueck_zeit ? { vonKonto: d.zurueck_von, zeit: d.zurueck_zeit, signatur: b64(d.zurueck_signatur), am: d.zurueck } : null,
   });
 
   /** Der Dienst ist bestätigt und nicht widerrufen. */
@@ -171,7 +203,8 @@ function einbinden(api, h) {
       `SELECT k.id, k.authentik_sub, k.name, k.box_public, k.sign_public, k.schluessel_signatur, k.erstellt, k.bindung_token
          FROM konto k WHERE k.ersetzt_durch IS NULL AND k.art = 'person'`);
     const { rows: best } = await pool.query(
-      `SELECT konto_id, zweck, grund, angefragt, bestaetigt_von, signatur, bestaetigt, widerrufen FROM bestaetigung WHERE zweck = 'konto'`);
+      `SELECT konto_id, zweck, grund, angefragt, bestaetigt_von, signatur, bestaetigt, widerrufen, widerrufen_von, widerruf_zeit, widerruf_signatur
+         FROM bestaetigung WHERE zweck = 'konto'`);
     res.json({
       ich: dienstJson(d),
       tresore: tresore.map((t) => ({
@@ -190,7 +223,7 @@ function einbinden(api, h) {
       })),
       bestaetigungen: best.map((b) => ({
         kontoId: b.konto_id, grund: b.grund, angefragt: b.angefragt, vonKonto: b.bestaetigt_von, signatur: b64(b.signatur),
-        bestaetigt: b.bestaetigt, widerrufen: b.widerrufen,
+        bestaetigt: b.bestaetigt, widerrufen: b.widerrufen, widerruf: widerrufJson(b),
       })),
     });
   }));
@@ -308,7 +341,8 @@ function einbinden(api, h) {
     const r = await db.query(
       `INSERT INTO bestaetigung (konto_id, zweck, grund) VALUES ($1, 'konto', $2)
        ON CONFLICT (konto_id) DO UPDATE SET grund = $2, bestaetigt_von = NULL, signatur = NULL, bestaetigt = NULL,
-              widerrufen = NULL, widerrufen_von = NULL
+              widerrufen = NULL, widerrufen_von = NULL, widerruf_zeit = NULL, widerruf_signatur = NULL,
+              zurueck = NULL, zurueck_von = NULL, zurueck_zeit = NULL, zurueck_signatur = NULL
         WHERE bestaetigung.zweck = 'konto' AND (bestaetigung.widerrufen IS NOT NULL OR $3)`, [kontoId, grund, erneut]);
     if (r.rowCount) await protokoll(db, d.id, 'bestaetigung_angefragt', {}, { konto: kontoId, grund, erneut });
     return antwort(r.rowCount ? 201 : 200, { ok: true, neu: r.rowCount === 1 });
@@ -446,6 +480,8 @@ function einbinden(api, h) {
     const ich = await nurAdmin(req, res, db);
     if (!ich) return null;
     const kontoId = P.uuid(req.params.konto, 'konto');
+    // Achte Prüfung (A4): ohne Zufall kommt die Anfrage von einer zu alten App (nonce wiederverwendbar).
+    if (req.body?.zufall === undefined) return antwort(409, { fehler: 'app_zu_alt' });
     const signatur = P.bytes(req.body?.signatur, 'signatur', { genau: 64 });
     const idToken = P.text(req.body?.idToken, 'idToken', { max: 8192, leer: false });
     const { rows: [b] } = await db.query(
@@ -455,14 +491,8 @@ function einbinden(api, h) {
     if (b.widerrufen) return antwort(409, { fehler: 'widerrufen' });
     if (b.bestaetigt) return antwort(409, { fehler: 'schon_bestaetigt' });
     if (b.authentik_sub === req.nutzer.sub || kontoId === ich.id) return antwort(403, { fehler: 'selbst' });
-    try {
-      await pruefen.idToken(idToken, {
-        sub: req.nutzer.sub, nonce: bestaetigungNonce(kontoId, b.box_public, b.sign_public), hoechstensSekunden: config.frischeSekunden,
-      });
-    } catch (e) {
-      if (!(e instanceof AnmeldeFehler)) throw e;
-      return antwort(403, { fehler: 'frische_anmeldung', grund: e.message });
-    }
+    const frisch = await frischPruefen(db, req, idToken, bestaetigungNonce(kontoId, b.box_public, b.sign_public, req.body.zufall));
+    if (frisch) return frisch;
     // Schlüssel einer Person: seit der fünften Prüfung nur noch mit sub (kontoschluessel-bestaetigt2),
     // damit der Dienst sieht, für welche Person der Admin bestätigt hat. Die alte Form (ohne sub)
     // kommt von einer zu alten App: nicht annehmen, verständlich ablehnen.
@@ -489,19 +519,99 @@ function einbinden(api, h) {
   }));
 
   /**
+   * Frische authentik-Anmeldung des Admins (ID-Token mit auth_time und [nonce]); jede nonce
+   * nur einmal (konto_nonce, achte Prüfung A4). null = gut, sonst die Antwort.
+   * Ein abgelehnter Versuch verbraucht die nonce nicht (die Transaktion rollt zurück).
+   */
+  async function frischPruefen(db, req, idToken, nonce) {
+    let authTime;
+    try {
+      ({ authTime } = await pruefen.idToken(idToken, { sub: req.nutzer.sub, nonce, hoechstensSekunden: config.frischeSekunden }));
+    } catch (e) {
+      if (!(e instanceof AnmeldeFehler)) throw e;
+      return antwort(403, { fehler: 'frische_anmeldung', grund: e.message });
+    }
+    if (!await nonceVerbrauchen(db, nonce, authTime, config.frischeSekunden)) {
+      return antwort(403, { fehler: 'frische_anmeldung', grund: 'schon_verwendet' });
+    }
+    return null;
+  }
+
+  /**
+   * Widerruf bzw. Rücknahme (achte Prüfung, A1): nur mit frischer Anmeldung und Signatur des
+   * Admins über 'rwpw1|<zweck>|<konto>|<admin>|<zeit>' ‖ box ‖ sign. Gemeinsame Prüfung, null = gut.
+   */
+  async function widerrufPruefen(db, req, ich, b, kontoId, { nonceZweck, signZweck }) {
+    const signatur = P.bytes(req.body?.signatur, 'signatur', { genau: 64 });
+    const idToken = P.text(req.body?.idToken, 'idToken', { max: 8192, leer: false });
+    const zeit = P.text(req.body?.zeit, 'zeit', { max: 40, leer: false });
+    const ms = Date.parse(zeit);
+    if (zeit !== req.body.zeit || !ZEIT.test(zeit) || !Number.isFinite(ms) || Math.abs(Date.now() - ms) > WIDERRUF_ZEIT_S * 1000) {
+      throw new P.EingabeFehler('zeit');
+    }
+    const frisch = await frischPruefen(db, req, idToken, widerrufNonce(nonceZweck, kontoId, b.box_public, b.sign_public, req.body.zufall));
+    if (frisch) return { fehler: frisch };
+    if (!P.signaturOk(ich.sign_public, P.signText(signZweck, [kontoId, ich.id, zeit], b.box_public, b.sign_public), signatur)) {
+      throw new P.EingabeFehler('signatur', 'signatur');
+    }
+    return { zeit, signatur };
+  }
+
+  async function bestaetigungSperren(db, kontoId) {
+    const { rows: [b] } = await db.query(
+      `SELECT b.*, k.box_public, k.sign_public, k.ersetzt_durch FROM bestaetigung b JOIN konto k ON k.id = b.konto_id
+        WHERE b.konto_id = $1 FOR UPDATE OF b`, [kontoId]);
+    return b && !b.ersetzt_durch ? b : null;
+  }
+
+  /**
    * Widerrufen (Admin): Beim Dienst nehmen die Apps danach nichts mehr von ihm an.
    * Beim Schlüssel einer Person heisst es «abgelehnt»: der Dienst fragt neu an.
+   * Seit der achten Prüfung (A1) nur mit frischer Anmeldung (nonce über Konto, Schlüssel
+   * und Zufall, einmal) und Signatur des Admins; der Dienst prüft sie selbst.
    */
   api.post('/bestaetigungen/:konto/widerrufen', mitTransaktion(async (req, res, db) => {
     const ich = await nurAdmin(req, res, db);
     if (!ich) return null;
     const kontoId = P.uuid(req.params.konto, 'konto');
-    const r = await db.query(
-      'UPDATE bestaetigung SET widerrufen = now(), widerrufen_von = $2 WHERE konto_id = $1 AND widerrufen IS NULL RETURNING zweck', [kontoId, ich.id]);
-    if (!r.rowCount) return antwort(404, { fehler: 'unbekannt' });
-    await protokoll(db, ich.id, 'bestaetigung_widerrufen', {}, { konto: kontoId, zweck: r.rows[0].zweck });
+    // Ältere Apps schicken nichts mit: verständlich ablehnen.
+    if (req.body?.zufall === undefined) return antwort(409, { fehler: 'app_zu_alt' });
+    const b = await bestaetigungSperren(db, kontoId);
+    if (!b) return antwort(404, { fehler: 'unbekannt' });
+    if (b.widerrufen) return antwort(409, { fehler: 'schon_widerrufen' });
+    const w = await widerrufPruefen(db, req, ich, b, kontoId, { nonceZweck: 'widerrufen', signZweck: ZWECK_WIDERRUF });
+    if (w.fehler) return w.fehler;
+    await db.query(
+      `UPDATE bestaetigung SET widerrufen = now(), widerrufen_von = $2, widerruf_zeit = $3, widerruf_signatur = $4
+        WHERE konto_id = $1`, [kontoId, ich.id, w.zeit, w.signatur]);
+    await protokoll(db, ich.id, 'bestaetigung_widerrufen', {}, { konto: kontoId, zweck: b.zweck, zeit: w.zeit });
+    return antwort(200, { ok: true });
+  }));
+
+  /**
+   * Widerruf zurücknehmen (Admin, achte Prüfung A1): nur für den Tresor-Dienst (eine
+   * abgelehnte Person fragt der Dienst ohnehin neu an), nur mit frischer Anmeldung und
+   * Signatur über eine Zeit nach der des Widerrufs. Die frühere Bestätigung gilt wieder.
+   */
+  api.post('/bestaetigungen/:konto/widerruf-zuruecknehmen', mitTransaktion(async (req, res, db) => {
+    const ich = await nurAdmin(req, res, db);
+    if (!ich) return null;
+    const kontoId = P.uuid(req.params.konto, 'konto');
+    if (req.body?.zufall === undefined) return antwort(409, { fehler: 'app_zu_alt' });
+    const b = await bestaetigungSperren(db, kontoId);
+    if (!b) return antwort(404, { fehler: 'unbekannt' });
+    if (b.zweck !== 'dienst') return antwort(409, { fehler: 'nur_dienst' });
+    if (!b.widerrufen) return antwort(409, { fehler: 'nicht_widerrufen' });
+    const w = await widerrufPruefen(db, req, ich, b, kontoId, { nonceZweck: 'widerruf-zuruecknehmen', signZweck: ZWECK_WIDERRUF_ZURUECK });
+    if (w.fehler) return w.fehler;
+    if (b.widerruf_zeit && !(Date.parse(w.zeit) > Date.parse(b.widerruf_zeit))) return antwort(409, { fehler: 'zeit_vor_widerruf' });
+    await db.query(
+      `UPDATE bestaetigung SET widerrufen = NULL, widerrufen_von = NULL, widerruf_zeit = NULL, widerruf_signatur = NULL,
+              zurueck = now(), zurueck_von = $2, zurueck_zeit = $3, zurueck_signatur = $4
+        WHERE konto_id = $1`, [kontoId, ich.id, w.zeit, w.signatur]);
+    await protokoll(db, ich.id, 'widerruf_zurueckgenommen', {}, { konto: kontoId, zweck: b.zweck, zeit: w.zeit });
     return antwort(200, { ok: true });
   }));
 }
 
-module.exports = { einbinden, erlaubtFuerDienst, bestaetigungNonce };
+module.exports = { einbinden, erlaubtFuerDienst, bestaetigungNonce, widerrufNonce, ZWECK_WIDERRUF, ZWECK_WIDERRUF_ZURUECK };

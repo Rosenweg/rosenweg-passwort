@@ -80,8 +80,9 @@ async function dienstEinrichten(h) {
 async function bestaetigen(admin, kontoId, zweck) {
   const sk = (await admin.api.get(`/konten/${kontoId}/schluessel`)).body;
   const signatur = admin.c.signieren(await bestaetigungText(u.pool, zweck, kontoId, admin.id, B(sk.boxPublic), B(sk.signPublic)));
-  const idToken = await u.idToken(admin.sub, { nonce: bestaetigungNonce(kontoId, B(sk.boxPublic), B(sk.signPublic)) });
-  const r = await admin.api.post(`/bestaetigungen/${kontoId}`, { signatur: b64(signatur), idToken });
+  const zufall = require('node:crypto').randomBytes(24).toString('base64url');
+  const idToken = await u.idToken(admin.sub, { nonce: bestaetigungNonce(kontoId, B(sk.boxPublic), B(sk.signPublic), zufall) });
+  const r = await admin.api.post(`/bestaetigungen/${kontoId}`, { signatur: b64(signatur), idToken, zufall });
   assert.equal(r.status, 200, JSON.stringify(r.body));
 }
 const zugangVon = async (tId, kontoId) => (await u.pool.query(
@@ -274,7 +275,10 @@ test('E: Server meldet den Dienst als «nicht bestätigt» – ALARM je Lauf, He
   assert.ok(alarmZustand(e1) && alarmZustand(e2));
   assert.equal(fehlerLogs().filter((m) => m.includes('nicht bestätigt')).length, 2);
   h.get = (p, j) => { if (p === '/dienst/stand') j.ich.widerrufen = new Date().toISOString(); return j; };
-  assert.ok(hatAlarm(await x.d.lauf(), 'dienst_widerrufen'));
+  // Seit der achten Prüfung (A1): ein unsignierter Widerruf gilt nicht, ist aber ALARM.
+  const e3 = await x.d.lauf();
+  assert.equal(e3.status, 'widerruf_ungueltig');
+  assert.ok(hatAlarm(e3, 'widerruf_ungueltig') && alarmZustand(e3));
 });
 
 test('F: Server enthält dem Dienst seinen Zugang oder den Tresor vor – ALARM mit offenem Austritt', async () => {
@@ -357,8 +361,9 @@ test('Erstzuordnung: Bestätigung bindet den sub – der Server kann ein bestät
   // Alte Form (ohne sub) nimmt der Server nicht mehr an.
   const sk = (await x.admin.api.get(`/konten/${neu.id}/schluessel`)).body;
   const alt = x.admin.c.signieren(KR.signText(KR.ZWECK_KONTO, [neu.id, x.admin.id], B(sk.boxPublic), B(sk.signPublic)));
-  const idToken = await u.idToken(x.admin.sub, { nonce: bestaetigungNonce(neu.id, B(sk.boxPublic), B(sk.signPublic)) });
-  const r = await x.admin.api.post(`/bestaetigungen/${neu.id}`, { signatur: b64(alt), idToken });
+  const zufall = require('node:crypto').randomBytes(24).toString('base64url');
+  const idToken = await u.idToken(x.admin.sub, { nonce: bestaetigungNonce(neu.id, B(sk.boxPublic), B(sk.signPublic), zufall) });
+  const r = await x.admin.api.post(`/bestaetigungen/${neu.id}`, { signatur: b64(alt), idToken, zufall });
   assert.equal(r.status, 409);
   assert.equal(r.body.fehler, 'app_zu_alt');
   await bestaetigen(x.admin, neu.id, KR.ZWECK_KONTO); // mit sub «z-neu»

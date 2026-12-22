@@ -280,8 +280,11 @@ function signalZentrale({ pool, fcm = null, mqtt = null, jeKonto = 10, hoechsten
         `UPDATE geraet SET fcm_token = $3, zustell_thema = $4, zustellung_gemeldet = now()
           WHERE id = $1 AND konto_id = $2 AND art = 'app'`, [id, k.id, token, thema]);
       if (!r.rowCount) return res.status(404).json({ fehler: 'unbekannt' });
-      // Ein Token gehört genau einem Gerät (neu eingerichtetes Handy, gleiche Installation).
-      if (token) await pool.query('UPDATE geraet SET fcm_token = NULL WHERE fcm_token = $1 AND id <> $2', [token, id]);
+      // Ein Token gehört genau einem Gerät (neu eingerichtetes Handy, gleiche Installation) –
+      // aufgeräumt wird nur im eigenen Konto (achte Prüfung, A5): Wer ein fremdes Token meldet,
+      // nimmt es dem anderen Konto nicht weg (dessen Signale gingen sonst nicht mehr hin). Seine
+      // eigenen Signale an dieses Token verwirft die App (fremde Konto-ID).
+      if (token) await pool.query('UPDATE geraet SET fcm_token = NULL WHERE fcm_token = $1 AND id <> $2 AND konto_id = $3', [token, id, k.id]);
       res.json({ ok: true, fcm: Boolean(fcm?.aktiv), mqtt: Boolean(mqtt?.aktiv) });
     }));
   }

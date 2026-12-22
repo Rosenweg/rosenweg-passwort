@@ -59,6 +59,8 @@ class _EinrichtenSeiteState extends State<EinrichtenSeite> {
             const Hinweis('Konto zurücksetzen: Du bekommst neue Schlüssel, einen neuen Code und einen neuen, leeren persönlichen Tresor. '
                 'Gruppentresore warten danach auf Freischaltung.', art: HinweisArt.warnung),
             const SizedBox(height: 12),
+            const Hinweis(TresorDienst.zuruecksetzenHinweisVerwaltet, key: Key('zuruecksetzen-verwaltet'), art: HinweisArt.warnung),
+            const SizedBox(height: 12),
           ] else ...[
             Text('Hallo ${d.nutzerName}. Dein persönlicher Tresor wird jetzt eingerichtet.'),
             const SizedBox(height: 12),

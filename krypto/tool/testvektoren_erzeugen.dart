@@ -102,6 +102,11 @@ Future<void> main() async {
   // Achte Prüfung (G1): Einladung in einen Gruppentresor
   const einladungZeit = 1798000000;
   final einladung = k.einladungSignieren(konto, tresorId, dienstOeff, 'bearbeiten', einladungZeit);
+  // Achte Prüfung: Widerruf und Rücknahme, signiert vom Admin
+  const widerrufZeit = '2026-12-22T10:15:30.123Z';
+  const zurueckZeit = '2026-12-22T11:00:00.000Z';
+  final widerruf = k.widerrufSignieren(konto, kontoId, dienstOeff, widerrufZeit);
+  final zurueck = k.widerrufSignieren(konto, kontoId, dienstOeff, zurueckZeit, zurueck: true);
 
   // Entsperren mit dem Rosenweg-Konto: innere Schicht der Konto-Hülle
   final serverHaelfte = folge(0x44, 32);
@@ -217,6 +222,16 @@ Future<void> main() async {
         'sub': kontoSub,
         'signText': hex(verbinden([Krypto.zusatzdaten(Krypto.zweckKontoSub, [dienstId, kontoId, kontoSub]), dienst.boxPublic, dienst.signPublic])),
         'bestaetigung': hex(bestaetigungSub),
+      },
+      'widerruf': {
+        'zeit': widerrufZeit,
+        'signText': hex(verbinden([Krypto.zusatzdaten(Krypto.zweckWiderruf, [dienstId, kontoId, widerrufZeit]), dienst.boxPublic, dienst.signPublic])),
+        'signatur': hex(widerruf),
+      },
+      'widerrufZurueck': {
+        'zeit': zurueckZeit,
+        'signText': hex(verbinden([Krypto.zusatzdaten(Krypto.zweckWiderrufZurueck, [dienstId, kontoId, zurueckZeit]), dienst.boxPublic, dienst.signPublic])),
+        'signatur': hex(zurueck),
       },
     },
     'kontoHuelle': {

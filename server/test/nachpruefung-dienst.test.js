@@ -73,8 +73,9 @@ async function bestaetigen(admin, kontoId, { authTime, nonce, zweck = KR.ZWECK_D
   const sk = (await admin.api.get(`/konten/${kontoId}/schluessel`)).body;
   const o = { kontoId, box: B(sk.boxPublic), sign: B(sk.signPublic), signatur: B(sk.signatur) };
   const signatur = admin.c.signieren(await bestaetigungText(u.pool, zweck, kontoId, admin.id, o.box, o.sign));
-  const idToken = await u.idToken(admin.sub, { nonce: nonce ?? bestaetigungNonce(kontoId, o.box, o.sign), authTime });
-  return admin.api.post(`/bestaetigungen/${kontoId}`, { signatur: b64(signatur), idToken });
+  const zufall = require('node:crypto').randomBytes(24).toString('base64url');
+  const idToken = await u.idToken(admin.sub, { nonce: nonce ?? bestaetigungNonce(kontoId, o.box, o.sign, zufall), authTime });
+  return admin.api.post(`/bestaetigungen/${kontoId}`, { signatur: b64(signatur), idToken, zufall });
 }
 
 /** Admin bestätigt die Kontoschlüssel von Mitgliedern (H2: ohne das kein Zugang vom Dienst). */

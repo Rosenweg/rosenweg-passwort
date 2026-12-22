@@ -145,6 +145,9 @@ class GeraetKanalHandler(
                 if (Build.VERSION.SDK_INT >= 34) VerzeichnisDatei.schreiben(activity, call.argument<String>("json")!!) else Unit
             }
             "passkeyVerzeichnisLoeschen" -> geteiltAusfuehren(result) { VerzeichnisDatei.loeschen(activity) }
+            // Geteilte Rosenweg-Telefone: Anlage-Provider nur, wenn er wirklich Rosenweg Geraet ist
+            // (Paket und Signatur, achte Pruefung B-2); vor jeder Verbindung zum Provider.
+            "anlageEcht" -> geteiltAusfuehren(result) { AnlagePruefung.echt(activity) }
             // Geteilte Rosenweg-Telefone (GeteiltTresor): PIN-Huelle im Keystore, ohne Abfrage
             "geteiltPin" -> result.success(geteilt.pinGesetzt())
             "geteiltVorhanden" -> geteiltAusfuehren(result) { geteilt.vorhanden(call.argument<String>("geraetId")!!) }

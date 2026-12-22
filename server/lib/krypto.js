@@ -194,7 +194,24 @@ function wiederherstellungErstellen(k, kontoId, codeBytes, parameter = { ops: 3,
   }
 }
 
+// Achte Prüfung P1: Argon2-Parameter, die vom Server kommen (Wiederherstellungsumschlag des
+// Dienstes), nur ab ops 3 / 64 MiB und bis zu den Grenzen des Servers (ops 20, 1 GiB) – wie
+// die App. Tiefer nur in Tests (argon2MindestFuerTests), nie über Daten vom Server.
+const ARGON2_STANDARD = Object.freeze({ ops: 3, mem: 64 * 1024 * 1024 });
+let argon2Mindest = ARGON2_STANDARD;
+function argon2MindestFuerTests(p) {
+  argon2Mindest = p ? Object.freeze({ ops: p.ops, mem: p.mem }) : ARGON2_STANDARD;
+}
+function argon2Pruefen({ ops, mem }) {
+  if (!Number.isInteger(ops) || !Number.isInteger(mem)) throw new KryptoFehler('Argon2-Parameter ungültig');
+  if (ops < argon2Mindest.ops || mem < argon2Mindest.mem) {
+    throw new KryptoFehler(`Argon2-Parameter zu schwach (ops ${ops}, mem ${mem}; mindestens ops ${argon2Mindest.ops}, mem ${argon2Mindest.mem})`);
+  }
+  if (ops > 20 || mem > 1024 * 1024 * 1024) throw new KryptoFehler(`Argon2-Parameter ungültig (ops ${ops}, mem ${mem})`);
+}
+
 function wiederherstellen(w, kontoId, code) {
+  argon2Pruefen(w);
   const schl = codeSchluessel(codeLesen(code), w.salz, w);
   try {
     return kontoschluesselAus(entschluesseln(schl, w.umschlag, zusatzdaten('wiederherstellung', [kontoId])));
@@ -417,8 +434,34 @@ function einladungPruefen(aussteller, tresorId, o, rolle, zeit, signatur) {
   }
 }
 
+// ───── Widerruf einer Bestätigung (achte Prüfung) ─────
+// 'rwpw1|bestaetigung-widerruf|<Konto>|<Admin-Konto>|<zeit>' ‖ box ‖ sign, Rücknahme mit
+// 'bestaetigung-widerruf-zurueck'. Der Tresor-Dienst prüft sie gegen seine verankerten Admins.
+const ZWECK_WIDERRUF = 'bestaetigung-widerruf';
+const ZWECK_WIDERRUF_ZURUECK = 'bestaetigung-widerruf-zurueck';
+
+function widerrufText(zweck, konto, adminKonto, zeit, box, sign) {
+  if (zweck !== ZWECK_WIDERRUF && zweck !== ZWECK_WIDERRUF_ZURUECK) throw new KryptoFehler('Unbekannter Zweck');
+  if (typeof zeit !== 'string' || !zeit || zeit.includes('|')) throw new KryptoFehler('Widerruf ohne gültige Zeit');
+  return signText(zweck, [konto, adminKonto, zeit], box, sign);
+}
+
+/** Stimmt der Widerruf bzw. die Rücknahme ([zweck]) dieser Schlüssel [o] durch [admin]? */
+function widerrufPruefen(admin, o, zeit, signatur, zweck = ZWECK_WIDERRUF) {
+  try {
+    return signaturOk(admin.sign, widerrufText(zweck, o.kontoId, admin.kontoId, zeit, o.box, o.sign), buf(signatur));
+  } catch {
+    return false;
+  }
+}
+
 /** Nur für Tests: Einladung erzeugen (das macht sonst die App eines Verwalters). */
 const einladungSignieren = (k, tresorId, o, rolle, zeit) => signieren(k, einladungText(tresorId, o.kontoId, rolle, zeit, o.box, o.sign));
+
+/** Nur für Tests: Widerruf bzw. Rücknahme signieren (das macht sonst die App eines Admins). */
+function widerrufSignieren(admin, adminKonto, o, zeit, zweck = ZWECK_WIDERRUF) {
+  return signieren(admin, widerrufText(zweck, o.kontoId, adminKonto, zeit, o.box, o.sign));
+}
 
 // ───── Admin-Liste (verankerte Admin-Schlüssel, für die Apps) ─────
 // Text wie lib/pruefen.js adminListeText (der Server prüft dieselbe Signatur).
@@ -437,15 +480,16 @@ function adminListePruefen(signPublic, liste, signatur) {
 }
 
 module.exports = {
-  laden, KryptoFehler, ZWECK_DIENST, ZWECK_KONTO, ZWECK_KONTO_SUB,
+  laden, KryptoFehler, ZWECK_DIENST, ZWECK_KONTO, ZWECK_KONTO_SUB, ZWECK_WIDERRUF, ZWECK_WIDERRUF_ZURUECK,
   verbinden, u32, uuidBytes, zusatzdaten, signText, neueId,
   verschluesseln, entschluesseln,
   kontoschluesselAus, signieren, oeffentlich, oeffentlichePruefen, signaturOk, pruefcode, gleich,
-  codeAus, codeLesen, codeSchluessel, wiederherstellungErstellen, wiederherstellen,
+  codeAus, codeLesen, codeSchluessel, wiederherstellungErstellen, wiederherstellen, argon2Pruefen, argon2MindestFuerTests,
   zugangErstellen, zugangOeffnen, zugangBindungText, zugangBindungPruefen, neuerSchluessel, tresornameVerschluesseln, tresornameEntschluesseln, eintragUmschluesseln, eintragVerschluesseln,
   anhangErstellen, anhangKopfOeffnen, anhangInhaltOeffnen, anhangKopfUmschluesseln, anhangInhaltHash,
   ablageSchluessel, ablageVerschluesseln, ablageEntschluesseln,
   bestaetigungPruefen, schluesselBestaetigen, kontoBestaetigungText, kontoBestaetigungPruefen, kontoBestaetigen,
+  widerrufText, widerrufPruefen, widerrufSignieren,
   adminListeText, adminListeSignieren, adminListePruefen,
   einladungText, einladungPruefen, einladungSignieren,
 };

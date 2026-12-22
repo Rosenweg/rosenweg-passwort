@@ -43,9 +43,11 @@ Future<TresorDienst> _dienstBauen(GeraetKanal? kanal, {bool nurAutofill = false,
   // Issuer und Client fest in der App (T6-Nachtrag), nicht aus der Server-Konfiguration.
   // Die Web-Oberfläche kommt ohnehin vom Server (vertraut ihm); dort weiter dessen Angaben.
   final oidc = kIsWeb ? OidcEinstellungen.fromJson(konf['oidc'] as Map<String, dynamic>) : OidcEinstellungen.eingebaut;
-  // Geteiltes Rosenweg-Telefon (Rosenweg Gerät installiert, wie rosenweg_basis es erkennt):
-  // angemeldet über Rosenweg Gerät, entsperrt mit der persönlichen PIN (Etappe 3e).
-  final geteilt = kanal != null && await RosenwegPlattform.geraetDa()
+  // Geteiltes Rosenweg-Telefon (Rosenweg Gerät installiert): angemeldet über Rosenweg Gerät,
+  // entsperrt mit der persönlichen PIN (Etappe 3e). Nicht nur «Authority vorhanden» wie
+  // RosenwegPlattform.geraetDa(): Paket und Signatur des Providers müssen passen (achte
+  // Prüfung B-2), sonst könnte eine fremde App ein persönliches Handy umschalten.
+  final geteilt = kanal != null && await kanal.anlageEcht()
       ? KanalTelefon(kanal, rufen: (m, {arg}) => RosenwegPlattform.geraetRufen(m, arg: arg), personWechsel: _personWechsel())
       : null;
   final Anmeldung anmeldung = geteilt != null

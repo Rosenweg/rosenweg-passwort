@@ -100,6 +100,20 @@ class GeraetKanal implements KanalFuerTelefon {
   @override
   Future<bool> geteiltPin() async => await _kanal.invokeMethod<bool>('geteiltPin') ?? false;
 
+  /// Ist der Anlage-Provider wirklich Rosenweg Gerät (Paket ch.rosenweg4303.telefon und
+  /// dieselbe Signatur wie diese App)? Achte Prüfung B-2: sonst kein geteiltes Telefon und
+  /// keine Verbindung zum Provider.
+  @override
+  Future<bool> anlageEcht() async {
+    try {
+      return await _kanal.invokeMethod<bool>('anlageEcht') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   @override
   Future<Uint8List> geteiltEinpacken({required String geraetId, required Uint8List innen, required Uint8List aad}) async =>
       (await _kanal.invokeMethod<Uint8List>('geteiltEinpacken', {'geraetId': geraetId, 'innen': innen, 'aad': aad}))!;

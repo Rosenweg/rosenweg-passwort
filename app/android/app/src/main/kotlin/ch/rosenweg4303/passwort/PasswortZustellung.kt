@@ -98,7 +98,7 @@ object PasswortZustellung {
 
     private object Anbindung : Zustellung.Anbindung {
         override fun angemeldet(c: Context): Boolean = try {
-            an(c) && !RosenwegAnmeldung.geraetDa(c) && RosenwegAnmeldung.angemeldet(c)
+            an(c) && !AnlagePruefung.echt(c) && RosenwegAnmeldung.angemeldet(c)
         } catch (e: Exception) {
             false
         }

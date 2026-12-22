@@ -26,6 +26,7 @@ import java.security.spec.X509EncodedKeySpec
 class WebAuthnTest {
     private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
     private fun h(s: String) = WebAuthn.hex(s)
+    private val browser = PasskeyAufrufer.Browser("com.android.chrome", "Chrome", "https://example.ch")
 
     // Mit openssl erzeugt (P-256): privat PKCS#8, oeffentlich SPKI, und eine Signatur von openssl ueber
     // authenticatorData(webauthn.io, UP|UV|BE|BS, 0) ‖ SHA-256('{"type":"webauthn.get"}').
@@ -124,7 +125,7 @@ class WebAuthnTest {
             val paar = PasskeySchluessel.erzeugen(alg)
             val id = ByteArray(16) { it.toByte() }
             val auth = WebAuthn.authenticatorData("example.ch", WebAuthn.FLAGS_ERSTELLEN, 0, WebAuthn.attestierteDaten(id, paar.cose))
-            val client = WebAuthn.clientDaten("webauthn.create", "Y2hhbA", "https://example.ch", null, null)
+            val client = WebAuthn.clientDaten("webauthn.create", "Y2hhbA", browser, null)
             val json = Json.parseToJsonElement(WebAuthn.registrierungJson(id, client, auth, paar)).jsonObject
             assertEquals(B64.url(id), json["id"]!!.jsonPrimitive.content)
             val antwort = json["response"] as JsonObject
@@ -149,7 +150,7 @@ class WebAuthnTest {
             assertEquals("https://example.ch", cd["origin"]!!.jsonPrimitive.content)
 
             // Anmelden mit dem gespeicherten PKCS#8, pruefen mit dem oeffentlichen Schluessel aus der Registrierung
-            val get = WebAuthn.clientDaten("webauthn.get", "bmV1", "https://example.ch", null, null)
+            val get = WebAuthn.clientDaten("webauthn.get", "bmV1", browser, null)
             val (authGet, sig) = WebAuthn.anmelden("example.ch", 0, get, alg, paar.pkcs8)
             val pub = KeyFactory.getInstance(if (alg == -7) "EC" else "Ed25519")
                 .generatePublic(X509EncodedKeySpec(B64.lesen(antwort["publicKey"]!!.jsonPrimitive.content)))
@@ -162,14 +163,44 @@ class WebAuthnTest {
     @Test
     fun `clientDataJSON – vom Browser mitgegebener Hash zaehlt, sonst eigener`() {
         val hash = ByteArray(32) { 7 }
-        assertArrayEquals(hash, WebAuthn.clientDaten("webauthn.get", "YQ", "https://a.ch", null, hash).hash)
-        val eigen = WebAuthn.clientDaten("webauthn.get", "YQ", "android:apk-key-hash:abc", "ch.bank.app", null)
+        assertArrayEquals(hash, WebAuthn.clientDaten("webauthn.get", "YQ", PasskeyAufrufer.Browser("com.android.chrome", "Chrome", "https://a.ch"), hash).hash)
+        val app = PasskeyAufrufer.App("ch.bank.app", "android:apk-key-hash:abc", listOf("ab"))
+        val eigen = WebAuthn.clientDaten("webauthn.get", "YQ", app, null)
         assertEquals(
             "{\"type\":\"webauthn.get\",\"challenge\":\"YQ\",\"origin\":\"android:apk-key-hash:abc\",\"crossOrigin\":false,\"androidPackageName\":\"ch.bank.app\"}",
             String(eigen.json),
         )
         assertArrayEquals(WebAuthn.sha256(eigen.json), eigen.hash)
         // falsche Laenge: nicht uebernehmen
-        assertArrayEquals(WebAuthn.sha256(eigen.json), WebAuthn.clientDaten("webauthn.get", "YQ", "android:apk-key-hash:abc", "ch.bank.app", ByteArray(5)).hash)
+        val b = PasskeyAufrufer.Browser("com.android.chrome", "Chrome", "https://a.ch")
+        val kurz = WebAuthn.clientDaten("webauthn.get", "YQ", b, ByteArray(5))
+        assertArrayEquals(WebAuthn.sha256(kurz.json), kurz.hash)
+    }
+
+    @Test
+    fun `B-1 – clientDataHash einer App (nicht Browser) wird nie uebernommen`() {
+        // Skizze der achten Pruefung: App waehlt den Hash eines clientDataJSON mit Web-Origin
+        val fremd = WebAuthn.sha256("{\"type\":\"webauthn.get\",\"challenge\":\"YQ\",\"origin\":\"https://rp.example\"}".toByteArray())
+        val app = PasskeyAufrufer.App("com.example.boese", "android:apk-key-hash:abc", listOf("ab"))
+        val c = WebAuthn.clientDaten("webauthn.get", "YQ", app, fremd)
+        assertFalse(c.hash.contentEquals(fremd))
+        assertArrayEquals(WebAuthn.sha256(c.json), c.hash)
+        assertTrue(String(c.json).contains("\"origin\":\"android:apk-key-hash:abc\""))
+        // auch beim Erstellen
+        val e = WebAuthn.clientDaten("webauthn.create", "YQ", app, fremd)
+        assertArrayEquals(WebAuthn.sha256(e.json), e.hash)
+        // signiert wird authData ‖ eigener Hash, nie der fremde
+        val paar = PasskeySchluessel.erzeugen(-7)
+        val (auth, sig) = WebAuthn.anmelden("rp.example", 0, c, -7, paar.pkcs8)
+        val pub = java.security.KeyFactory.getInstance("EC").generatePublic(java.security.spec.X509EncodedKeySpec(paar.spki))
+        assertFalse(pruefen("SHA256withECDSA", pub, auth + fremd, sig))
+        assertTrue(pruefen("SHA256withECDSA", pub, auth + WebAuthn.sha256(c.json), sig))
+    }
+
+    @Test
+    fun `B-1 – abgelehnter Aufrufer bekommt keine clientDaten`() {
+        assertThrows<IllegalArgumentException> {
+            WebAuthn.clientDaten("webauthn.get", "YQ", PasskeyAufrufer.Abgelehnt(PasskeyAufrufer.Grund.FREMDER_BROWSER), null)
+        }
     }
 }

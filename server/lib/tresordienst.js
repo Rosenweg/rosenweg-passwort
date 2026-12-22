@@ -77,6 +77,14 @@
 //     wurde (iat in ablage.bindungen; ohne gemerktes iat: nach «seit» des alten Pins). Sonst ALARM.
 //   • authentik (Benutzer/Gruppen, JWKS) nur über https: – http: nur mit AUTHENTIK_UNSICHER=1 und
 //     dann dauerhaft ALARM «authentik_http».
+//
+// Ergänzt in der achten Prüfung 12/2026:
+//   • Ein Widerruf (des Dienstes oder einer Bestätigung) gilt nur mit gültiger Signatur eines
+//     verankerten Admins ('bestaetigung-widerruf' über Konto, Admin, Zeit und Schlüssel). Ein
+//     gültiger Widerruf des Dienstes bleibt gemerkt (ablage.widerruf), bis eine gültige Rücknahme
+//     mit späterer Zeit vorliegt – verschweigt ihn der Server danach: ALARM «widerruf_unterdrueckt».
+//     Ohne gültige Signatur: ALARM «widerruf_ungueltig» (nicht gemerkt; ein abgelehnter Schlüssel
+//     einer Person bleibt abgelehnt – das senkt nur ab).
 // ═══════════════════════════════════════════════════════════════════════════════
 //
 // Ein Lauf (alle DIENST_SEKUNDEN):
@@ -320,6 +328,8 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
         v: 1, freigegeben: j.freigegeben || {}, admins: j.admins || {}, anfragen: j.anfragen || {}, tresore: j.tresore || {},
         ausgetreten: j.ausgetreten || {}, adminListeVersion: j.adminListeVersion || 0, quittieren: j.quittieren || {},
         bindungen: j.bindungen || {}, ersetzt: j.ersetzt || {},
+        // Achte Prüfung: gültiger Widerruf des Dienstes (bis zur gültigen Rücknahme).
+        ...(j.widerruf ? { widerruf: j.widerruf } : {}),
       };
       // Siebte Prüfung: Ablage von vor 0.8.7 einmalig ergänzen (gleich beim Laden, damit jedes Speichern es enthält).
       nachgetragen = nachtragen(!j.ersetzt);
@@ -487,6 +497,83 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
     if (!K.bestaetigungPruefen(ao, k, B(b.signatur), K.ZWECK_KONTO)) return 'signatur';
     if (ctx.gemerktSub?.get(person.id) !== person.sub) return 'ohne_sub';
     return null;
+  }
+
+  /** Verankerter Admin-Schlüssel (Ablage, nie vom Server) des Kontos [id], sonst null. */
+  function adminAnker(id) {
+    const p = id && Object.values(ablage.admins).find((a) => a.kontoId === id);
+    return p ? { kontoId: p.kontoId, box: Buffer.from(p.box, 'hex'), sign: Buffer.from(p.sign, 'hex') } : null;
+  }
+
+  /** Widerruf bzw. Rücknahme {vonKonto, zeit, signatur} über die Schlüssel [o]: von einem verankerten Admin signiert? */
+  function widerrufGueltig(w, o, zweck = K.ZWECK_WIDERRUF) {
+    const admin = w && adminAnker(w.vonKonto);
+    return Boolean(admin && typeof w.zeit === 'string' && w.signatur && K.widerrufPruefen(admin, o, w.zeit, B(w.signatur), zweck));
+  }
+
+  /**
+   * Achte Prüfung (A1): Ist der Dienst widerrufen? Nicht der Server allein entscheidet: Ein
+   * Widerruf zählt nur mit gültiger Signatur eines verankerten Admins; dann merkt ihn der Dienst
+   * (ablage.widerruf) und bleibt widerrufen, bis eine gültige Rücknahme mit späterer Zeit vorliegt
+   * – auch wenn der Server ihn danach verschweigt (ALARM «widerruf_unterdrueckt»). Ein Widerruf
+   * ohne gültige Signatur ist ALARM «widerruf_ungueltig»: Der Dienst tut dann nichts (der Server
+   * lässt ihn ohnehin nicht), merkt ihn aber nicht als Widerruf.
+   * Ergebnis: 'widerrufen' | 'widerruf_ungueltig' | null (kein Widerruf).
+   */
+  function widerrufStatus(d, e) {
+    const gemerkt = ablage.widerruf?.kontoId === kontoId ? ablage.widerruf : null;
+    if (d.widerrufen) {
+      if (widerrufGueltig(d.widerruf, ich)) {
+        if (gemerkt?.zeit !== d.widerruf.zeit) {
+          ablage.widerruf = { kontoId, zeit: d.widerruf.zeit, von: d.widerruf.vonKonto, gesehen: new Date().toISOString() };
+          e.ablageGeaendert = true;
+        }
+        return 'widerrufen';
+      }
+      e.alarme.push('widerruf_ungueltig');
+      if (!gemeldet.has('(widerruf_ungueltig)')) {
+        log.error('Tresor-Dienst: ALARM – der Server meldet den Dienst als widerrufen, aber ohne gültige Signatur eines verankerten '
+          + `Admins (${d.widerruf?.vonKonto ? `angeblich Konto ${d.widerruf.vonKonto}` : 'unsigniert'}) – gilt nicht als Widerruf. `
+          + 'Server prüfen; ein Admin kann mit der App gültig widerrufen.');
+        gemeldet.add('(widerruf_ungueltig)');
+      }
+      return 'widerruf_ungueltig';
+    }
+    gemeldet.delete('(widerruf_ungueltig)');
+    if (!gemerkt) return null;
+    const z = d.zurueck;
+    if (z && Date.parse(z.zeit) > Date.parse(gemerkt.zeit) && widerrufGueltig(z, ich, K.ZWECK_WIDERRUF_ZURUECK)) {
+      delete ablage.widerruf;
+      e.ablageGeaendert = true;
+      log.log(`Tresor-Dienst: Widerruf vom ${gemerkt.zeit} zurückgenommen (Admin-Konto ${z.vonKonto}, ${z.zeit})`);
+      return null;
+    }
+    e.alarme.push('widerruf_unterdrueckt');
+    if (!gemeldet.has('(widerruf_unterdrueckt)')) {
+      log.error(`Tresor-Dienst: ALARM – der Dienst wurde am ${gemerkt.zeit} gültig widerrufen (Admin-Konto ${gemerkt.von}); der Server `
+        + 'meldet das nicht mehr, ohne gültige Rücknahme – der Dienst bleibt widerrufen.');
+      gemeldet.add('(widerruf_unterdrueckt)');
+    }
+    return 'widerrufen';
+  }
+
+  /**
+   * Achte Prüfung (A1): Abgelehnte Schlüssel von Personen (Widerruf einer Bestätigung) ohne gültige
+   * Signatur melden. Wirkung bleibt «abgelehnt» (der Dienst fragt neu an) – das senkt nur ab, und
+   * eine Bestätigung kann ein Server ohnehin zurückhalten.
+   */
+  function widerrufePersonenPruefen(stand, e) {
+    for (const b of stand.bestaetigungen || []) {
+      if (!b.widerrufen) continue;
+      const k = stand.konten.find((x) => x.id === b.kontoId);
+      if (k && widerrufGueltig(b.widerruf, oeffentlichAus(k))) continue;
+      e.alarme.push(`widerruf_ungueltig:${b.kontoId}`);
+      if (!gemeldet.has(`widerruf:${b.kontoId}:${b.widerrufen}`)) {
+        log.error(`Tresor-Dienst: ALARM – Ablehnung des Schlüssels von Konto ${b.kontoId} ohne gültige Signatur eines verankerten Admins `
+          + '– der Dienst fragt neu an; Server prüfen.');
+        gemeldet.add(`widerruf:${b.kontoId}:${b.widerrufen}`);
+      }
+    }
   }
 
   /** Beim Server um eine Bestätigung bitten und sich selbst merken, für welche Schlüssel und wann. */
@@ -1465,18 +1552,23 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
       return e;
     }
     const stand = await api.get('/dienst/stand');
-    const status = !stand.ich.bestaetigt ? 'wartet' : stand.ich.widerrufen ? 'widerrufen' : 'bestaetigt';
+    // Achte Prüfung (A1): Widerruf nur mit gültiger Signatur eines verankerten Admins.
+    const status = widerrufStatus(stand.ich, e) ?? (!stand.ich.bestaetigt ? 'wartet' : 'bestaetigt');
     e.status = status;
+    if (e.ablageGeaendert && status !== 'bestaetigt') {
+      await ablageSpeichern();
+      delete e.ablageGeaendert;
+    }
     if (status !== letzterStatus) {
       letzterStatus = status;
       if (status === 'wartet' && !ablageHatInhalt()) log.warn(`Tresor-Dienst: wartet auf die Bestätigung eines Admins. Prüfcode des Tresor-Dienstes: ${K.pruefcode(ich.box, ich.sign)}`);
-      if (status === 'widerrufen') log.error('Tresor-Dienst: Ein Admin hat den Dienst widerrufen – es wird nichts mehr freigegeben.');
+      if (status === 'widerrufen') log.error('Tresor-Dienst: Ein Admin hat den Dienst widerrufen (Signatur geprüft) – es wird nichts mehr freigegeben.');
       if (status === 'bestaetigt') log.log(`Tresor-Dienst: bestätigt. Prüfcode des Tresor-Dienstes: ${K.pruefcode(ich.box, ich.sign)}`);
     }
     if (status !== 'bestaetigt') {
       // Fünfte Prüfung (E): Hat der Dienst schon Tresore, ist «nicht bestätigt/widerrufen» kein
       // Warten, sondern ein Stillstand (Austritte bleiben liegen): ALARM je Lauf, Healthcheck rot.
-      if (ablageHatInhalt()) {
+      if (ablageHatInhalt() && status !== 'widerruf_ungueltig') {
         log.error(`Tresor-Dienst: ALARM – der Server meldet den Dienst als ${status === 'wartet' ? 'nicht bestätigt' : 'widerrufen'}, `
           + `der Dienst hat aber ${Object.keys(ablage.tresore).length} Tresore – es geschieht nichts (auch keine Schlüsselwechsel nach Austritten). `
           + `Prüfcode des Tresor-Dienstes: ${K.pruefcode(ich.box, ich.sign)}`);
@@ -1484,6 +1576,7 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
       }
       return e;
     }
+    widerrufePersonenPruefen(stand, e);
     if (!authentik) throw new Error('authentik-API fehlt (AUTHENTIK_API_URL/AUTHENTIK_API_TOKEN)');
     const ak = await authentik.stand();
     const nachUid = new Map(ak.benutzer.map((b) => [b.uid, b]));

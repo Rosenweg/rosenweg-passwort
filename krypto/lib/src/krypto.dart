@@ -722,6 +722,42 @@ class Krypto {
     );
   }
 
+  // Seit der achten Prüfung (12/2026) widerruft ein Admin eine Bestätigung (den
+  // Tresor-Dienst oder den Schlüssel einer Person) nur noch mit frischer Anmeldung
+  // und Signatur, ebenso nimmt er einen Widerruf des Dienstes zurück:
+  //   'rwpw1|bestaetigung-widerruf|<Konto>|<Admin-Konto>|<zeit>' ‖ box ‖ sign
+  //   'rwpw1|bestaetigung-widerruf-zurueck|<Konto>|<Admin-Konto>|<zeit>' ‖ box ‖ sign
+  // zeit = ISO 8601 (UTC) des Admins. Der Tresor-Dienst prüft sie selbst gegen seine
+  // verankerten Admin-Schlüssel; ein Widerruf ohne gültige Signatur gilt dort nicht.
+
+  static const zweckWiderruf = 'bestaetigung-widerruf';
+  static const zweckWiderrufZurueck = 'bestaetigung-widerruf-zurueck';
+
+  Uint8List _widerrufText(String zweck, String konto, String adminKonto, String zeit, Uint8List box, Uint8List sign) {
+    if (zweck != zweckWiderruf && zweck != zweckWiderrufZurueck) throw KryptoFehler('Unbekannter Zweck');
+    if (zeit.isEmpty || zeit.contains('|')) throw KryptoFehler('Widerruf ohne gültige Zeit');
+    return signText(zweck, [konto, adminKonto, zeit], [box, sign]);
+  }
+
+  /// Ein Admin widerruft die Bestätigung dieser Schlüssel ([zurueck]: nimmt den Widerruf zurück).
+  Uint8List widerrufSignieren(Kontoschluessel admin, String adminKonto, OeffentlicheSchluessel o, String zeit, {bool zurueck = false}) {
+    oeffentlichePruefen(o);
+    return sodium.crypto.sign.detached(
+      message: _widerrufText(zurueck ? zweckWiderrufZurueck : zweckWiderruf, o.kontoId, adminKonto, zeit, o.box, o.sign),
+      secretKey: admin.sign.secretKey,
+    );
+  }
+
+  /// Stimmt der Widerruf (bzw. die Rücknahme) dieser Schlüssel durch dieses Admin-Konto?
+  bool widerrufPruefen(OeffentlicheSchluessel admin, OeffentlicheSchluessel o, String zeit, Uint8List signatur, {bool zurueck = false}) {
+    if (signatur.length != 64 || admin.sign.length != 32 || zeit.isEmpty || zeit.contains('|')) return false;
+    return sodium.crypto.sign.verifyDetached(
+      message: _widerrufText(zurueck ? zweckWiderrufZurueck : zweckWiderruf, o.kontoId, admin.kontoId, zeit, o.box, o.sign),
+      signature: signatur,
+      publicKey: admin.sign,
+    );
+  }
+
   // ───────────────────────── Einträge ─────────────────────────
   //
   // Alle Felder eines Eintrags als ein JSON-Paket, auf 256 Bytes aufgefüllt

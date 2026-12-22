@@ -165,13 +165,17 @@ class PasskeyTreffer {
 /// Passkeys für [rpId] aus allen Einträgen (ohne Papierkorb und Unlesbares). Nur genau
 /// dieselbe rpId – welche Seite bzw. App sie verwenden darf, hat der Android-Teil geprüft.
 /// [erlaubt] (allowCredentials der Seite): wenn nicht leer, nur diese.
-List<PasskeyTreffer> passkeysFuer(String rpId, Iterable<TresorEintrag> alle, {List<String> erlaubt = const []}) {
+/// [herkunft] aus einer App (B-4): Hat der Eintrag für deren Paket eine Signatur gemerkt
+/// (`apps`), muss sie zur App passen – sonst fällt der Eintrag weg. Ohne gemerkte Signatur
+/// (Passkey aus dem Browser, ältere Einträge) entscheidet wie bisher Digital Asset Links.
+List<PasskeyTreffer> passkeysFuer(String rpId, Iterable<TresorEintrag> alle, {List<String> erlaubt = const [], AutofillHerkunft? herkunft}) {
   final rp = rpId.toLowerCase();
   final aus = <PasskeyTreffer>[];
   for (final q in alle) {
     final z = q.zustand;
     final e = z.eintrag;
     if (z.geloescht != null || z.kaputt || e == null) continue;
+    if (herkunft != null && !herkunft.web && !appSignaturPasst(herkunft.paket!, herkunft.zertifikate, e)) continue;
     for (final p in passkeysVon(e)) {
       if (p.rpId != rp) continue;
       if (erlaubt.isNotEmpty && !erlaubt.contains(p.credentialId)) continue;

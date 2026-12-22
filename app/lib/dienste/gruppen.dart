@@ -957,6 +957,16 @@ class Bestaetigung {
   String get kryptoZweck => dienst ? Krypto.zweckDienst : Krypto.zweckKontoSub;
 }
 
-/// nonce der frischen Anmeldung (wie server/lib/dienst.js bestaetigungNonce).
-String bestaetigungNonce(String kontoId, Uint8List box, Uint8List sign) =>
-    base64Url.encode(sha256.convert(utf8.encode('rwpw1|bestaetigen|$kontoId|${hex(box)}|${hex(sign)}')).bytes).replaceAll('=', '');
+/// nonce der frischen Anmeldung (wie server/lib/dienst.js bestaetigungNonce). Seit der achten
+/// Prüfung (A4) mit [zufall] (24 Byte, base64url), den die App mitschickt; jede nonce gilt beim
+/// Server nur einmal.
+String bestaetigungNonce(String kontoId, Uint8List box, Uint8List sign, String zufall) =>
+    base64Url.encode(sha256.convert(utf8.encode('rwpw1|bestaetigen|$kontoId|${hex(box)}|${hex(sign)}|$zufall')).bytes).replaceAll('=', '');
+
+/// nonce der frischen Anmeldung vor einem Widerruf ([zurueck] = false, Zweck «widerrufen») bzw.
+/// dessen Rücknahme («widerruf-zuruecknehmen»), achte Prüfung (A1); wie server/lib/dienst.js widerrufNonce.
+String widerrufNonce(String kontoId, Uint8List box, Uint8List sign, String zufall, {bool zurueck = false}) => base64Url
+    .encode(sha256
+        .convert(utf8.encode('rwpw1|${zurueck ? 'widerruf-zuruecknehmen' : 'widerrufen'}|$kontoId|${hex(box)}|${hex(sign)}|$zufall'))
+        .bytes)
+    .replaceAll('=', '');

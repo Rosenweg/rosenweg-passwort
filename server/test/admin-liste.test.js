@@ -95,8 +95,9 @@ async function bestaetigen(admin, kontoId, zweck) {
   const sk = (await admin.api.get(`/konten/${kontoId}/schluessel`)).body;
   const o = { kontoId, box: B(sk.boxPublic), sign: B(sk.signPublic) };
   const signatur = admin.c.signieren(await bestaetigungText(u.pool, zweck, kontoId, admin.id, o.box, o.sign));
-  const idToken = await u.idToken(admin.sub, { nonce: bestaetigungNonce(kontoId, o.box, o.sign) });
-  return admin.api.post(`/bestaetigungen/${kontoId}`, { signatur: b64(signatur), idToken });
+  const zufall = require('node:crypto').randomBytes(24).toString('base64url');
+  const idToken = await u.idToken(admin.sub, { nonce: bestaetigungNonce(kontoId, o.box, o.sign, zufall) });
+  return admin.api.post(`/bestaetigungen/${kontoId}`, { signatur: b64(signatur), idToken, zufall });
 }
 
 test('Dienst veröffentlicht die Admin-Liste; Admins lesen sie, prüfen die Signatur und finden sich', async () => {
