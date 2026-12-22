@@ -9,9 +9,14 @@
 // «Passwort» steht dafür eine Redirect-URI im Modus Regex
 // (betrieb/AUSROLLEN.md Abschnitt 13).
 //
-// Angenommen wird nur GET auf genau diesen Pfad mit `code` oder `error`; alles
-// andere bekommt 404. Danach schliesst die App den Port wieder.
+// Angenommen wird nur GET auf genau diesen Pfad mit `code` oder `error` und dem
+// state dieser Anmeldung. Ein anderer Pfad bekommt 404, ein falscher oder
+// fehlender state 400 – der Port bleibt dann offen, damit eine fremde Anfrage
+// (anderes Programm auf dem Computer, Webseite im Browser) die echte Rückkehr
+// nicht verdrängen oder die Anmeldung abbrechen kann. Danach schliesst die App
+// den Port wieder.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'anmeldung_app.dart';
@@ -39,7 +44,7 @@ class LoopbackRueckweg implements Rueckweg {
   Future<String?> abholen() async => null;
 
   @override
-  Future<String> vorbereiten() async {
+  Future<String> vorbereiten({String? state}) async {
     await beenden();
     final s = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     _server = s;
@@ -48,6 +53,7 @@ class LoopbackRueckweg implements Rueckweg {
     s.listen((r) {
       final q = r.uri.queryParameters;
       final passt = r.method == 'GET' && r.uri.path == pfad && (q.containsKey('code') || q.containsKey('error'));
+      final stateOk = state == null || _gleich(q['state'], state);
       r.response.headers
         ..set(HttpHeaders.cacheControlHeader, 'no-store')
         ..set('Referrer-Policy', 'no-referrer')
@@ -58,12 +64,17 @@ class LoopbackRueckweg implements Rueckweg {
         unawaited(r.response.close());
         return;
       }
+      if (!stateOk || fertig) {
+        r.response.statusCode = HttpStatus.badRequest;
+        r.response.write(_seite('Ungültige Anfrage', 'Diese Antwort gehört nicht zur laufenden Anmeldung.'));
+        unawaited(r.response.close());
+        return;
+      }
       final fehler = q.containsKey('error');
       r.response.write(fehler
           ? _seite('Anmeldung abgebrochen', 'Du kannst dieses Fenster schliessen und es in Rosenweg Passwort nochmals versuchen.')
           : _seite('Angemeldet', 'Du kannst dieses Fenster schliessen und zu Rosenweg Passwort zurückkehren.'));
       unawaited(r.response.close());
-      if (fertig) return;
       fertig = true;
       _rueckkehr.add('$adresse?${r.uri.query}');
       angekommen?.call();
@@ -76,6 +87,18 @@ class LoopbackRueckweg implements Rueckweg {
     final s = _server;
     _server = null;
     await s?.close(force: true);
+  }
+
+  /// Vergleich ohne frühen Abbruch (state ist ein Geheimnis dieser Anmeldung).
+  static bool _gleich(String? a, String b) {
+    if (a == null) return false;
+    final x = utf8.encode(a), y = utf8.encode(b);
+    if (x.length != y.length) return false;
+    var d = 0;
+    for (var i = 0; i < x.length; i++) {
+      d |= x[i] ^ y[i];
+    }
+    return d == 0;
   }
 
   static String _seite(String titel, String text) => '<!doctype html><html lang="de"><head><meta charset="utf-8">'

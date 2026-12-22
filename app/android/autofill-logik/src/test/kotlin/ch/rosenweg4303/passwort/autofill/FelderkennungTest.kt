@@ -17,13 +17,15 @@ private data class K(
     override val idEintrag: String? = null,
     override val hinweisText: String? = null,
     override val webDomain: String? = null,
+    override val webScheme: String? = null,
     override val sichtbar: Boolean = true,
     override val ausgeschlossen: Boolean = false,
     override val text: String? = null,
     override val kinder: List<Knoten<String>> = emptyList(),
 ) : Knoten<String>
 
-private fun gruppe(vararg kinder: Knoten<String>, domain: String? = null) = K(null, textFeld = false, webDomain = domain, kinder = kinder.toList())
+private fun gruppe(vararg kinder: Knoten<String>, domain: String? = null, schema: String? = null, sichtbar: Boolean = true) =
+    K(null, textFeld = false, webDomain = domain, webScheme = schema, sichtbar = sichtbar, kinder = kinder.toList())
 
 private fun html(id: String, typ: String, name: String = "", autocomplete: String? = null, text: String? = null) =
     K(id, htmlTag = "input", htmlAttribute = buildMap {
@@ -141,5 +143,40 @@ class FelderkennungTest {
         // Benutzer von einer anderen Domain wird nicht uebernommen
         val fremd = Felderkennung.erkennen(listOf(gruppe(html("id", "email", autocomplete = "username", text = "x"), domain = "boese.example")))
         assertEquals("", Speicherwerte.aus(listOf(fremd, schritt2))!!.benutzer)
+    }
+
+    @Test
+    fun `T4 - versteckte Felder und versteckte Teilbaeume werden nicht gefuellt`() {
+        val f = Felderkennung.erkennen(listOf(gruppe(
+            html("u", "email", name = "login"),
+            html("p", "password", name = "pass"),
+            gruppe(html("p-versteckt", "password", name = "pass2"), sichtbar = false),
+            K("u-versteckt", htmlTag = "input", htmlAttribute = mapOf("type" to "text", "name" to "username"), sichtbar = false),
+            domain = "bank.ch",
+            schema = "https",
+        )))
+        assertEquals(listOf("u", "p"), f.ids)
+        // Nur ein verstecktes Passwortfeld: nichts zu fuellen
+        val nurVersteckt = Felderkennung.erkennen(listOf(gruppe(
+            K("p", htmlTag = "input", htmlAttribute = mapOf("type" to "password"), sichtbar = false),
+            domain = "boese.example",
+        )))
+        assertTrue(nurVersteckt.leer)
+        // Beim Speichern zaehlen auch versteckte (nach dem Absenden versteckt)
+        val speichern = Felderkennung.erkennen(listOf(gruppe(
+            K("p", htmlTag = "input", htmlAttribute = mapOf("type" to "password"), sichtbar = false, text = "geheim"),
+            domain = "bank.ch",
+        )), nurSichtbare = false)
+        assertEquals(listOf("p"), speichern.ids)
+    }
+
+    @Test
+    fun `T4 - Schema der Seite gehoert zur Domain der Passwortfelder`() {
+        val f = Felderkennung.erkennen(listOf(gruppe(gruppe(html("p", "password"), domain = "bank.ch", schema = "http"), domain = "start.example", schema = "https")))
+        assertEquals("bank.ch", f.webDomain)
+        assertEquals("http", f.webScheme)
+        val g = Felderkennung.erkennen(listOf(gruppe(gruppe(html("p", "password")), domain = "bank.ch", schema = "HTTPS")))
+        assertEquals("https", g.webScheme)
+        assertNull(Felderkennung.erkennen(listOf(gruppe(html("p", "password"), domain = "bank.ch"))).webScheme, "unbekannt")
     }
 }

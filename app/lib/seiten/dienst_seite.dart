@@ -54,13 +54,22 @@ class _DienstSeiteState extends State<DienstSeite> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text(b.dienst ? 'Tresor-Dienst bestätigen' : 'Neuen Schlüssel von ${b.name} bestätigen'),
+        title: Text(b.dienst
+            ? 'Tresor-Dienst bestätigen'
+            : b.grund == 'neues_mitglied'
+            ? 'Schlüssel von ${b.name} bestätigen'
+            : 'Neuen Schlüssel von ${b.name} bestätigen'),
         content: SizedBox(
           width: 460,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text(b.dienst
                 ? 'Vergleiche diesen Fingerabdruck mit der Ausgabe des Tresor-Dienstes auf seinem Container '
                     '(«node tresor-dienst.js pruefcode»). Nur wenn alles übereinstimmt, bestätigen.'
+                : b.grund == 'neues_mitglied'
+                ? '${b.name} ist neu in einer AD-Gruppe mit verwaltetem Tresor. Der Tresor-Dienst gibt Zugang erst, '
+                    'wenn du den Schlüssel bestätigst. Vergleiche den Fingerabdruck mit der Person selbst – persönlich '
+                    'oder am Telefon, nicht per Mail (sie sieht ihn in der App unter Einstellungen, «Mein Prüfcode»). Stimmt er nicht, ablehnen '
+                    'und die Technik informieren.'
                 : '${b.name} hat einen neuen Kontoschlüssel (Konto zurückgesetzt?). Vergleiche den Fingerabdruck '
                     'mit der Person selbst – persönlich oder am Telefon, nicht per Mail. Hat sie das Konto nicht selbst '
                     'zurückgesetzt, ablehnen und die Technik informieren.'),
@@ -131,7 +140,11 @@ class _DienstSeiteState extends State<DienstSeite> {
     return ListTile(
       key: Key('bestaetigung-${b.kontoId}'),
       leading: Icon(b.dienst ? Icons.smart_toy_outlined : Icons.person_outline),
-      title: Text(b.dienst ? 'Schlüssel des Tresor-Dienstes' : '${b.name}: neuer Kontoschlüssel'),
+      title: Text(b.dienst
+          ? 'Schlüssel des Tresor-Dienstes'
+          : b.grund == 'neues_mitglied'
+          ? '${b.name}: neues Mitglied'
+          : '${b.name}: neuer Kontoschlüssel'),
       subtitle: Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
         status,
         if (b.angefragt != null) Text('angefragt ${datumZeit(b.angefragt!)}'),

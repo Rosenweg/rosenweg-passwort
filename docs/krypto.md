@@ -319,13 +319,19 @@ Neu sind nur die Ablage, das Umschlüsseln und die Regeln, wann die App wem vert
   nie (ein Konto behält seine Schlüssel für immer, das kann nur der Server sein).
 - Der Server prüft die Signatur mit dem Schlüssel des hochladenden Kontos (Plausibilität) und die
   Rolle. Der Empfänger prüft beim Öffnen Signatur, Tresor-ID, Version und eigene Konto-ID.
-- Aussteller fremder Zugänge: Die App holt deren öffentliche Schlüssel, prüft die Selbstsignatur
-  und merkt sie sich beim ersten Mal als «gesehen» (ohne Prüfcode). Ändert sich der Schlüssel
-  später, bleibt der Tresor zu.
+- Aussteller fremder Zugänge: Die App holt deren öffentliche Schlüssel und prüft die
+  Selbstsignatur. Einen Aussteller, den sie noch nicht kennt, nimmt sie erst nach dem Vergleich des
+  Prüfcodes an (danach «geprüft»; seit 12/2026, vorher still «gesehen» – solche bleiben gültig).
+  Ändert sich der Schlüssel später, bleibt der Tresor zu. In verwalteten Tresoren gilt immer die
+  Kette Admin → Dienst (unten).
+- Je Tresor merkt sich die App in der Ablage `tresore: {<tresorId>: {von, sign, v}}` (Aussteller,
+  dessen Signaturschlüssel hex, höchste geöffnete Version). Eine kleinere Version oder bei gleicher
+  Version ein anderer Aussteller/Schlüssel hält den Tresor zu; die Version sinkt nie (auch nicht
+  beim Zusammenführen zweier Geräte).
 
 ### Ablage der bekannten Schlüssel
 
-- JSON `{"v":1,"schluessel":{"<kontoId>":{"box":hex,"sign":hex,"geprueft":bool,"name":…}}}`,
+- JSON `{"v":1,"schluessel":{"<kontoId>":{"box":hex,"sign":hex,"geprueft":bool,"name":…}},"tresore":{…}}`,
   `sodium_pad` auf 1024 Byte, Umschlag mit dem Ablageschlüssel, AAD `ablage|<kontoId>|<version>`.
 - Die Version zählt der Server (`konto.ablage_version`); gespeichert wird mit `basisVersion`, bei
   einem Konflikt führt die App beide Stände zusammen (geprüft gewinnt, ein bekannter Schlüssel wird
@@ -338,10 +344,16 @@ Neu sind nur die Ablage, das Umschlüsseln und die Regeln, wann die App wem vert
   `eintrag|<tresorId>|<eintragId>|<v>` entschlüsseln, den aufgefüllten Klartext unverändert mit
   `T'`, AAD `eintrag|<tresorId>|<eintragId>|<v+1>`, neu verschlüsseln (Felder neuerer Versionen
   bleiben so erhalten).
-- Neuer Tresorname mit `T'`, neue Zugänge für alle aktiven Mitglieder mit Version `v + 1`.
-- Der Server übernimmt alles in einer Transaktion, nur wenn `basisVersion = v`, die Zugänge genau
-  die aktiven Mitglieder abdecken und jeder Eintrag mit seiner aktuellen Version dabei ist.
-  Danach weist er Schreiben mit Version `v` ab.
+- Neuer Tresorname mit `T'`, neue Zugänge mit Version `v + 1` für die aktiven Mitglieder, denen
+  die App vertraut: geprüft, oder ihr bisheriger Zugang (Version `v`) ist nachweislich signiert vom
+  eigenen Schlüssel, einem geprüften oder einem bekannten Mitglied mit Freischalt-Recht. Die
+  übrigen stehen in `ausgelassen` (Konto-IDs); der Server setzt sie auf «ausstehend» ohne Zugang.
+- Der Server übernimmt alles in einer Transaktion, nur wenn `basisVersion = v`, Zugänge und
+  `ausgelassen` zusammen genau die aktiven Mitglieder abdecken (ohne Doppelte, nie das eigene
+  Konto ausgelassen) und jeder Eintrag mit seiner aktuellen Version dabei ist. Danach weist er
+  Schreiben mit Version `v` ab und löscht den Verlauf früherer Fassungen des Tresors.
+- Der Tresor-Dienst versiegelt beim Wechsel nur an Mitglieder, deren Schlüssel er in seiner
+  Ablage gemerkt hat.
 
 
 ## Verwaltete AD-Tresore (Tresor-Dienst)
@@ -358,7 +370,7 @@ Ein Admin (technik/Präsident) bestätigt öffentliche Schlüssel mit seinem Kon
 ```
 signatur = Ed25519(adminSign, 'rwpw1|<zweck>|<bestätigtes Konto>|<Admin-Konto>' ‖ boxPk ‖ signPk)
 zweck    = 'dienstschluessel'            Schlüssel des Tresor-Dienstes
-         | 'kontoschluessel-bestaetigt'  geänderter Schlüssel einer Person, der der Dienst schon Zugang gab
+         | 'kontoschluessel-bestaetigt'  Schlüssel einer Person (neues Mitglied oder geändert)
 ```
 
 Die zwei Zwecke sind getrennt, damit eine Bestätigung «neuer Schlüssel von Anna» nie als
@@ -399,13 +411,30 @@ fragt die App in verwalteten Tresoren nicht).
   (`sub` in einer Admin-Gruppe laut seinem eigenen authentik-Token) den Kontoschlüssel beim ersten
   Sehen. Ein später anderer Schlüssel desselben Admins gilt nicht.
 - **Schlüssel der Mitglieder:** Je `sub` merkt er sich den Kontoschlüssel, dem er Zugang gab.
-  Hat eine bekannte Person später einen anderen Schlüssel (Konto zurückgesetzt oder neues Konto
-  mit gleichem `sub`), gibt er erst Zugang, wenn eine Bestätigung mit Zweck
-  `kontoschluessel-bestaetigt` vorliegt: von einem Admin (laut authentik), der nicht die Person
-  selbst ist, dessen Schlüssel er schon vor der Anfrage kannte, mit gültiger Signatur.
+  Einem Konto, das er noch nicht kennt (neues Mitglied, auch das erste eines neuen Tresors), oder
+  einer bekannten Person mit anderem Schlüssel (Konto zurückgesetzt oder neues Konto mit gleichem
+  `sub`) gibt er erst Zugang, wenn eine Bestätigung mit Zweck `kontoschluessel-bestaetigt`
+  vorliegt: von einem Admin (laut authentik), der nicht die Person selbst ist, dessen Schlüssel er
+  schon vor der Anfrage kannte (oder der den Dienst selbst bestätigt hat), mit gültiger Signatur,
+  die er selbst prüft. Ohne Bestätigung fragt er eine an (Grund `neues_mitglied` bzw.
+  `schluessel_geaendert`). Ohne Rückfrage nur: derselbe Schlüssel wie bei der letzten Freigabe,
+  oder der Admin, dessen Signatur über die Dienstschlüssel stimmt. Ein Konto, das in seiner Ablage
+  unter einem anderen `sub` steht, nie.
 - **Ablage:** Beides liegt in seiner Ablage beim Server (Format wie oben, `v: 1`,
   `{"freigegeben":{sub:{kontoId,box,sign}},"admins":{sub:{kontoId,box,sign,seit}}}`),
   verschlüsselt mit seinem Kontogeheimnis.
+
+## Konto zurücksetzen (frische Anmeldung)
+
+Seit 12/2026 ersetzt der Server ein Konto nur mit einem frischen ID-Token (`auth_time` höchstens
+`KONTO_FRISCH_S`, `sub` = die angemeldete Person) und
+
+```
+nonce = base64url(SHA-256('rwpw1|konto-zuruecksetzen|<zufall>'))   (ohne «=»)
+```
+
+`zufall` (22–86 Zeichen base64url) schickt die App mit; die nonce gilt nur einmal (Tabelle
+`konto_nonce`).
 
 ## Einträge
 
@@ -427,3 +456,9 @@ fragt die App in verwalteten Tresoren nicht).
   Passwort gilt. Die App setzt es beim Anlegen und bei jeder Änderung des Passworts; die
   Passwort-Gesundheit nimmt es für «alt». Fehlt es, zählt die letzte Änderung des Eintrags.
   `verlauf[].bis` ist seit App 0.6.0 der Zeitpunkt, an dem das Passwort ersetzt wurde.
+- **Frühere Fassungen** (seit 12/2026, Migration 007): Bei jeder Änderung legt der Server den
+  bisherigen Umschlag unverändert in `eintrag_verlauf` ab (mit Version, Schlüsselversion, Zeit,
+  wer ersetzt hat) und behält die letzten fünf je Eintrag. Die App öffnet sie wie einen Eintrag
+  (gleiche AAD mit der damaligen Version des Tresorschlüssels; nur Fassungen der aktuellen
+  Schlüsselversion) und speichert eine gewählte als neue Fassung. Ein Schlüsselwechsel löscht den
+  Verlauf des Tresors.

@@ -133,22 +133,52 @@ function anlagePruefer({ geheimnis, personFinden }) {
 }
 
 /**
- * Was ein Anlage-Token NICHT darf (Methode, Pfad unter /api/v1). Alles andere wie
- * mit authentik; Admin ist man so nie (istAdmin), Push gibt es nur für Art «app».
- * - Konto zurücksetzen: macht das Konto unbrauchbar; dafür braucht es authentik.
- * - Konto-Hülle entsperren: ein Weg anderer Geräte (verlangt ohnehin authentik).
- * - Bestätigungen und Tresor-Dienst: nur Admins mit frischer authentik-Anmeldung.
+ * Was ein Anlage-Token darf (Methode, Pfad unter /api/v1): eine ERLAUBNISLISTE,
+ * genau das, was die App auf einem geteilten Telefon braucht. Alles andere
+ * (Konto anlegen oder zurücksetzen, Ablage überschreiben, neuer Code, Tresore
+ * und Mitglieder verwalten, Namen ändern, austreten, freischalten, Schlüssel
+ * wechseln, Freigaben beantworten, Push, Bestätigungen, Tresor-Dienst, Abgleich)
+ * geht nur mit authentik. Admin ist man so nie (istAdmin).
+ *
+ * - Lesen: Konto, Geräte, Tresore, Einträge (auch frühere Fassungen),
+ *   Mitglieder, Protokolle, Schlüssel anderer, Ablage, Hinweise, Freigaben.
+ * - PIN: Serverhälfte gegen den Nachweis, Sperre mit frischer Anmeldung lösen.
+ * - Geräte: nur Art «geteilt» anmelden bzw. entfernen (app.js, geraetLesen und
+ *   DELETE prüfen die Art), «zuletzt gesehen».
+ * - Freigabe ANFRAGEN (dieses Telefon ist das neue Gerät): anfragen, eigenen
+ *   Schlüssel zeigen, abholen/abbrechen. Beantworten nur auf eigenen Geräten.
+ * - Einträge anlegen, ändern, in den Papierkorb und zurück.
+ * - Signal-Strom (Karte), Hinweis als gesehen markieren.
  */
-const GESPERRT = [
-  ['POST', /^\/konto\/zuruecksetzen$/],
-  ['POST', /^\/geraete\/[^/]+\/entsperren$/],
-  ['*', /^\/bestaetigungen(\/|$)/],
-  ['*', /^\/dienst(\/|$)/],
-  ['*', /^\/abgleich$/],
+const UUID = '[0-9a-fA-F-]{36}';
+const ERLAUBT = [
+  ['GET', /^\/ich$/],
+  ['GET', /^\/konto\/ablage$/],
+  ['GET', new RegExp(`^/konten/${UUID}/schluessel$`)],
+  ['GET', /^\/geraete$/],
+  ['GET', /^\/tresore$/],
+  ['GET', new RegExp(`^/tresore/${UUID}/(eintraege|mitglieder|protokoll)$`)],
+  ['GET', new RegExp(`^/tresore/${UUID}/eintraege/${UUID}/verlauf$`)],
+  ['GET', /^\/protokoll$/],
+  ['GET', /^\/hinweise$/],
+  ['DELETE', /^\/hinweise\/\d+$/],
+  ['GET', /^\/freigaben$/],
+  ['GET', new RegExp(`^/freigaben/${UUID}$`)],
+  ['POST', /^\/freigaben$/],
+  ['POST', new RegExp(`^/freigaben/${UUID}/schluessel$`)],
+  ['DELETE', new RegExp(`^/freigaben/${UUID}$`)],
+  ['POST', /^\/geraete$/],
+  ['DELETE', new RegExp(`^/geraete/${UUID}$`)],
+  ['POST', new RegExp(`^/geraete/${UUID}/(gesehen|pin|pin/freigeben)$`)],
+  ['POST', new RegExp(`^/tresore/${UUID}/eintraege$`)],
+  ['PUT', new RegExp(`^/tresore/${UUID}/eintraege/${UUID}$`)],
+  ['DELETE', new RegExp(`^/tresore/${UUID}/eintraege/${UUID}$`)],
+  ['POST', new RegExp(`^/tresore/${UUID}/eintraege/${UUID}/wiederherstellen$`)],
+  ['POST', /^\/signale\/karte$/],
 ];
 
 function erlaubtAmTelefon(methode, pfad) {
-  return !GESPERRT.some(([m, r]) => (m === '*' || m === methode) && r.test(pfad));
+  return ERLAUBT.some(([m, r]) => m === methode && r.test(pfad));
 }
 
 /** Token wie die PBX-API (für Tests und zum Ausprobieren). */

@@ -3,8 +3,14 @@ package ch.rosenweg4303.passwort.autofill
 
 /** Woher eine Autofill-Anfrage kommt – massgebend dafuer, welche Eintraege passen duerfen. */
 sealed class Herkunft {
-    /** Webseite in einem Browser der [Browserliste] (Signatur geprueft). */
-    data class Web(val domain: String, val browserPaket: String, val browserName: String) : Herkunft()
+    /**
+     * Webseite in einem Browser der [Browserliste] (Signatur geprueft). [schema]: «https», «http»
+     * oder null (unbekannt, vor Android 9). Nur bei https darf die App frei vorschlagen; sonst nur
+     * Eintraege, die genau diese http-Adresse gespeichert haben.
+     */
+    data class Web(val domain: String, val browserPaket: String, val browserName: String, val schema: String? = null) : Herkunft() {
+        val sicher: Boolean get() = schema == "https"
+    }
 
     /** Native App: zaehlt der Paketname, bestaetigt durch die Signierzertifikate (SHA-256, Hex). */
     data class App(val paket: String, val zertifikate: List<String>) : Herkunft()
@@ -32,14 +38,15 @@ object Herkunftspruefung {
      * [webDomain] ist die Domain der Felder, die gefuellt werden sollen (null bei nativen Ansichten),
      * [zertifikate] die SHA-256 der Signierzertifikate der anfragenden App.
      */
-    fun pruefen(paket: String, webDomain: String?, zertifikate: List<String>, eigenesPaket: String): Herkunft {
+    fun pruefen(paket: String, webDomain: String?, zertifikate: List<String>, eigenesPaket: String, webScheme: String? = null): Herkunft {
         if (paket == eigenesPaket) return Herkunft.Abgelehnt(Herkunft.Grund.EIGENE_APP)
         val z = zertifikate.map { Browserliste.normalisieren(it) }.filter { it.isNotEmpty() }.distinct()
         if (webDomain.isNullOrBlank()) return Herkunft.App(paket, z)
         val browser = Browserliste.finden(paket) ?: return Herkunft.Abgelehnt(Herkunft.Grund.FREMDER_BROWSER)
         if (!browser.signaturPasst(z)) return Herkunft.Abgelehnt(Herkunft.Grund.BROWSER_SIGNATUR)
         val domain = Domains.normalisieren(webDomain) ?: return Herkunft.Abgelehnt(Herkunft.Grund.UNGUELTIGE_DOMAIN)
-        return Herkunft.Web(domain, paket, browser.name)
+        val schema = webScheme?.trim()?.lowercase()?.takeIf { it == "https" || it == "http" }
+        return Herkunft.Web(domain, paket, browser.name, schema)
     }
 }
 

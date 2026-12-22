@@ -91,7 +91,7 @@ class AutofillActivity : FlutterFragmentActivity() {
         val a = anfrage ?: return null
         val m = mutableMapOf<String, Any?>("modus" to modus)
         when (val h = a.herkunft) {
-            is Herkunft.Web -> m += mapOf("art" to "web", "domain" to h.domain, "browser" to h.browserName)
+            is Herkunft.Web -> m += mapOf("art" to "web", "domain" to h.domain, "browser" to h.browserName, "schema" to h.schema)
             is Herkunft.App -> m += mapOf(
                 "art" to "app",
                 "paket" to h.paket,

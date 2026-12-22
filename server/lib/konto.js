@@ -28,6 +28,15 @@ function entsperrenNonce(geraetId, zufall) {
   return crypto.createHash('sha256').update(`rwpw1|konto-entsperren|${geraetId}|${zufall}`).digest('base64url');
 }
 
+/**
+ * nonce der frischen Anmeldung vor «Konto zurücksetzen»
+ * (base64url von SHA-256 über 'rwpw1|konto-zuruecksetzen|<zufall>'); `sub` des
+ * ID-Tokens muss die angemeldete Person sein.
+ */
+function zuruecksetzenNonce(zufall) {
+  return crypto.createHash('sha256').update(`rwpw1|konto-zuruecksetzen|${zufall}`).digest('base64url');
+}
+
 /** Zusätzliche Sekunden, die eine verbrauchte nonce gemerkt bleibt (Uhren-Spielraum). */
 const NONCE_SPIELRAUM_S = 120;
 
@@ -197,4 +206,4 @@ function einbinden(api, h) {
   }));
 }
 
-module.exports = { einbinden, entsperrenNonce, nonceVerbrauchen, MAX_OFFENE_FREIGABEN };
+module.exports = { einbinden, entsperrenNonce, zuruecksetzenNonce, nonceVerbrauchen, MAX_OFFENE_FREIGABEN };

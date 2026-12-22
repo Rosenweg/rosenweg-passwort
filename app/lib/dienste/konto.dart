@@ -14,6 +14,11 @@ import 'package:sodium/sodium_sumo.dart';
 String entsperrenNonce(String geraetId, String zufall) =>
     base64Url.encode(sha256.convert(utf8.encode('rwpw1|konto-entsperren|$geraetId|$zufall')).bytes).replaceAll('=', '');
 
+/// nonce der frischen Anmeldung vor «Konto zurücksetzen» (der Server verlangt
+/// sie, damit ein gestohlenes Zugriffstoken allein kein Konto ersetzen kann).
+String zuruecksetzenNonce(String zufall) =>
+    base64Url.encode(sha256.convert(utf8.encode('rwpw1|konto-zuruecksetzen|$zufall')).bytes).replaceAll('=', '');
+
 /// Auftrag, der die Anmeldung bei authentik überlebt (sessionStorage).
 class KontoAuftrag {
   const KontoAuftrag({required this.geraetId, required this.zufall, this.bestaetigung});

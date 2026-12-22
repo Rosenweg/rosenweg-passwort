@@ -8,13 +8,26 @@
 import 'anmeldung_stub.dart' if (dart.library.js_interop) 'anmeldung_web.dart' as plattform;
 
 class OidcEinstellungen {
-  const OidcEinstellungen({required this.issuer, required this.clientId, required this.scopes});
+  const OidcEinstellungen({required this.issuer, required this.clientId, required this.scopes, this.appRuecksprung});
   final String issuer;
   final String clientId;
   final String scopes;
 
-  factory OidcEinstellungen.fromJson(Map<String, dynamic> j) =>
-      OidcEinstellungen(issuer: j['issuer'] as String, clientId: j['clientId'] as String, scopes: j['scopes'] as String);
+  /// Android: Rücksprung über einen geprüften App-Link (https) statt über das
+  /// eigene Schema, das jede andere App auch anmelden könnte. Nur wenn der Server
+  /// ihn meldet (authentik kennt die Adresse dann) und nur genau [appLink].
+  final String? appRuecksprung;
+
+  /// Die einzige https-Rücksprungadresse, die die App annimmt (AndroidManifest:
+  /// autoVerify für diesen Rechner und Pfad).
+  static const appLink = 'https://passwort.rosenweg4303.ch/app-anmeldung';
+
+  factory OidcEinstellungen.fromJson(Map<String, dynamic> j) => OidcEinstellungen(
+        issuer: j['issuer'] as String,
+        clientId: j['clientId'] as String,
+        scopes: j['scopes'] as String,
+        appRuecksprung: j['appRuecksprung'] == appLink ? appLink : null,
+      );
 }
 
 class AnmeldeFehler implements Exception {

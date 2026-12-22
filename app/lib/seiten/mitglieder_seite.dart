@@ -322,7 +322,8 @@ const _gruende = {
   'zurueckgesetzt': 'Konto zurückgesetzt',
   'dienst_neu': 'neuer Schlüssel des Tresor-Dienstes',
   'schluessel_geaendert': 'Schlüssel geändert, von einem Admin bestätigt',
-  'bestaetigt': 'Schlüssel geändert, von einem Admin bestätigt',
+  'bestaetigt': 'Schlüssel von einem Admin bestätigt',
+  'neues_mitglied': 'neues Mitglied, Schlüssel von einem Admin zu bestätigen',
 };
 
 /// Protokoll eines Tresors: wer hat wann was getan (ohne Inhalte).
@@ -359,7 +360,7 @@ class _TresorProtokollSeiteState extends State<TresorProtokollSeite> {
         '$wer · ${_gruende[d['grund']] ?? d['grund']}, bleibt aber als einziger Verwalter – bitte einen weiteren bestimmen',
       'rolle_geaendert' => '$wer · von ${d['von']} zu ${d['zu']}',
       'freigeschaltet' => '$wer',
-      'automatisch_freigegeben' => '$wer · Version ${d['version']}${d['grund'] == 'bestaetigt' ? ' · neuer Schlüssel, von einem Admin bestätigt' : ''}',
+      'automatisch_freigegeben' => '$wer · Version ${d['version']}${d['grund'] == 'bestaetigt' ? ' · Schlüssel von einem Admin bestätigt' : ''}',
       'schluessel_bestaetigt' => d['zweck'] == 'dienst' ? 'Schlüssel des Tresor-Dienstes' : '$wer',
       'tresor_eingerichtet' => 'AD-Gruppe ${d['adGruppe'] ?? ''}',
       'schluessel_gewechselt' => 'Version ${d['version']} · ${(d['eintraege'] as List?)?.length ?? 0} Passwörter zu ändern',

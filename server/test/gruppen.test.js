@@ -532,10 +532,24 @@ test('Konto zurücksetzen: Gruppentresore wieder ausstehend, Schlüsselwechsel n
   const neu = await K.neuerClient();
   let r = await p.api.post('/konto/zuruecksetzen', neu.einrichtung);
   assert.equal(r.body.feld, 'bestaetigung');
-  assert.equal((await (await u.als('z-niemand')).post('/konto/zuruecksetzen', { ...neu.einrichtung, bestaetigung: 'ZURÜCKSETZEN' })).body.fehler, 'kein_konto');
+  assert.equal((await (await u.als('z-niemand')).post('/konto/zuruecksetzen',
+    { ...neu.einrichtung, bestaetigung: 'ZURÜCKSETZEN', ...await u.zuruecksetzenFrisch('z-niemand') })).body.fehler, 'kein_konto');
+  // Nur mit frischer Anmeldung derselben Person (ein Token allein genügt nicht)
   r = await p.api.post('/konto/zuruecksetzen', { ...neu.einrichtung, bestaetigung: 'ZURÜCKSETZEN' });
+  assert.deepEqual([r.status, r.body.fehler, r.body.grund], [403, 'frische_anmeldung', 'ohne_id_token']);
+  r = await p.api.post('/konto/zuruecksetzen', { ...neu.einrichtung, bestaetigung: 'ZURÜCKSETZEN', ...await u.zuruecksetzenFrisch('z-admin') });
+  assert.deepEqual([r.status, r.body.grund], [403, 'andere_person']);
+  r = await p.api.post('/konto/zuruecksetzen',
+    { ...neu.einrichtung, bestaetigung: 'ZURÜCKSETZEN', ...await u.zuruecksetzenFrisch('z-person', { authTime: Math.floor(Date.now() / 1000) - 3600 }) });
+  assert.deepEqual([r.status, r.body.grund], [403, 'nicht_frisch']);
+  const frisch = await u.zuruecksetzenFrisch('z-person');
+  r = await p.api.post('/konto/zuruecksetzen', { ...neu.einrichtung, bestaetigung: 'ZURÜCKSETZEN', ...frisch });
   assert.equal(r.status, 201, JSON.stringify(r.body));
   assert.equal(r.body.gruppentresore, 1);
+  // Dieselbe Anmeldung gilt nur einmal
+  const nochmal = await K.neuerClient();
+  r = await p.api.post('/konto/zuruecksetzen', { ...nochmal.einrichtung, bestaetigung: 'ZURÜCKSETZEN', ...frisch });
+  assert.deepEqual([r.status, r.body.grund], [403, 'schon_verwendet']);
 
   r = await p.api.get('/ich');
   assert.equal(r.body.konto.id, neu.kontoId);

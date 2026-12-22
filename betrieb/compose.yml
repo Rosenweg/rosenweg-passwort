@@ -36,8 +36,17 @@ services:
       PIN_VERSUCHE: ${PIN_VERSUCHE:-5}
       # edge-traefik (CT 245). 100.64.0.0/10 ist CGNAT, nicht "uniquelocal".
       TRUST_PROXY: ${TRUST_PROXY:-100.64.2.40}
+      # Android-Rücksprung als verifizierter App-Link (RFC 8252 §8.6). Erst setzen, wenn die
+      # Redirect-URI in authentik eingetragen ist (AUSROLLEN.md, Abschnitt 16); leer = eigenes Schema.
+      OIDC_APP_RUECKSPRUNG: ${OIDC_APP_RUECKSPRUNG:-}
+      # SHA-256 der Signierzertifikate für /.well-known/assetlinks.json (leer = Rosenweg-Schlüssel)
+      ANDROID_ZERTIFIKAT_SHA256: ${ANDROID_ZERTIFIKAT_SHA256:-}
+    # Nur an die Adresse des LXC, über die edge-traefik (CT 245, 100.64.2.40) kommt
+    # (website docs/routing.md: http://100.64.2.65:3000). Nicht an alle Adressen
+    # (Docker umgeht dabei die Firewall des LXC), nicht an 127.0.0.1 (der Proxy
+    # kommt von aussen). Andere Adresse: PASSWORT_BIND in .env.
     ports:
-      - "3000:3000"
+      - "${PASSWORT_BIND:-100.64.2.65}:3000:3000"
     volumes:
       - ./geheim:/run/secrets:ro   # fcm.json (FCM_SCHLUESSEL), darf fehlen bzw. leer sein
     read_only: true

@@ -2,6 +2,12 @@
 // Einstellungen nur aus Umgebungsvariablen (siehe README, «Betrieb»).
 'use strict';
 
+/**
+ * SHA-256 des Rosenweg-Signierzertifikats (alle Rosenweg-Android-Apps, auch
+ * Rosenweg Passwort; öffentlich, z. B. pwa.rosenweg4303.ch/.well-known/assetlinks.json).
+ */
+const ROSENWEG_ZERTIFIKAT = '7B:3B:AC:26:E8:2B:61:03:54:6B:96:86:1D:CF:1B:B8:9B:32:39:42:4F:F1:1F:DF:68:49:75:CF:78:C5:A5:AE';
+
 function lesen(env = process.env) {
   const issuer = (env.OIDC_ISSUER || 'https://authentik.rosenweg4303.ch/application/o/passwort/').replace(/\/?$/, '/');
   return {
@@ -55,7 +61,13 @@ function lesen(env = process.env) {
     // So viele falsche PINs nacheinander, dann braucht es eine frische authentik-Anmeldung.
     pinVersuche: env.PIN_VERSUCHE === undefined ? 5 : Number(env.PIN_VERSUCHE),
     signaleJeKonto: env.SIGNALE_JE_KONTO === undefined ? 10 : Number(env.SIGNALE_JE_KONTO),
+    // Android-Rücksprung von authentik als verifizierter App-Link (RFC 8252 §8.6), z. B.
+    // https://passwort.rosenweg4303.ch/app-anmeldung. Leer = die App nimmt ihr eigenes Schema.
+    // Erst setzen, wenn die Redirect-URI beim authentik-Provider eingetragen ist.
+    appRuecksprung: (env.OIDC_APP_RUECKSPRUNG || '').trim(),
+    // Signierzertifikate der Android-App für /.well-known/assetlinks.json (SHA-256, kommagetrennt).
+    androidZertifikate: (env.ANDROID_ZERTIFIKAT_SHA256 || ROSENWEG_ZERTIFIKAT).split(',').map((s) => s.trim().toUpperCase()).filter(Boolean),
   };
 }
 
-module.exports = { lesen };
+module.exports = { lesen, ROSENWEG_ZERTIFIKAT };

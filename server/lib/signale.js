@@ -34,7 +34,7 @@ const FCM_TOKEN = /^[A-Za-z0-9_:\-.]{20,4096}$/;
  * @param {{aktiv:boolean, senden:Function}} [o.fcm]
  * @param {{aktiv:boolean, melden:Function}} [o.mqtt]
  */
-function signalZentrale({ pool, fcm = null, mqtt = null, jeKonto = 10, hoechstens = 1000, uhr = Date.now, log = console } = {}) {
+function signalZentrale({ pool, fcm = null, mqtt = null, jeKonto = 10, hoechstens = 1000, kartenJeKonto = 20, uhr = Date.now, log = console } = {}) {
   /** kontoId → Set von Strömen { res, ende } */
   const stroeme = new Map();
   let anzahl = 0;
@@ -182,6 +182,10 @@ function signalZentrale({ pool, fcm = null, mqtt = null, jeKonto = 10, hoechsten
     const karte = crypto.randomBytes(32).toString('base64url');
     const jetzt = uhr();
     for (const [h, k] of karten) if (k.bis <= jetzt) karten.delete(h);
+    // Je Konto höchstens [kartenJeKonto] offene Karten (die älteste geht): eine
+    // Person allein kann die gemeinsame Grenze so nicht füllen.
+    const eigene = [...karten].filter(([, k]) => k.konto === kontoId);
+    for (const [h] of eigene.slice(0, Math.max(0, eigene.length - kartenJeKonto + 1))) karten.delete(h);
     if (karten.size > 10_000) return null;
     karten.set(crypto.createHash('sha256').update(karte).digest('hex'), { konto: kontoId, bis: jetzt + KARTE_S * 1000 });
     return karte;
@@ -271,12 +275,13 @@ function signalZentrale({ pool, fcm = null, mqtt = null, jeKonto = 10, hoechsten
       const thema = b.thema ?? null;
       if (token !== null && (typeof token !== 'string' || !FCM_TOKEN.test(token))) throw new P.EingabeFehler('fcmToken');
       if (thema !== null && (typeof thema !== 'string' || !THEMA.test(thema))) throw new P.EingabeFehler('thema');
-      // Ein Token gehört genau einem Gerät (neu eingerichtetes Handy, gleiche Installation).
-      if (token) await pool.query('UPDATE geraet SET fcm_token = NULL WHERE fcm_token = $1 AND id <> $2', [token, id]);
+      // Erst prüfen, dass das Gerät diesem Konto gehört, dann ändern.
       const r = await pool.query(
         `UPDATE geraet SET fcm_token = $3, zustell_thema = $4, zustellung_gemeldet = now()
           WHERE id = $1 AND konto_id = $2 AND art = 'app'`, [id, k.id, token, thema]);
       if (!r.rowCount) return res.status(404).json({ fehler: 'unbekannt' });
+      // Ein Token gehört genau einem Gerät (neu eingerichtetes Handy, gleiche Installation).
+      if (token) await pool.query('UPDATE geraet SET fcm_token = NULL WHERE fcm_token = $1 AND id <> $2', [token, id]);
       res.json({ ok: true, fcm: Boolean(fcm?.aktiv), mqtt: Boolean(mqtt?.aktiv) });
     }));
   }

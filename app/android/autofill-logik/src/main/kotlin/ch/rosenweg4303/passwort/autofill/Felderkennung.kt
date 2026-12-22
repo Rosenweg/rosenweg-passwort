@@ -31,6 +31,9 @@ interface Knoten<I> {
     /** Domain der Webseite, falls diese Ansicht (bzw. ihr Teilbaum) Webinhalt ist. */
     val webDomain: String?
 
+    /** Schema der Webseite («https», «http»; Android 9+), sonst null = unbekannt. */
+    val webScheme: String? get() = null
+
     val sichtbar: Boolean
 
     /** importantForAutofill «no»: Die App will nicht gefuellt werden. */
@@ -42,8 +45,16 @@ interface Knoten<I> {
     val kinder: List<Knoten<I>>
 }
 
-/** Was in einem Bildschirm zu fuellen ist. Alle Felder stammen aus derselben Domain ([webDomain]). */
-data class Formular<I>(val benutzer: List<Knoten<I>>, val passwort: List<Knoten<I>>, val webDomain: String?) {
+/**
+ * Was in einem Bildschirm zu fuellen ist. Alle Felder stammen aus derselben Domain ([webDomain]);
+ * [webScheme] ist deren Schema (null = unbekannt oder native App).
+ */
+data class Formular<I>(
+    val benutzer: List<Knoten<I>>,
+    val passwort: List<Knoten<I>>,
+    val webDomain: String?,
+    val webScheme: String? = null,
+) {
     val leer: Boolean get() = benutzer.isEmpty() && passwort.isEmpty()
     val ids: List<I> get() = (benutzer + passwort).mapNotNull { it.id }
 }
@@ -69,17 +80,26 @@ object Felderkennung {
 
     private enum class Art { PASSWORT, BENUTZER, TEXT }
 
-    private class Feld<I>(val knoten: Knoten<I>, val domain: String?, val art: Art, val ausdruecklich: Boolean)
+    private class Feld<I>(val knoten: Knoten<I>, val domain: String?, val art: Art, val ausdruecklich: Boolean, val schema: String? = null)
 
-    /** Felder fuer Benutzername und Passwort in den Fenstern [wurzeln] finden. */
-    fun <I> erkennen(wurzeln: List<Knoten<I>>): Formular<I> {
+    /**
+     * Felder fuer Benutzername und Passwort in den Fenstern [wurzeln] finden. Zum Fuellen
+     * zaehlen nur sichtbare Felder (samt sichtbaren Vorfahren): Ein verstecktes Feld
+     * koennte eine Seite sonst unbemerkt mitlesen. Beim Speichern ([nurSichtbare] = false)
+     * sind die Felder nach dem Absenden oft schon versteckt.
+     */
+    fun <I> erkennen(wurzeln: List<Knoten<I>>, nurSichtbare: Boolean = true): Formular<I> {
         val felder = mutableListOf<Feld<I>>()
-        fun gehen(k: Knoten<I>, domain: String?) {
-            val d = k.webDomain?.takeIf { it.isNotBlank() } ?: domain
-            einordnen(k, d)?.let { felder += it }
-            k.kinder.forEach { gehen(it, d) }
+        fun gehen(k: Knoten<I>, domain: String?, schema: String?) {
+            if (nurSichtbare && !k.sichtbar) return
+            val neueDomain = k.webDomain?.takeIf { it.isNotBlank() }
+            val d = neueDomain ?: domain
+            // Das Schema gehoert zur Domain, an der es steht (iframe mit eigener Domain: eigenes Schema).
+            val s = if (neueDomain != null) k.webScheme?.lowercase() else (k.webScheme?.lowercase() ?: schema)
+            einordnen(k, d)?.let { felder += Feld(it.knoten, it.domain, it.art, it.ausdruecklich, s) }
+            k.kinder.forEach { gehen(it, d, s) }
         }
-        wurzeln.forEach { gehen(it, null) }
+        wurzeln.forEach { gehen(it, null, null) }
 
         val passwoerter = felder.filter { it.art == Art.PASSWORT }
         if (passwoerter.isNotEmpty()) {
@@ -92,13 +112,13 @@ object Felderkennung {
                 val vorher = felder.subList(0, felder.indexOf(pw.first()))
                 benutzer = listOfNotNull(vorher.lastOrNull { it.art == Art.TEXT && it.domain == domain && it.knoten.sichtbar })
             }
-            return Formular(benutzer.map { it.knoten }, pw.map { it.knoten }, domain)
+            return Formular(benutzer.map { it.knoten }, pw.map { it.knoten }, domain, pw.first().schema)
         }
         // Nur Benutzername (erster Schritt einer Anmeldung in zwei Schritten): nur ausdrueckliche Felder.
         val ausdruecklich = felder.filter { it.art == Art.BENUTZER && it.ausdruecklich }
         if (ausdruecklich.isEmpty()) return Formular(emptyList(), emptyList(), null)
         val domain = ausdruecklich.first().domain
-        return Formular(ausdruecklich.filter { it.domain == domain }.map { it.knoten }, emptyList(), domain)
+        return Formular(ausdruecklich.filter { it.domain == domain }.map { it.knoten }, emptyList(), domain, ausdruecklich.first().schema)
     }
 
     private fun <I> einordnen(k: Knoten<I>, domain: String?): Feld<I>? {
@@ -133,7 +153,7 @@ object Felderkennung {
 
 /** Was beim Speichern ankommt: aus allen Bildschirmen der Anmeldung (auch zweistufig). */
 object Speicherwerte {
-    data class Werte(val benutzer: String, val passwort: String, val webDomain: String?)
+    data class Werte(val benutzer: String, val passwort: String, val webDomain: String?, val webScheme: String? = null)
 
     /**
      * [formulare] in der Reihenfolge der Bildschirme. Passwort: das letzte nicht leere Passwortfeld
@@ -145,6 +165,6 @@ object Speicherwerte {
         val passwort = mitPasswort.passwort.last { !it.text.isNullOrEmpty() }.text!!
         val benutzer = formulare.flatMap { f -> f.benutzer.filter { f.webDomain == mitPasswort.webDomain } }
             .lastOrNull { !it.text.isNullOrBlank() }?.text?.trim() ?: ""
-        return Werte(benutzer, passwort, mitPasswort.webDomain)
+        return Werte(benutzer, passwort, mitPasswort.webDomain, mitPasswort.webScheme)
     }
 }

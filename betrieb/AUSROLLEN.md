@@ -701,6 +701,39 @@ Prüfen auf einem geteilten Telefon (Person mit PIN in Rosenweg Gerät):
    und `SELECT aktion FROM protokoll ORDER BY zeit DESC LIMIT 10;`
    (`geteilt_entsperrt`, `pin_falsch`, `pin_gesperrt`, `pin_freigegeben`).
 
+## 16. Sicherheitsprüfung 12/2026 (App 0.6.1)
+
+Behebt die Funde der Sicherheitsprüfung (`docs/sicherheit.md`, Abschnitt «Sicherheitsprüfung
+12/2026»). **Zuerst den Server ausrollen, dann die App** – die neue App verlangt die neuen
+Antworten (Zugänge in der Mitgliederliste, Verlauf), die alte App läuft mit dem neuen Server
+weiter, ausser «Konto zurücksetzen» (braucht jetzt eine frische Anmeldung, nur die neue App kann das).
+
+1. **Server** wie unter «Update» ausrollen. Die Migration `007_eintrag_verlauf.sql` läuft beim
+   Start (Tabelle `eintrag_verlauf`: die letzten fünf Fassungen je Eintrag).
+2. **Port nur für den Proxy:** In `compose.yml` hört der Server jetzt nur noch auf
+   `${PASSWORT_BIND:-100.64.2.65}:3000` (die Adresse von CT 152, über die edge-traefik CT 245
+   ihn erreicht), nicht mehr auf allen Adressen. Hat CT 152 eine andere Adresse, `PASSWORT_BIND`
+   in `.env` setzen. Prüfen: `curl -s http://100.64.2.65:3000/api/v1/konfiguration` von CT 245.
+3. **Tresor-Dienst** mit demselben Image neu starten (er gibt neuen Mitgliedern verwalteter
+   Tresore erst nach der Bestätigung eines Admins Zugang, H2). Es gibt noch keine verwalteten
+   Tresore – keine Übergangsregel nötig. Neue Mitglieder erscheinen in der App unter
+   *Tresor-Dienst* als «neues Mitglied» zum Bestätigen; der Admin, der den Dienst bestätigt hat,
+   braucht selbst keine Bestätigung.
+4. **App-Link (T6), optional, danach:**
+   - Prüfen: `curl -s https://passwort.rosenweg4303.ch/.well-known/assetlinks.json` zeigt das
+     Rosenweg-Zertifikat (SHA-256 `7B:3B:AC:…:A5:AE`, öffentlich, kein Geheimnis). Ein anderes
+     Zertifikat nur über `ANDROID_ZERTIFIKAT_SHA256`.
+   - In **authentik** (CT 114) beim Provider «Passwort» die Redirect-URI
+     `https://passwort.rosenweg4303.ch/app-anmeldung` (Modus *strict*) **zusätzlich** eintragen;
+     die bisherigen (`ch.rosenweg4303.passwort.oidc:/anmeldung`, Loopback-Regex, Web) bleiben.
+   - Dann `OIDC_APP_RUECKSPRUNG=https://passwort.rosenweg4303.ch/app-anmeldung` in `.env` und
+     Server neu starten. Die Android-App (ab 0.6.1) nimmt dann den geprüften App-Link statt des
+     eigenen Schemas. Öffnet Android den Link nicht direkt in der App (Prüfung der assetlinks noch
+     nicht durch), leitet `/app-anmeldung` auf das alte Schema weiter – die Anmeldung geht trotzdem.
+   - Prüfen auf einem Handy: `adb shell pm get-app-links ch.rosenweg4303.passwort` zeigt
+     `passwort.rosenweg4303.ch: verified`.
+5. **App 0.6.1** wie gewohnt verteilen (Katalog, Desktop-Pakete).
+
 ## Update / Zurückrollen
 
 ```bash

@@ -67,7 +67,10 @@ class MainActivity : FlutterFragmentActivity() {
 
     private fun rueckkehrMerken(intent: Intent?): Boolean {
         val daten = intent?.data ?: return false
-        if (intent.action != Intent.ACTION_VIEW || daten.scheme != "ch.rosenweg4303.passwort.oidc") return false
+        if (intent.action != Intent.ACTION_VIEW) return false
+        // Eigenes Schema (alt, Rueckfall) oder geprüfter App-Link (https, assetlinks.json beim Server)
+        val appLink = daten.scheme == "https" && daten.host == "passwort.rosenweg4303.ch" && daten.path == "/app-anmeldung"
+        if (daten.scheme != "ch.rosenweg4303.passwort.oidc" && !appLink) return false
         rueckkehr = daten.toString()
         // nur einmal auswerten (nicht nochmals nach einer Drehung)
         intent.data = null

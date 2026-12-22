@@ -212,10 +212,14 @@ void main() {
       await anna.freischalten(w);
       expect(anna.wartende, isEmpty);
       expect(anna.bekannte.stand(k, w.mitglied.schluessel), SchluesselStand.geprueft);
-      expect(server.ablage[anna.kontoId]!.$1, 1, reason: 'Ablage gespeichert');
+      expect(server.ablage[anna.kontoId]!.$1, greaterThan(0), reason: 'Ablage gespeichert');
 
-      // Bert sieht den Tresor und den Eintrag; Annas Schlüssel merkt er sich (gesehen)
+      // Bert kennt Annas Schlüssel noch nicht: erst Prüfcode vergleichen (H1), dann sieht er Tresor und Eintrag
       await bert.tresoreLaden();
+      final unbekannt = bert.tresore.firstWhere((t) => t.id == tId);
+      expect(unbekannt.aussteller?.schluessel.kontoId, anna.kontoId);
+      expect(bert.pruefcodeVonSchluessel(unbekannt.aussteller!.schluessel), anna.meinPruefcode);
+      await bert.ausstellerBestaetigen(unbekannt);
       expect(bert.tresore.firstWhere((t) => t.id == tId).name, 'Technik');
       await bert.tresorWaehlen(tId);
       expect(bert.eintraege().single.eintrag!.passwort, 'alt-1');
@@ -260,6 +264,7 @@ void main() {
       await bert.tresoreLaden();
       expect(bert.tresore.where((t) => t.id == tId), isEmpty);
       await cleo.tresoreLaden();
+      await cleo.ausstellerBestaetigen(cleo.tresore.firstWhere((t) => t.id == tId));
       await cleo.tresorWaehlen(tId);
       expect(cleo.aktiver!.schluesselVersion, 2);
       expect(cleo.eintraege().where((z) => !z.kaputt), hasLength(2));

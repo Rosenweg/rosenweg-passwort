@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const express = require('express');
 const { transaktion, protokollieren: protokoll } = require('./db');
 const P = require('./pruefen');
-const { middleware } = require('./auth');
+const { middleware, AnmeldeFehler } = require('./auth');
 const gruppen = require('./gruppen');
 const dienst = require('./dienst');
 const kontoEntsperren = require('./konto');
@@ -64,10 +64,14 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
   app.use(sicherheitsHeader(cspFuer(config.oidc.issuer)));
 
   const api = express.Router();
-  // Der Schlüsselwechsel schickt alle Einträge eines Tresors auf einmal.
+  // JSON bis 256 KB überall. Nur der Schlüsselwechsel schickt alle Einträge
+  // eines Tresors auf einmal: Sein grosser Parser hängt an der Route selbst
+  // (lib/gruppen.js), also erst nach der Anmeldung; vorher liest der Server
+  // dort keinen Body.
   const jsonKlein = express.json({ limit: '256kb' });
   const jsonGross = express.json({ limit: '32mb' });
-  api.use((req, res, next) => (req.path.endsWith('/schluesselwechsel') ? jsonGross : jsonKlein)(req, res, next));
+  const WECHSEL = /^\/tresore\/[^/]+\/schluesselwechsel$/;
+  api.use((req, res, next) => (req.method === 'POST' && WECHSEL.test(req.path) ? next() : jsonKlein(req, res, next)));
   api.use((req, res, next) => {
     res.set('Cache-Control', 'no-store');
     next();
@@ -81,7 +85,13 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
 
   api.get('/konfiguration', (req, res) => {
     res.json({
-      oidc: { issuer: config.oidc.issuer, clientId: config.oidc.clientId, scopes: config.oidc.scopes },
+      oidc: {
+        issuer: config.oidc.issuer,
+        clientId: config.oidc.clientId,
+        scopes: config.oidc.scopes,
+        // Android: Rücksprung als verifizierter App-Link statt eigenem Schema (wenn eingerichtet).
+        ...(config.appRuecksprung ? { appRuecksprung: config.appRuecksprung } : {}),
+      },
       // Entsperren mit dem Rosenweg-Konto: so frisch muss die Anmeldung sein; so lange gilt eine Freigabe-Anfrage.
       konto: { frischSekunden: config.kontoFrischSekunden, freigabeSekunden: config.freigabeSekunden },
       // Signale an die Geräte: Strom (SSE) immer; FCM und MQTT, wenn eingerichtet.
@@ -271,10 +281,27 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
   api.post('/konto/zuruecksetzen', asynchron(async (req, res) => {
     const e = einrichtungLesen(req.body || {});
     if (req.body?.bestaetigung !== 'ZURÜCKSETZEN') throw new P.EingabeFehler('bestaetigung');
+    // Nur mit frischer authentik-Anmeldung derselben Person (ein Token allein
+    // genügt nicht): ID-Token mit nonce über einen Zufall, jede nonce einmal.
+    const idToken = P.text(req.body?.idToken ?? '', 'idToken', { max: 8192 });
+    const zufall = req.body?.zufall;
+    if (!idToken) return res.status(403).json({ fehler: 'frische_anmeldung', grund: 'ohne_id_token' });
+    if (typeof zufall !== 'string' || !/^[A-Za-z0-9_-]{22,86}$/.test(zufall)) throw new P.EingabeFehler('zufall');
+    const nonce = kontoEntsperren.zuruecksetzenNonce(zufall);
+    let authTime;
+    try {
+      ({ authTime } = await pruefen.idToken(idToken, { sub: req.nutzer.sub, nonce, hoechstensSekunden: config.kontoFrischSekunden }));
+    } catch (f) {
+      if (!(f instanceof AnmeldeFehler)) throw f;
+      return res.status(403).json({ fehler: 'frische_anmeldung', grund: f.message });
+    }
     const ergebnis = await transaktion(pool, async (db) => {
       await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [req.nutzer.sub]);
       const alt = await kontoVon(req, db);
       if (!alt) return { status: 409, body: { fehler: 'kein_konto' } };
+      if (!await kontoEntsperren.nonceVerbrauchen(db, nonce, authTime, config.kontoFrischSekunden)) {
+        return { status: 403, body: { fehler: 'frische_anmeldung', grund: 'schon_verwendet' } };
+      }
       if (alt.id === e.id) return { status: 409, body: { fehler: 'id_vergeben' } };
       // Erst das alte Konto aus dem eindeutigen Index nehmen, dann das neue anlegen.
       await db.query('UPDATE konto SET ersetzt_durch = id, ersetzt_am = now() WHERE id = $1', [alt.id]);
@@ -394,10 +421,13 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
     if (!k) return;
     const id = P.uuid(req.params.id, 'id');
     const geloescht = await transaktion(pool, async (db) => {
+      // Erst prüfen, dass das Gerät diesem Konto gehört (am geteilten Telefon nur
+      // Geräte «geteilt»; andere entfernt man dort, wo authentik gilt), dann ändern.
+      const { rows: [g] } = await db.query(
+        `SELECT id FROM geraet WHERE id = $1 AND konto_id = $2${req.nutzer.geteilt ? " AND art = 'geteilt'" : ''} FOR UPDATE`, [id, k.id]);
+      if (!g) return 0;
       await db.query('UPDATE geraet SET freigegeben_von = NULL WHERE freigegeben_von = $1', [id]);
-      // Am geteilten Telefon nur Geräte «geteilt» (andere Geräte entfernt man dort, wo authentik gilt).
-      const r = await db.query(
-        `DELETE FROM geraet WHERE id = $1 AND konto_id = $2${req.nutzer.geteilt ? " AND art = 'geteilt'" : ''} RETURNING art, name`, [id, k.id]);
+      const r = await db.query('DELETE FROM geraet WHERE id = $1 AND konto_id = $2 RETURNING art, name', [id, k.id]);
       if (r.rowCount) await protokoll(db, k.id, 'geraet_entfernt', { geraet: id }, { art: r.rows[0].art, name: r.rows[0].name });
       return r.rowCount;
     });
@@ -492,6 +522,8 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
   }));
 
   const MAX_EINTRAG = 64 * 1024;
+  /** So viele frühere Fassungen je Eintrag behält der Server (Wiederherstellen nach Überschreiben). */
+  const VERLAUF_BEHALTEN = 5;
 
   api.post('/tresore/:tresor/eintraege', asynchron(async (req, res) => {
     const b = req.body || {};
@@ -533,6 +565,14 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
       if (!alt) return { status: 404, body: { fehler: 'unbekannt' } };
       if (alt.version !== basis) return { status: 409, body: { fehler: 'konflikt', aktuell: eintragJson(alt) } };
       if (alt.geloescht) return { status: 409, body: { fehler: 'geloescht', aktuell: eintragJson(alt) } };
+      // Bisherige Fassung behalten (die letzten VERLAUF_BEHALTEN je Eintrag).
+      await db.query(
+        `INSERT INTO eintrag_verlauf (eintrag_id, tresor_id, version, umschlag, schluessel_version, geaendert, geaendert_von, ersetzt_von)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (eintrag_id, version) DO NOTHING`,
+        [alt.id, alt.tresor_id, alt.version, alt.umschlag, alt.schluessel_version, alt.geaendert, alt.geaendert_von, m.konto.id]);
+      await db.query(
+        `DELETE FROM eintrag_verlauf WHERE eintrag_id = $1 AND id NOT IN
+           (SELECT id FROM eintrag_verlauf WHERE eintrag_id = $1 ORDER BY version DESC LIMIT $2)`, [alt.id, VERLAUF_BEHALTEN]);
       const { rows: [neu] } = await db.query(
         `UPDATE eintrag SET umschlag=$3, schluessel_version=$4, version=version+1, aenderung=nextval('aenderung_seq'),
                 geaendert=now(), geaendert_von=$5 WHERE id=$1 AND tresor_id=$2 RETURNING *`,
@@ -542,6 +582,28 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
       return { status: 200, body: eintragJson(neu) };
     });
     if (antwort) res.status(antwort.status).json(antwort.body);
+  }));
+
+  // Frühere Fassungen eines Eintrags (neueste zuerst). Wiederherstellen macht die
+  // App: entschlüsseln und als neue Fassung speichern (PUT, wie jedes Ändern).
+  api.get('/tresore/:tresor/eintraege/:id/verlauf', asynchron(async (req, res) => {
+    const m = await mitglied(req, res);
+    if (!m) return;
+    const id = P.uuid(req.params.id, 'id');
+    const { rows } = await pool.query(
+      `SELECT v.* FROM eintrag_verlauf v JOIN eintrag e ON e.id = v.eintrag_id
+        WHERE v.eintrag_id = $1 AND e.tresor_id = $2 ORDER BY v.version DESC`, [id, m.tresorId]);
+    res.json({
+      fassungen: rows.map((v) => ({
+        version: v.version,
+        umschlag: b64(v.umschlag),
+        schluesselVersion: v.schluessel_version,
+        geaendert: v.geaendert,
+        geaendertVon: v.geaendert_von,
+        ersetzt: v.ersetzt,
+        ersetztVon: v.ersetzt_von,
+      })),
+    });
   }));
 
   /** Papierkorb hinein/heraus; ebenfalls mit Versionsprüfung. */
@@ -599,7 +661,7 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
     res.status(r.rowCount ? 200 : 404).json({ ok: r.rowCount === 1 });
   }));
 
-  gruppen.einbinden(api, { pool, asynchron, mussKonto, protokoll, istAdmin, abgleich, b64 });
+  gruppen.einbinden(api, { pool, asynchron, mussKonto, protokoll, istAdmin, abgleich, b64, jsonGross });
   dienst.einbinden(api, { pool, asynchron, mussKonto, protokoll, istAdmin, b64, config, pruefen });
   kontoEntsperren.einbinden(api, { pool, asynchron, mussKonto, protokoll, b64, config, pruefen });
   const geteiltApi = geteilt.einbinden(api, { pool, asynchron, mussKonto, protokoll, b64, config, pruefen });
@@ -617,6 +679,26 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
   });
 
   app.use('/api/v1', api);
+
+  // ───── Android: verifizierte App-Links (RFC 8252 §8.6) ─────
+  // Android prüft beim Installieren, dass diese Seite die App mit ihrem
+  // Signierzertifikat nennt; erst dann öffnet https://…/app-anmeldung die App
+  // (keine andere App kann die Adresse für sich anmelden, anders als ein Schema).
+  app.get('/.well-known/assetlinks.json', (req, res) => {
+    res.set('Cache-Control', 'public, max-age=3600');
+    res.json(['ch.rosenweg4303.passwort'].map((paket) => ({
+      relation: ['delegate_permission/common.handle_all_urls'],
+      target: { namespace: 'android_app', package_name: paket, sha256_cert_fingerprints: config.androidZertifikate },
+    })));
+  });
+  // Rückfall: Ist der App-Link auf einem Gerät nicht verifiziert, landet der
+  // Rücksprung hier im Browser. Weiter an das eigene Schema der App (wie bisher;
+  // der Code nützt ohne den PKCE-Verifier der App nichts).
+  app.get('/app-anmeldung', (req, res) => {
+    const i = req.originalUrl.indexOf('?');
+    res.set('Cache-Control', 'no-store');
+    res.redirect(302, `ch.rosenweg4303.passwort.oidc:/anmeldung${i >= 0 ? req.originalUrl.slice(i) : ''}`);
+  });
 
   // ───── Web-Oberfläche ─────
   if (config.web && fs.existsSync(path.join(config.web, 'index.html'))) {

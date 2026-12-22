@@ -85,6 +85,15 @@ class TresorInfo {
   /// Warum sich der Tresor nicht öffnen liess (Zugang ungültig, Schlüssel geändert).
   String? problem;
 
+  /// Zugang von jemandem, dessen Schlüssel die App noch nicht kennt: Der Tresor
+  /// bleibt zu, bis die Person den Prüfcode dieses Ausstellers verglichen hat
+  /// ([problem] sagt das). null = kein solcher Fall.
+  Aussteller? aussteller;
+
+  /// Der Name liess sich nicht entschlüsseln (z. B. vom Server überschrieben); der
+  /// Tresor ist trotzdem offen.
+  bool nameUnbekannt = false;
+
   bool get persoenlich => art == 'persoenlich';
   bool get gruppe => !persoenlich;
 
@@ -93,7 +102,8 @@ class TresorInfo {
 
   String get anzeigeName {
     if (name != null) return name!;
-    if (persoenlich) return 'Persönlich';
+    if (persoenlich) return nameUnbekannt ? 'Persönlich (unbekannter Name)' : 'Persönlich';
+    if (nameUnbekannt) return 'Unbekannter Name';
     return adGruppe != null ? 'Gruppentresor «$adGruppe»' : 'Gruppentresor';
   }
 
@@ -110,8 +120,8 @@ class TresorInfo {
 
   /// Text für einen wartenden Tresor.
   String get wartetText => switch (wartetAuf) {
-    'admin' => 'Dein Schlüssel hat sich geändert (Konto zurückgesetzt?). Ein Admin muss ihn bestätigen, '
-        'bevor du wieder Zugang bekommst.',
+    'admin' => 'Ein Admin muss deinen Schlüssel bestätigen (neues Mitglied oder Konto zurückgesetzt), bevor du '
+        'Zugang bekommst. Zeig ihm dazu deinen Prüfcode (Einstellungen, «Mein Prüfcode»).',
     'dienst' => 'Wartet auf den Tresor-Dienst (meist innert einer Minute).',
     _ => 'Wartet auf Freischaltung durch ein Mitglied.',
   };
@@ -128,6 +138,8 @@ class Mitglied {
     required this.schluessel,
     this.ersetzt,
     this.zugangVon,
+    this.zugangVersiegelt,
+    this.zugangSignatur,
   });
 
   factory Mitglied.ausJson(Map<String, dynamic> j) {
@@ -141,6 +153,8 @@ class Mitglied {
       quelle: j['quelle'] as String? ?? 'manuell',
       ersetzt: j['ersetzt'] as String?,
       zugangVon: j['zugangVon'] as String?,
+      zugangVersiegelt: (j['zugang'] as Map?)?['versiegelt'] == null ? null : ausB64((j['zugang'] as Map)['versiegelt'] as String),
+      zugangSignatur: (j['zugang'] as Map?)?['signatur'] == null ? null : ausB64((j['zugang'] as Map)['signatur'] as String),
       schluessel: OeffentlicheSchluessel(
         kontoId: id,
         box: ausB64(s['boxPublic'] as String),
@@ -162,6 +176,12 @@ class Mitglied {
   /// Früheres Konto dieser Person (Konto zurückgesetzt).
   final String? ersetzt;
   final String? zugangVon;
+
+  /// Bisheriger Zugang (nur aktive Mitglieder): versiegelter Tresorschlüssel und
+  /// Signatur des Ausstellers [zugangVon]. Damit prüft die App beim
+  /// Schlüsselwechsel, ob ein ihr vertrauter Schlüssel diesem Mitglied Zugang gab.
+  final Uint8List? zugangVersiegelt;
+  final Uint8List? zugangSignatur;
 
   bool get ausAd => quelle == 'ad';
   bool get istDienst => quelle == 'dienst';
@@ -185,11 +205,12 @@ enum SchluesselStand {
 /// Liste der bekannten öffentlichen Schlüssel anderer Personen. Liegt
 /// verschlüsselt beim Server (Ablage, nur mit dem Kontogeheimnis lesbar).
 class BekannteSchluessel {
-  BekannteSchluessel() : _e = {};
-  BekannteSchluessel._(this._e);
+  BekannteSchluessel() : _e = {}, _t = {};
+  BekannteSchluessel._(this._e, this._t);
 
   factory BekannteSchluessel.ausJson(Map<String, Object?> j) {
     final s = (j['schluessel'] as Map?)?.cast<String, Object?>() ?? const {};
+    final t = (j['tresore'] as Map?)?.cast<String, Object?>() ?? const {};
     return BekannteSchluessel._({
       for (final MapEntry(:key, :value) in s.entries)
         if (value is Map)
@@ -199,10 +220,15 @@ class BekannteSchluessel {
             geprueft: value['geprueft'] == true,
             name: value['name'] as String? ?? '',
           ),
+    }, {
+      for (final MapEntry(:key, :value) in t.entries)
+        if (value is Map && value['von'] is String && value['sign'] is String && value['v'] is int)
+          key: TresorMarke(von: value['von'] as String, sign: value['sign'] as String, version: value['v'] as int),
     });
   }
 
   final Map<String, _Bekannt> _e;
+  final Map<String, TresorMarke> _t;
 
   Map<String, Object?> toJson() => {
     'v': 1,
@@ -210,7 +236,31 @@ class BekannteSchluessel {
       for (final MapEntry(:key, :value) in _e.entries)
         key: {'box': hex(value.box), 'sign': hex(value.sign), 'geprueft': value.geprueft, 'name': value.name},
     },
+    'tresore': {
+      for (final MapEntry(:key, :value) in _t.entries) key: {'von': value.von, 'sign': value.sign, 'v': value.version},
+    },
   };
+
+  /// Gemerkter Aussteller und höchste gesehene Schlüsselversion eines Tresors.
+  TresorMarke? marke(String tresorId) => _t[tresorId];
+
+  /// Aussteller und Version eines geöffneten Zugangs merken. true = geändert.
+  bool markeSetzen(String tresorId, TresorMarke m) {
+    final alt = _t[tresorId];
+    if (alt != null && alt.version == m.version && alt.von == m.von && alt.sign == m.sign) return false;
+    if (alt != null && alt.version > m.version) return false;
+    _t[tresorId] = m;
+    return true;
+  }
+
+  /// Öffentliche Schlüssel einer bekannten Konto-ID (für Prüfungen ohne Server).
+  OeffentlicheSchluessel? schluesselVon(String kontoId) {
+    final b = _e[kontoId];
+    return b == null ? null : OeffentlicheSchluessel(kontoId: kontoId, box: b.box, sign: b.sign, signatur: Uint8List(0));
+  }
+
+  /// Name, unter dem ein Schlüssel gemerkt ist.
+  String? nameVon(String kontoId) => _e[kontoId]?.name;
 
   int get anzahl => _e.length;
   bool kennt(String kontoId) => _e.containsKey(kontoId);
@@ -237,6 +287,11 @@ class BekannteSchluessel {
   /// Zwei Stände zusammenführen (zwei Geräte haben gleichzeitig gespeichert).
   /// Bei Widerspruch gewinnt der bisherige Schlüssel.
   void zusammenfuehren(Krypto k, BekannteSchluessel andere) {
+    // Tresor-Marken: die höhere Version gewinnt (bei gleicher die eigene).
+    for (final MapEntry(:key, :value) in andere._t.entries) {
+      final b = _t[key];
+      if (b == null || value.version > b.version) _t[key] = value;
+    }
     for (final MapEntry(:key, :value) in andere._e.entries) {
       final b = _e[key];
       if (b == null) {
@@ -246,6 +301,47 @@ class BekannteSchluessel {
         if (k.gleicheSchluessel(o, b.box, b.sign)) _e[key] = value;
       }
     }
+  }
+}
+
+/// Was die App über den Zugang zu einem Tresor weiss: wer ihn zuletzt
+/// ausgestellt hat (Konto-ID und Signaturschlüssel, hex) und die höchste
+/// Schlüsselversion, die sie gesehen hat. Ein Zugang mit kleinerer Version
+/// (Rollback) oder mit anderem Aussteller bei gleicher Version (untergeschoben)
+/// wird abgelehnt.
+class TresorMarke {
+  const TresorMarke({required this.von, required this.sign, required this.version});
+  final String von;
+  final String sign;
+  final int version;
+}
+
+/// Aussteller eines Zugangs, dessen Schlüssel die App noch nicht kennt.
+class Aussteller {
+  Aussteller({required this.schluessel, required this.name});
+  final OeffentlicheSchluessel schluessel;
+  final String name;
+}
+
+/// Prüft nur die Signatur eines Tresorzugangs (ohne ihn zu öffnen): Hat
+/// [signierer] den Zugang [versiegelt] für [kontoId] in Version [version]
+/// unterschrieben? (`tresorzugang|<tresor>|<version>|<konto>` ‖ versiegelt)
+bool zugangSigniertVon(Krypto k,
+    {required String tresorId,
+    required int version,
+    required String kontoId,
+    required Uint8List versiegelt,
+    required Uint8List signatur,
+    required OeffentlicheSchluessel signierer}) {
+  if (signatur.length != 64 || signierer.sign.length != 32) return false;
+  try {
+    return k.sodium.crypto.sign.verifyDetached(
+      message: Krypto.signText('tresorzugang', [tresorId, version, kontoId], [versiegelt]),
+      signature: signatur,
+      publicKey: signierer.sign,
+    );
+  } on Exception {
+    return false;
   }
 }
 
@@ -325,6 +421,7 @@ Schluesselwechsel schluesselwechselVorbereiten({
   required List<OeffentlicheSchluessel> aktive,
   required Kontoschluessel ich,
   required String meinKonto,
+  List<String> ausgelassen = const [],
 }) {
   final neu = k.neuerTresorschluessel(alt.tresorId, alt.version + 1);
   try {
@@ -349,6 +446,7 @@ Schluesselwechsel schluesselwechselVorbereiten({
       'basisVersion': alt.version,
       'name': b64(k.tresornameVerschluesseln(neu, name)),
       'zugaenge': zugaenge,
+      if (ausgelassen.isNotEmpty) 'ausgelassen': ausgelassen,
       'eintraege': umgeschluesselt,
     });
   } catch (_) {
@@ -359,7 +457,14 @@ Schluesselwechsel schluesselwechselVorbereiten({
 
 /// Ergebnis eines Schlüsselwechsels für die Anzeige «diese Passwörter ändern».
 class WechselErgebnis {
-  WechselErgebnis({required this.tresorId, required this.tresorName, required this.entfernte, required this.zuAendern, this.hinweisId});
+  WechselErgebnis({
+    required this.tresorId,
+    required this.tresorName,
+    required this.entfernte,
+    required this.zuAendern,
+    this.hinweisId,
+    this.ausgelassen = const [],
+  });
   final String tresorId;
   final String tresorName;
 
@@ -371,6 +476,10 @@ class WechselErgebnis {
 
   /// Kam als Hinweis vom Server (Schlüsselwechsel durch den Tresor-Dienst).
   final int? hinweisId;
+
+  /// Namen der Mitglieder, die keinen neuen Zugang bekamen (Schlüssel nicht
+  /// geprüft): Sie warten wieder auf Freischaltung mit Prüfcode.
+  final List<String> ausgelassen;
 }
 
 // ───────────────────────── Tresor-Dienst ─────────────────────────

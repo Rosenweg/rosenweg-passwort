@@ -9,10 +9,19 @@
 //   3. Neue Tresore einrichten (Schlüssel erzeugen), AD-Mitglieder mit Konto
 //      freigeben, Ausgetretene entfernen, danach Schlüssel wechseln.
 //
+// Einem Konto gibt der Dienst nur Zugang, wenn ein Admin dessen Schlüssel
+// bestätigt hat (Prüfcode verglichen, frische Anmeldung, Signatur mit dem
+// Kontoschlüssel des Admins) – auch dem ersten Mitglied eines neuen Tresors.
+// Die Signatur prüft der Dienst selbst (Kette Admin → Konto-Schlüssel). Nur
+// der Admin, der den Dienst selbst bestätigt hat, gilt ohne weitere
+// Bestätigung: seine Signatur über die Dienstschlüssel zeigt, dass sein
+// Schlüssel echt ist.
+//
 // Wem der Dienst einmal Zugang gab, dessen Schlüssel merkt er sich (Ablage
 // beim Server, mit dem eigenen Kontogeheimnis verschlüsselt). Ändert sich der
-// Schlüssel dieser Person (Konto zurückgesetzt), gibt er erst wieder frei,
-// wenn ein Admin den neuen Schlüssel bestätigt hat – nie die Person selbst.
+// Schlüssel dieser Person (Konto zurückgesetzt), braucht es wieder eine
+// Bestätigung – nie durch die Person selbst. Ein Konto, das der Dienst schon
+// einer anderen Person (authentik-sub) zugeordnet hat, bekommt nie Zugang.
 'use strict';
 const K = require('./krypto');
 
@@ -86,7 +95,11 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console })
   const pin = (k) => ({ kontoId: k.kontoId, box: hex(k.box), sign: hex(k.sign) });
   const gleicherPin = (p, k) => p.kontoId === k.kontoId && p.box === hex(k.box) && p.sign === hex(k.sign);
 
-  /** Bestätigung eines geänderten Schlüssels durch einen Admin, den der Dienst kennt. */
+  /**
+   * Bestätigung eines Kontoschlüssels durch einen Admin, den der Dienst kennt:
+   * dessen Schlüssel war vor der Anfrage gemerkt, oder er hat den Dienst selbst
+   * bestätigt (Signatur geprüft).
+   */
   function bestaetigungGueltig(b, k, person, ctx) {
     if (!b?.bestaetigt || b.widerrufen || !b.signatur || !b.vonKonto) return 'keine';
     const admin = ctx.konten.find((x) => x.id === b.vonKonto);
@@ -97,9 +110,33 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console })
     const p = ablage.admins[admin.sub];
     const ao = oeffentlichAus(admin);
     // Der Admin-Schlüssel muss dem Dienst schon vor der Anfrage bekannt gewesen sein.
-    if (!p || !gleicherPin(p, ao) || !(new Date(p.seit) < new Date(b.angefragt))) return 'admin_schluessel_neu';
+    const dienstAdmin = ctx.dienstAdmin === admin.id && p && gleicherPin(p, ao);
+    if (!dienstAdmin && (!p || !gleicherPin(p, ao) || !(new Date(p.seit) < new Date(b.angefragt)))) return 'admin_schluessel_neu';
     if (!K.bestaetigungPruefen(ao, k, B(b.signatur), K.ZWECK_KONTO)) return 'signatur';
     return null;
+  }
+
+  /**
+   * Darf [k] (mit den öffentlichen Schlüsseln [o]) Zugang bekommen? null = ja,
+   * sonst der Grund. Ohne Rückfrage nur: derselbe Schlüssel wie bei der letzten
+   * Freigabe, oder der Admin, der den Dienst bestätigt hat.
+   */
+  function zugangErlaubt(k, o, ctx) {
+    // Konto ↔ Person: Ein Konto, das schon für eine andere Person freigegeben war, nie.
+    for (const [sub, p] of Object.entries(ablage.freigegeben)) {
+      if (sub !== k.sub && p.kontoId === k.id) return { warum: 'andere_person' };
+    }
+    const p = ablage.freigegeben[k.sub];
+    if (p && gleicherPin(p, o)) return null;
+    if (ctx.dienstAdmin === k.id) {
+      const a = ctx.nachUid.get(k.sub);
+      const ap = ablage.admins[k.sub];
+      if (a?.aktiv && [...a.gruppen].some((g) => adminGruppen.includes(g)) && ap && gleicherPin(ap, o)) return null;
+    }
+    const b = ctx.bestaetigungen.find((x) => x.kontoId === k.id);
+    const warum = bestaetigungGueltig(b, o, k, ctx);
+    if (!warum) return null;
+    return { warum, b, grund: p ? 'schluessel_geaendert' : 'neues_mitglied' };
   }
 
   /** Tresorschlüssel aus meinen Zugängen (GET /tresore) öffnen. */
@@ -164,13 +201,27 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console })
         })),
       };
     });
+    // Den neuen Schlüssel bekommen nur der Dienst selbst und Konten aus seiner
+    // Freigabeliste mit genau dem Schlüssel, dem er Zugang gab. Wen der Server
+    // sonst als aktiv meldet, lässt er aus: Diese Mitglieder warten danach wieder
+    // (und bekommen beim Abgleich Zugang wie jedes neue Mitglied, wenn sie in der
+    // AD-Gruppe sind).
     const zugaenge = [];
+    const ausgelassen = [];
     for (const m of aktuell.mitglieder.filter((x) => x.status === 'aktiv')) {
-      const o = m.kontoId === kontoId ? ich : (() => {
+      let o = null;
+      if (m.kontoId === kontoId) {
+        o = ich;
+      } else {
         const k = ctx.konten.find((x) => x.id === m.kontoId);
-        if (!k) throw new Error(`Mitglied ${m.kontoId} ohne Konto`);
-        return oeffentlichAus(k);
-      })();
+        const p = k && ablage.freigegeben[k.sub];
+        if (p && gleicherPin(p, oeffentlichAus(k))) o = oeffentlichAus(k);
+      }
+      if (!o) {
+        log.warn(`Tresor-Dienst: Mitglied ${m.kontoId} in «${t.adGruppe}» nicht aus der Freigabeliste – kein neuer Zugang`);
+        ausgelassen.push(m.kontoId);
+        continue;
+      }
       const z = K.zugangErstellen({ tresorId: t.id, version: neuV, schluessel: neu, fuer: o, von: konto });
       zugaenge.push({ kontoId: z.kontoId, versiegelt: b64(z.versiegelt), signatur: b64(z.signatur) });
     }
@@ -178,10 +229,13 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console })
       basisVersion: alt.version,
       name: b64(K.tresornameVerschluesseln(neu, t.id, neuV, t.adGruppe)),
       zugaenge,
+      ausgelassen,
       eintraege: umgeschluesselt,
     });
     log.log(`Tresor-Dienst: Schlüssel von «${t.adGruppe}» gewechselt (Version ${neuV}, ${r.zuAendern.length} Passwörter zu ändern)`);
-    return { version: neuV, schluessel: neu };
+    // Die Ausgelassenen warten jetzt (für den Rest dieses Laufs).
+    for (const m of t.mitglieder) if (ausgelassen.includes(m.kontoId)) m.status = 'ausstehend';
+    return { version: neuV, schluessel: neu, ausgelassen };
   }
 
   /** Einen verwalteten Tresor abgleichen. */
@@ -222,23 +276,27 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console })
         continue;
       }
       const p = ablage.freigegeben[k.sub];
-      let grund = 'ad_gruppe';
-      if (p && !gleicherPin(p, o)) {
-        // Diese Person hatte schon Zugang mit einem anderen Schlüssel: nur mit Bestätigung eines Admins.
-        const b = ctx.bestaetigungen.find((x) => x.kontoId === k.id);
-        const warum = bestaetigungGueltig(b, o, k, ctx);
-        if (warum) {
-          // Noch keine Anfrage, abgelehnt (widerrufen) oder ungültig bestätigt: (neu) anfragen.
-          if (!b || b.widerrufen || warum !== 'keine') {
-            await api.post('/dienst/bestaetigungen', { kontoId: k.id, grund: 'schluessel_geaendert', erneut: Boolean(b) });
-          }
-          if (!m) await api.post(`/dienst/tresore/${t.id}/mitglieder`, { kontoId: k.id, grund: 'schluessel_geaendert' });
-          if (b && warum !== 'keine') log.warn(`Tresor-Dienst: Bestätigung für ${k.name} (${k.id}) nicht gültig: ${warum}`);
-          e.wartet.push(k.name);
-          continue;
-        }
-        grund = 'bestaetigt';
+      const nein = zugangErlaubt(k, o, ctx);
+      if (nein?.warum === 'andere_person') {
+        log.error(`Tresor-Dienst: Konto ${k.id} gehörte einer anderen Person – nicht freigegeben`);
+        e.wartet.push(k.name);
+        continue;
       }
+      if (nein) {
+        // Noch keine Anfrage, abgelehnt (widerrufen) oder ungültig bestätigt: (neu) anfragen.
+        const { b, warum, grund } = nein;
+        if (!b || b.widerrufen || warum !== 'keine') {
+          await api.post('/dienst/bestaetigungen', { kontoId: k.id, grund, erneut: Boolean(b) });
+          // Für die übrigen Tresore dieses Laufs: angefragt, offen.
+          const neu = { kontoId: k.id, grund, angefragt: new Date().toISOString() };
+          ctx.bestaetigungen = [...ctx.bestaetigungen.filter((x) => x.kontoId !== k.id), neu];
+        }
+        if (!m) await api.post(`/dienst/tresore/${t.id}/mitglieder`, { kontoId: k.id, grund });
+        if (b && warum !== 'keine') log.warn(`Tresor-Dienst: Bestätigung für ${k.name} (${k.id}) nicht gültig: ${warum}`);
+        e.wartet.push(k.name);
+        continue;
+      }
+      const grund = p && gleicherPin(p, o) ? 'ad_gruppe' : 'bestaetigt';
       const z = K.zugangErstellen({ tresorId: t.id, version: s.version, schluessel: s.schluessel, fuer: o, von: konto });
       await api.post(`/dienst/tresore/${t.id}/mitglieder`, {
         kontoId: k.id, grund, zugang: { versiegelt: b64(z.versiegelt), signatur: b64(z.signatur) },
@@ -287,6 +345,11 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console })
       // Fehlt mehr als die Hälfte der Konten in authentik (falscher sub-Modus?), niemanden entfernen.
       vertrauen: !(stand.konten.length >= 3 && fehlen * 2 > stand.konten.length),
     };
+    // Der Admin, der diesen Dienst bestätigt hat: Signatur über meine Schlüssel selbst prüfen.
+    const ichAdmin = stand.konten.find((k) => k.id === stand.ich.vonKonto);
+    if (ichAdmin && stand.ich.bestaetigungSignatur && K.bestaetigungPruefen(oeffentlichAus(ichAdmin), ich, B(stand.ich.bestaetigungSignatur), K.ZWECK_DIENST)) {
+      ctx.dienstAdmin = ichAdmin.id;
+    }
     if (!ctx.vertrauen) log.error(`Tresor-Dienst: ${fehlen} von ${stand.konten.length} Konten fehlen in authentik – nichts entfernt`);
     await ablageLaden();
 

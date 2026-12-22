@@ -61,7 +61,7 @@ class PasswortAutofillService : AutofillService() {
         if (paket == packageName) return null
         val formular = Felderkennung.erkennen(ViewKnoten.wurzeln(struktur))
         if (formular.leer) return null
-        val herkunft = Herkunftspruefung.pruefen(paket, formular.webDomain, Zertifikate.sha256(this, paket), packageName)
+        val herkunft = Herkunftspruefung.pruefen(paket, formular.webDomain, Zertifikate.sha256(this, paket), packageName, formular.webScheme)
         if (herkunft is Herkunft.Abgelehnt) return null
 
         val benutzerIds = formular.benutzer.mapNotNull { it.id }
@@ -75,7 +75,7 @@ class PasswortAutofillService : AutofillService() {
         val pi = PendingIntent.getActivity(this, nummer.getAndIncrement(), intent, flags)
 
         val untertitel = when (herkunft) {
-            is Herkunft.Web -> herkunft.domain
+            is Herkunft.Web -> if (herkunft.sicher) herkunft.domain else "${herkunft.domain} (ohne https)"
             is Herkunft.App -> Zertifikate.appName(this, herkunft.paket)
             else -> ""
         }
@@ -109,11 +109,11 @@ class PasswortAutofillService : AutofillService() {
 
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
         try {
-            val formulare = request.fillContexts.map { Felderkennung.erkennen(ViewKnoten.wurzeln(it.structure)) }
+            val formulare = request.fillContexts.map { Felderkennung.erkennen(ViewKnoten.wurzeln(it.structure), nurSichtbare = false) }
             val werte = Speicherwerte.aus(formulare)
             val paket = request.fillContexts.lastOrNull()?.structure?.activityComponent?.packageName
             if (werte == null || paket == null) return callback.onSuccess()
-            val herkunft = Herkunftspruefung.pruefen(paket, werte.webDomain, Zertifikate.sha256(this, paket), packageName)
+            val herkunft = Herkunftspruefung.pruefen(paket, werte.webDomain, Zertifikate.sha256(this, paket), packageName, werte.webScheme)
             if (herkunft is Herkunft.Abgelehnt) return callback.onSuccess()
             val schluessel = Zwischenspeicher.ablegen(Zwischenspeicher.Anfrage(herkunft, speichern = werte))
             val intent = Intent(this, AutofillActivity::class.java)
