@@ -63,7 +63,7 @@ Desktop-App (Linux, Windows, macOS; Flutter, dieselbe Krypto-Schicht)
 
 **Warum Node.js für den Server?** Das bestehende Rosenweg-Backend (`website/api`) ist Node.js mit Express und `pg`; Betrieb, Backup und Know-how sind dafür schon da. Der Server rechnet keine Krypto (nur Plausibilitätsprüfung von Ed25519-Signaturen mit `node:crypto`), darum braucht es hier keine Dart- oder Go-Laufzeit.
 
-## Stand: Etappe 3d «Signale»
+## Stand: Etappe 3e «Geteilte Telefone»
 
 | Teil | Stand |
 |---|---|
@@ -82,8 +82,9 @@ Desktop-App (Linux, Windows, macOS; Flutter, dieselbe Krypto-Schicht)
 | Desktop-App für Linux, Windows und macOS: Anmeldung über den Systembrowser (Loopback), Geräteschlüssel im Schlüsselbund, Schnellsuche per Tastenkürzel, Stationen mit Kerberos-Anmeldung und mitreisender Hülle, Paket für die Stationen, Updater | fertig (Etappe 3c, App 0.3.0), **braucht eine zusätzliche Redirect-URI in authentik** (`betrieb/AUSROLLEN.md` Abschnitt 13) |
 
 | Signale: Änderungen sofort an alle Geräte (Strom für Web und Desktop, FCM und ohne FCM automatisch MQTT für Android), Freigaben ohne Abfrage alle 10 s | fertig (Etappe 3d, App 0.4.0), **noch nicht ausgerollt** (Migration 005, `betrieb/AUSROLLEN.md` Abschnitt 14) |
+| Geteilte Rosenweg-Telefone: Anmeldung über Rosenweg Gerät (Token der Anlage), Entsperren mit der persönlichen PIN (Argon2id + Serverhälfte + Keystore), 5 Versuche mit Zähler beim Server, Personenwechsel sperrt sofort | fertig (Etappe 3e, App 0.5.0), **noch nicht ausgerollt**; braucht Rosenweg Gerät 1.4-rosenweg.105 und die PBX-API mit `passwort-token` (Migration 006, `betrieb/AUSROLLEN.md` Abschnitt 15) |
 
-Noch nicht: geteilte Telefone (3e), Play Store; TOTP, Anhänge, Passkeys speichern, Passwort-Gesundheit (Etappe 4). Das Datenmodell ist dafür vorbereitet (`geraet.art = 'geteilt'`, `anhang`).
+Noch nicht: Play Store; TOTP, Anhänge, Passkeys speichern, Passwort-Gesundheit (Etappe 4). Das Datenmodell ist dafür vorbereitet (`geraet.art = 'geteilt'`, `anhang`).
 
 ## Gruppentresore
 
@@ -238,7 +239,20 @@ Dazu `konto` (Empfänger; die App verwirft fremde) und `version` (Millisekunden,
 - **Web und Desktop:** Server-Sent Events, `GET /api/v1/signale?karte=…`. `EventSource` kann keinen `Authorization`-Header; darum holt die App mit dem Token zuerst eine **Karte** (`POST /signale/karte`, 60 s, einmal gültig, beim Server nur als SHA-256). Ping alle 25 s, ein Strom lebt höchstens 30 min, höchstens 10 je Konto (der älteste fliegt) und 1000 insgesamt. Bricht er ab, verbindet die App neu (1 s bis 60 s) und gleicht danach einmal alles ab. Läuft der Strom, fragt die App Freigaben nur noch alle 5 min ab (sonst alle 10 s wie bisher); ein älterer Server ohne Signale (404) wird erst nach 10 min wieder gefragt.
 - **Android:** solange die App offen ist derselbe Strom. Im Hintergrund nach der Rosenweg-Regel «FCM, ohne FCM automatisch MQTT» (rosenweg-basis `docs/push.md`): FCM-Token (`firebase_messaging`, gemeinsames Firebase-Projekt `rosenweg-4303`) und MQTT-Thema `zustellung/<uid>/ch.rosenweg4303.passwort` (Zugang von der Website, `POST /api/me/zustellung`, über die Rosenweg-Anmeldung des Handys) kommen an den Geräteeintrag (`PUT /geraete/:id/zustellung`); der Server sendet immer über beide, das Modul `zustellung` von commons-rosenweg hält die eigene Verbindung nur, wenn FCM nicht geht. Im Hintergrund zeigt die App nur «Neues Gerät wartet auf Freigabe» und «Schlüssel wartet auf Bestätigung»; Tresor-Signale holt sie beim Öffnen ohnehin nach.
 
-Push gibt es nur für Handys mit Geräteschlüssel (Art `app`), nicht auf geteilten Telefonen (kommt mit 3e). Beim Abmelden löscht die App Token und Thema beim Server (Fehler, z. B. ohne Netz, zählen nicht).
+Push gibt es nur für Handys mit Geräteschlüssel (Art `app`), nicht auf geteilten Telefonen (das Telefon gehört nicht der Person; offen bekommt die App dort den Strom).
+
+## Geteilte Telefone (Etappe 3e)
+
+Auf den geteilten Rosenweg-Telefonen (Rosenweg Gerät installiert, erkannt wie in rosenweg_basis: `RosenwegPlattform.geraetDa`) meldet sich die Person **nur in Rosenweg Gerät** an (Karte, QR-Code oder Rosenweg-Konto). Rosenweg Passwort hat dort keinen eigenen Login und kein authentik-Token:
+
+- **Anmeldung:** Die App holt bei Rosenweg Gerät (`AnlageProvider`, `call("passwort_token")`, nur für `ch.rosenweg4303.passwort` mit derselben Signatur) ein kurzes **Token der Anlage**: HS256 mit `PASSWORT_ANLAGE_SECRET`, `iss rosenweg-anlage`, `aud rosenweg-passwort`, E-Mail, Name, Nebenstelle, `sitzung`, 300 s. Ausgestellt von der PBX-API (`POST /api/telefon/passwort-token`, CT 220) für die gerade angemeldete Person. Der Server ordnet die E-Mail über den AD-Abgleich (authentik-API) genau einer aktiven Person zu; sonst 401.
+- **Entsperren:** mit der **persönlichen PIN aus Rosenweg Gerät** (nicht mit einer Handy-PIN). Die Hülle ist dreifach: PIN (Argon2id) → Nachweis für den Server und PIN-Teil; Serverhälfte (gibt der Server nur gegen den Nachweis heraus); Keystore-Schlüssel des Telefons (AES-256-GCM, wenn möglich StrongBox). Format und Testvektor: [docs/krypto.md](docs/krypto.md#geteilte-telefone-etappe-3e).
+- **Fehlversuche:** Der **Server** zählt: nach 5 falschen PINs (`PIN_VERSUCHE`) ist die PIN gesperrt, bis die Person sich einmal frisch bei authentik anmeldet («Mit Rosenweg-Konto freigeben», Custom Tab; die Tokens vergisst die App gleich wieder). Warum der Server zählt: [docs/sicherheit.md](docs/sicherheit.md#geteilte-telefone-etappe-3e).
+- **Erstes Mal** je Person und Telefon: Wiederherstellungscode oder Freigabe von einem anderen Gerät; danach fragt die App «Mit deiner PIN entsperren?». Ohne PIN in Rosenweg Gerät bleibt es bei Code und Freigabe, mit dem Hinweis «PIN in Rosenweg Gerät festlegen».
+- **PIN in Rosenweg Gerät geändert:** Hier gilt die alte PIN weiter. Die neue übernimmt man in den Einstellungen («Neue PIN aus Rosenweg Gerät übernehmen»), nach einer frischen authentik-Anmeldung.
+- **Abmelden in Rosenweg Gerät** (oder eine andere Person meldet sich an): Rosenweg Gerät blendet die App aus (der Prozess endet, die Schlüssel sind aus dem Speicher). Läuft sie noch, sperrt sie beim Broadcast `ch.rosenweg4303.ABGEMELDET`/`ANGEMELDET` bzw. bei einer neuen `sitzung` sofort und lädt neu. Jede Person sieht nur ihre Tresore; Ausfüllen in anderen Apps gilt nur für die angemeldete Person und fragt deren PIN.
+- **Was das Token der Anlage nicht darf:** nie Admin; kein Konto-Zurücksetzen, kein Entsperren mit dem Konto (`/geraete/:id/entsperren`), keine Bestätigungen, kein Tresor-Dienst, kein Abgleich (403 `nicht_am_geteilten_telefon`); Geräte anmelden nur Art `geteilt`, entfernen nur Art `geteilt`; kein Push.
+- **Katalog:** Rosenweg Passwort muss auf /smartphones mit `persoenlich: false` stehen. Sonst löscht Rosenweg Gerät beim Abmelden die App-Daten (`clearApplicationUserData`) und damit die Keystore-Schlüssel aller Personen; die PIN wäre jedes Mal weg. Beim Abmelden löscht die App Token und Thema beim Server (Fehler, z. B. ohne Netz, zählen nicht).
 
 ## Krypto in Kürze
 
@@ -250,13 +264,14 @@ Ausführlich: [docs/krypto.md](docs/krypto.md).
 | Wiederherstellungscode (128 Bit, 28 Zeichen Crockford-Base32 mit 2 Prüfzeichen) | Zufall, ausgedruckt | Argon2id → Schlüssel → Kopie des Kontogeheimnisses |
 | Passkey (WebAuthn PRF) | Authenticator | `crypto_kdf` → Geräteschlüssel → Kopie des Kontogeheimnisses |
 | Konto-Hülle | Serverhälfte (32 Byte, beim Server) + nicht exportierbarer AES-GCM-Schlüssel (Browser) | doppelt eingepackte Kopie des Kontogeheimnisses; Serverhälfte nur bei frischer authentik-Anmeldung |
+| PIN-Hülle (geteiltes Telefon) | PIN (Argon2id) + Serverhälfte (gegen PIN-Nachweis, 5 Versuche) + Keystore-Schlüssel des Telefons | dreifach eingepackte Kopie des Kontogeheimnisses je Person und Telefon |
 | Freigabe | kurzlebiges X25519-Paar des neuen Geräts | `crypto_box_seal` des Kontogeheimnisses nach Vergleich des Prüfcodes |
 | Tresorschlüssel (256 Bit) | Zufall je Tresor | pro Mitglied `crypto_box_seal` + Ed25519-Signatur des Ausstellers |
 | Eintrag | Tresorschlüssel | XChaCha20-Poly1305, AAD = Tresor-ID, Eintrags-ID, Schlüsselversion; auf 256 Byte aufgefüllt |
 
 ## API
 
-Alle Pfade unter `/api/v1`, JSON, Bytes als Base64. Ausser `gesundheit` und `konfiguration` braucht alles ein authentik-Access-Token (`Authorization: Bearer`), geprüft per JWKS (Aussteller, Client-ID, Ablauf).
+Alle Pfade unter `/api/v1`, JSON, Bytes als Base64. Ausser `gesundheit` und `konfiguration` braucht alles ein authentik-Access-Token (`Authorization: Bearer`), geprüft per JWKS (Aussteller, Client-ID, Ablauf). Auf geteilten Telefonen stattdessen das Token der Anlage (`aud rosenweg-passwort`, siehe [Geteilte Telefone](#geteilte-telefone-etappe-3e)), mit Einschränkungen.
 
 | Methode | Pfad | Zweck |
 |---|---|---|
@@ -265,8 +280,10 @@ Alle Pfade unter `/api/v1`, JSON, Bytes als Base64. Ausser `gesundheit` und `kon
 | POST | `/konto` | Einrichtung: Konto + persönlicher Tresor (+ Gerät) in einem Schritt |
 | PUT | `/konto/wiederherstellung` | neuer Code (mit Kontosignatur) |
 | GET | `/konten/:id/schluessel` | öffentliche Schlüssel eines Kontos |
-| GET/POST/DELETE | `/geraete`, `/geraete/:id` | Geräte und Passkeys (Anmelden nur mit Kontosignatur); Art `konto` zusätzlich mit `serverHaelfte` (nie in Listen) |
+| GET/POST/DELETE | `/geraete`, `/geraete/:id` | Geräte und Passkeys (Anmelden nur mit Kontosignatur); Art `konto` und `geteilt` zusätzlich mit `serverHaelfte` (nie in Listen); `geteilt` nur mit dem Token der Anlage, mit `pin` (Salz, Argon2-Parameter, Nachweis); ersetzt eine PIN desselben Telefons nur mit `idToken` + `zufall` einer frischen Anmeldung (Zweck `ersetzen`), sonst 409 `schon_eingerichtet` |
 | POST | `/geraete/:id/entsperren` | Serverhälfte der Konto-Hülle: `idToken` einer frischen Anmeldung (`auth_time` ≤ `KONTO_FRISCH_S`, `nonce` = Gerät + `zufall`) ; jede nonce nur einmal → 403 `frische_anmeldung` (Grund `nicht_frisch`, `schon_verwendet` …) |
+| POST | `/geraete/:id/pin` | geteiltes Telefon (nur Token der Anlage, nur das Gerät dieses Telefons): `nachweis` → `serverHaelfte`; falsch → 403 `pin_falsch` mit `rest`; nach `PIN_VERSUCHE` (5) → 423 `pin_gesperrt` |
+| POST | `/geraete/:id/pin/freigeben` | gesperrte PIN wieder freigeben: `idToken` einer frischen Anmeldung derselben Person (`nonce` = Zweck `freigeben` + Gerät + `zufall`, einmal) |
 | POST / GET | `/freigaben`, `/freigaben/:id` | Freigabe neuer Geräte: Anfrage mit Kommitment (höchstens 5 offen → 429) / offene Anfragen bzw. Stand einer Anfrage |
 | POST | `/freigaben/:id/zufall`, `…/schluessel`, `…/freigeben` | Zufall des offenen Geräts (einmal), öffentlicher Schlüssel des neuen Geräts (erst danach), versiegeltes Kontogeheimnis → 409 bei falscher Reihenfolge |
 | DELETE | `/freigaben/:id` | ablehnen, abbrechen oder nach dem Abholen löschen |
@@ -302,12 +319,12 @@ Alle Pfade unter `/api/v1`, JSON, Bytes als Base64. Ausser `gesundheit` und `kon
 
 ## Datenbank
 
-`server/migrationen/001_kern.sql`, `002_gruppen.sql`, `003_tresor_dienst.sql`, `004_konto_entsperren.sql` und `005_signale.sql` (Trigger für die Signale), angewendet beim Start (`schema_version`, nur vorwärts).
+`server/migrationen/001_kern.sql`, `002_gruppen.sql`, `003_tresor_dienst.sql`, `004_konto_entsperren.sql`, `005_signale.sql` (Trigger für die Signale) und `006_geteilt.sql` (PIN geteilter Telefone), angewendet beim Start (`schema_version`, nur vorwärts).
 
 | Tabelle | Inhalt | Klartext für den Server |
 |---|---|---|
 | `konto` | authentik-`sub`, Admin (aus dem letzten `/ich`, nur für die Signale), öffentliche Schlüssel + Selbstsignatur, Wiederherstellungs-Umschlag mit Salz und Argon2-Parametern, Ablage (bekannte Schlüssel, verschlüsselt) mit Version | ID, Name, öffentliche Schlüssel |
-| `geraet` | Art (app/passkey/geteilt/konto), Umschlag des Kontogeheimnisses, Credential-ID, Serverhälfte (nur `konto`), Freigabe durch, FCM-Token und MQTT-Thema (nur `app`, Android), zuletzt gesehen | ja (ohne Umschlag; die Serverhälfte allein öffnet nichts) |
+| `geraet` | Art (app/passkey/geteilt/konto), Umschlag des Kontogeheimnisses, Credential-ID, Serverhälfte (`konto`, `geteilt`), Telefon (Nebenstelle) und PIN-Angaben (Salz, Argon2, SHA-256 des Nachweises, Fehlversuche, gesperrt seit; nur `geteilt`), Freigabe durch, FCM-Token und MQTT-Thema (nur `app`, Android), zuletzt gesehen | ja (ohne Umschlag; die Serverhälfte allein öffnet nichts) |
 | `tresor` | Name (verschlüsselt), Art (persönlich/AD/eigen), AD-Gruppe, Schlüsselversion | Art, AD-Gruppe |
 | `mitglied` | Rolle, Status (aktiv/ausstehend), Quelle (besitzer/ad/manuell), versiegelter Tresorschlüssel + Signatur + Aussteller | Rolle, Status, Quelle |
 | `tresor_entfernt` | entfernte Mitglieder bis zum Schlüsselwechsel (Grund, Zeit, Schlüsselversion) | ja |

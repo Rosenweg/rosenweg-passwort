@@ -8,6 +8,7 @@ import '../dienste/geraet_kanal.dart';
 import '../dienste/passkey.dart';
 import '../dienste/schnellsuche.dart';
 import '../dienste/tresor_dienst.dart';
+import 'pin_dialog.dart';
 import '../werkzeuge.dart';
 import 'code_pdf.dart';
 import 'gruppen_dialoge.dart';
@@ -80,6 +81,7 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
                 leading: Icon(switch (g['art']) {
                   'passkey' => Icons.fingerprint,
                   'konto' => Icons.computer,
+                  'geteilt' => Icons.pin_outlined,
                   _ when g['id'] == d.diesesGeraet && d.worte.computer => Icons.computer,
                   _ => Icons.smartphone,
                 }),
@@ -91,17 +93,21 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
                   switch (g['art']) {
                     'passkey' => 'Passkey',
                     'konto' => 'Rosenweg-Konto',
+                    'geteilt' => 'Geteiltes Telefon (PIN)${(g['pin'] as Map?)?['gesperrt'] == true ? ', gesperrt' : ''}',
                     _ => 'App (Gerätesperre)',
                   },
                   'zuletzt benutzt ${datumZeit(DateTime.parse(g['zuletztGesehen'] as String).toLocal())}',
                 ].join(' · ')),
-                trailing: IconButton(
+                // Am geteilten Telefon lassen sich nur PINs geteilter Telefone entfernen (Server prüft es auch).
+                trailing: d.geteiltesTelefon && g['art'] != 'geteilt' ? null : IconButton(
                   tooltip: 'Entfernen',
                   icon: const Icon(Icons.delete_outline),
                   onPressed: () async {
                     final text = switch (g['art']) {
                       'konto' => 'Auf diesem Gerät lässt sich der Tresor danach nicht mehr mit dem Rosenweg-Konto entsperren '
                           '(der Server löscht seine Hälfte des Schlüssels).',
+                      'geteilt' => 'Auf diesem geteilten Telefon lässt sich der Tresor danach nicht mehr mit deiner PIN '
+                          'entsperren (der Server löscht seine Hälfte des Schlüssels).',
                       'app' => 'Dieses Gerät lässt sich danach nicht mehr mit seiner Gerätesperre entsperren (der Server '
                           'löscht den Umschlag, den nur der Schlüssel des Geräts öffnet).',
                       _ => 'Mit diesem Passkey bzw. Gerät lässt sich der Tresor danach nicht mehr öffnen.',
@@ -116,6 +122,25 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
                     }
                   },
                 ),
+              ),
+            if (d.geteiltesTelefon && d.pinVorhanden)
+              EinstellungsLink(
+                key: const Key('pin-einrichten-einstellungen'),
+                titel: d.pinEntsperrenMoeglich ? 'Neue PIN aus Rosenweg Gerät übernehmen' : 'Mit PIN entsperren (einrichten)',
+                symbol: Icons.pin_outlined,
+                onTap: () async {
+                  if (await pinEinrichtenDialog(context, d, ersetzen: d.pinEntsperrenMoeglich) && context.mounted) {
+                    zeigeMeldung(context, 'Deine PIN gilt jetzt auf diesem Telefon.');
+                  }
+                },
+              ),
+            if (d.geteiltesTelefon && !d.pinVorhanden)
+              const ListTile(
+                key: Key('pin-fehlt'),
+                leading: Icon(Icons.pin_outlined),
+                title: Text('PIN in Rosenweg Gerät festlegen'),
+                subtitle: Text('Mit einer persönlichen PIN in Rosenweg Gerät entsperrst du den Tresor auf geteilten Telefonen '
+                    'mit ihr statt mit dem Wiederherstellungscode.'),
               ),
             if (d.appSchluessel != null && !d.appSperreVorhanden)
               ListTile(
@@ -185,7 +210,8 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
             symbol: Icons.password,
             erklaerung: 'Rosenweg Passwort schlägt in Apps und Browsern (Chrome, Firefox, Samsung Internet …) passende '
                 'Logins vor und bietet nach dem Anmelden an, neue zu speichern. Vorgeschlagen wird nur, was zur Adresse '
-                'bzw. App passt. Entsperrt wird mit der Bildschirmsperre. In Chrome zusätzlich: Einstellungen → '
+                'bzw. App passt. Entsperrt wird ${d.geteiltesTelefon ? 'mit deiner PIN; vorgeschlagen wird nur aus deinen Tresoren, '
+                    'solange du in Rosenweg Gerät angemeldet bist' : 'mit der Bildschirmsperre'}. In Chrome zusätzlich: Einstellungen → '
                 'Autofill-Dienste → «Autofill mit einem anderen Dienst».',
             zeilen: [AutofillEinstellung(kanal: k, appEntsperren: d.diesesGeraet != null)],
           ),

@@ -9,6 +9,7 @@ import '../dienste/tresor_dienst.dart';
 import '../werkzeuge.dart';
 import 'eintrag_seite.dart';
 import 'einstellungen.dart';
+import 'pin_dialog.dart';
 import 'freigabe_dialog.dart';
 import 'gruppen_dialoge.dart';
 import 'dienst_seite.dart';
@@ -199,6 +200,37 @@ class _TresorSeiteState extends State<TresorSeite> {
             child: const Text('Prüfen'),
           ),
         )),
+      if (d.pinFrage)
+        abstand(WarnKarte(
+          art: HinweisArt.info,
+          symbol: Icons.pin_outlined,
+          titel: 'Mit deiner PIN entsperren?',
+          text: 'Auf diesem geteilten Telefon entsperrst du künftig mit deiner persönlichen PIN aus Rosenweg Gerät – '
+              'ohne Wiederherstellungscode. Die PIN gilt nur zusammen mit diesem Telefon.',
+          aktion: Wrap(spacing: 8, children: [
+            TextButton(
+              key: const Key('pin-spaeter'),
+              style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer),
+              onPressed: d.pinSpaeter,
+              child: const Text('Später'),
+            ),
+            FilledButton(
+              key: const Key('pin-einrichten'),
+              onPressed: () => pinEinrichtenDialog(context, d),
+              child: const Text('PIN einrichten'),
+            ),
+          ]),
+        )),
+      if (d.pinHinweis)
+        abstand(WarnKarte(
+          art: HinweisArt.info,
+          symbol: Icons.pin_outlined,
+          titel: 'PIN in Rosenweg Gerät festlegen',
+          text: 'Ohne persönliche PIN in Rosenweg Gerät entsperrst du hier immer mit dem Wiederherstellungscode oder der '
+              'Freigabe von einem anderen Gerät. Mit PIN geht es schneller: In Rosenweg Gerät eine PIN festlegen, dann '
+              'hier wieder entsperren.',
+          aktion: TextButton(key: const Key('pin-hinweis-ok'), onPressed: d.pinSpaeter, child: const Text('OK')),
+        )),
       if (d.geraetFrage)
         abstand(WarnKarte(
           art: HinweisArt.info,
@@ -348,7 +380,8 @@ class _TresorSeiteState extends State<TresorSeite> {
                 ),
               const PopupMenuItem(value: 'einstellungen', child: Text('Einstellungen')),
               const PopupMenuItem(value: 'ueber', child: Text('Über Rosenweg Passwort')),
-              const PopupMenuItem(value: 'abmelden', child: Text('Abmelden')),
+              // Geteiltes Telefon: abmelden in Rosenweg Gerät (sperrt hier sofort).
+              if (!d.geteiltesTelefon) const PopupMenuItem(value: 'abmelden', child: Text('Abmelden')),
             ],
           ),
         ],

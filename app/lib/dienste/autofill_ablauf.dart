@@ -146,6 +146,11 @@ class AutofillAblauf extends ChangeNotifier {
           return _setze(AutofillPhase.fehler, m: dienst.fehler);
         default:
       }
+      if (dienst.geteiltesTelefon) {
+        // Geteiltes Telefon: Entsperren mit der PIN der angemeldeten Person (Eingabe auf der Seite).
+        if (!dienst.pinEntsperrenMoeglich) return _setze(AutofillPhase.ohneGeraet, m: dienst.kontoMeldung);
+        return _setze(AutofillPhase.entsperren, m: dienst.pinGesperrt ? TresorDienst.fehlerText(PinGesperrt()) : null);
+      }
       if (!dienst.appEntsperrenMoeglich) return _setze(AutofillPhase.ohneGeraet, m: dienst.kontoMeldung);
       await entsperren();
     } catch (e) {
@@ -153,11 +158,18 @@ class AutofillAblauf extends ChangeNotifier {
     }
   }
 
-  /// Bildschirmsperre abfragen, dann passende Einträge suchen.
-  Future<void> entsperren() async {
+  /// Geteiltes Telefon: mit der PIN entsperren statt mit der Bildschirmsperre.
+  bool get mitPin => dienst.geteiltesTelefon;
+
+  /// Bildschirmsperre abfragen (geteiltes Telefon: [pin] prüfen), dann passende Einträge suchen.
+  Future<void> entsperren({String? pin}) async {
     _setze(AutofillPhase.entsperren);
     try {
-      await dienst.mitAppEntsperren();
+      if (mitPin) {
+        await dienst.mitPinEntsperren(pin ?? '');
+      } else {
+        await dienst.mitAppEntsperren();
+      }
     } on AppSchluesselAbgebrochen {
       return _setze(AutofillPhase.entsperren, m: 'Abgebrochen.');
     } catch (e) {

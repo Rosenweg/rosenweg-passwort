@@ -641,6 +641,66 @@ Prüfen:
 5. Datenbank: `SELECT art, fcm_token IS NOT NULL, zustell_thema FROM geraet;`
    → beim Android-Gerät Token und/oder Thema.
 
+## 15. Geteilte Telefone (Etappe 3e, App 0.5.0)
+
+Auf den geteilten Rosenweg-Telefonen meldet sich die Person nur in Rosenweg
+Gerät an; die App holt dort ein Token der Anlage und entsperrt mit der
+persönlichen PIN (README «Geteilte Telefone», `docs/sicherheit.md`). Ohne die
+Schritte unten läuft alles wie bisher; auf einem geteilten Telefon zeigt die
+App dann «Der Passwortmanager ist auf geteilten Telefonen noch nicht
+eingerichtet». Beim Start loggt der Server `Geteilte Telefone: an|aus`.
+
+**Nichts davon ist angelegt** – alles hier ist von Hand einzurichten.
+Reihenfolge:
+
+1. **Geheimnis erzeugen** (einmal): `openssl rand -base64 48`. Ablegen bei
+   den übrigen Geheimnissen (CT 128). Es ist ein **eigenes** Geheimnis, nicht
+   `PORTAL_ANLAGE_SECRET`.
+2. **Passwort-Server (CT 152):** in `/opt/rosenweg-passwort/.env`
+   `PASSWORT_ANLAGE_SECRET=<Wert>` (optional `PIN_VERSUCHE`, Standard 5).
+   `AUTHENTIK_API_URL` und `AUTHENTIK_API_TOKEN` müssen gesetzt sein (seit
+   Abschnitt 8): Der Server ordnet die E-Mail im Token über den AD-Abgleich
+   genau einer aktiven authentik-Person zu. Ohne API-Token gibt es 401
+   `anlage_ohne_authentik`. **Migration 006** (`006_geteilt.sql`: Spalten
+   `geraet.pin_*`, Art `geteilt` mit Serverhälfte, eindeutig je Person und
+   Telefon) läuft beim Start; vorher einen Dump ziehen. Dann Update wie unten.
+3. **PBX-API (CT 220):** Website-PR *Rosenweg/Website#464* mergen und
+   ausrollen (`POST /api/telefon/passwort-token`), in der Umgebung der PBX-API
+   `PASSWORT_ANLAGE_SECRET=<derselbe Wert>`. Ohne den Wert antwortet sie 503.
+   Prüfen: `journalctl` der PBX-API beim ersten Aufruf; ein Token lässt sich
+   am Passwort-Server mit `GET /api/v1/ich` prüfen.
+4. **Rosenweg Gerät 1.4-rosenweg.105** (android-sip-rosenweg#55): neue
+   Provider-Methode `passwort_token` (nur für `ch.rosenweg4303.passwort` mit
+   derselben Signatur). Ältere Fassungen antworten leer; die App meldet dann
+   «Rosenweg Gerät ist zu alt». Die Debug-App
+   (`ch.rosenweg4303.passwort.debug`) bekommt kein Token.
+5. **Katalog (/smartphones):** Eintrag für `ch.rosenweg4303.passwort` mit
+   **`persoenlich: false`** und den Gruppen, die ihn sehen sollen (z. B. alle
+   Bewohnerinnen und Bewohner). Wichtig: mit `persoenlich: true` (Standard)
+   löscht Rosenweg Gerät beim Abmelden die App-Daten und damit die
+   Keystore-Schlüssel – die PIN müsste dann nach jeder Anmeldung neu
+   eingerichtet werden. Ausblenden beim Abmelden geschieht auch so.
+6. **authentik:** nichts Neues. Die frische Anmeldung (PIN freigeben, neue PIN)
+   nutzt die Redirect-URI der App aus Abschnitt 11.
+7. **App 0.5.0** über /apps bzw. den Katalog auf die geteilten Telefone.
+
+Prüfen auf einem geteilten Telefon (Person mit PIN in Rosenweg Gerät):
+
+1. In Rosenweg Gerät anmelden → Rosenweg Passwort öffnen → kein Login, «Tresor
+   gesperrt, angemeldet als … (über Rosenweg Gerät)».
+2. Mit dem Wiederherstellungscode (oder Freigabe) entsperren → «Mit deiner PIN
+   entsperren?» → *PIN einrichten*, PIN zweimal.
+3. Sperren → mit der PIN entsperren. Fünfmal falsch → «Zu viele falsche PINs»
+   → *Mit Rosenweg-Konto freigeben* (authentik im Custom Tab) → PIN geht wieder.
+4. In Rosenweg Gerät abmelden → App verschwindet; zweite Person anmelden → App
+   zeigt nur deren Tresore, die PIN der ersten öffnet nichts.
+5. Ausfüllen in Chrome: fragt die PIN der angemeldeten Person.
+6. Person ohne PIN in Rosenweg Gerät: nur Code/Freigabe, Hinweis «PIN in
+   Rosenweg Gerät festlegen».
+7. Datenbank: `SELECT art, telefon_kennung, pin_fehler, pin_gesperrt FROM geraet WHERE art = 'geteilt';`
+   und `SELECT aktion FROM protokoll ORDER BY zeit DESC LIMIT 10;`
+   (`geteilt_entsperrt`, `pin_falsch`, `pin_gesperrt`, `pin_freigegeben`).
+
 ## Update / Zurückrollen
 
 ```bash

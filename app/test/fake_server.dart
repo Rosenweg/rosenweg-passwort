@@ -4,6 +4,7 @@
 // den benutzten Endpunkten wie server/lib (Rollen, Versionen, Zugänge), prüft
 // aber keine Signaturen – das machen die Server-Tests.
 import 'package:rosenweg_passwort/dienste/api.dart';
+import 'package:rosenweg_passwort/dienste/geteilt.dart';
 import 'package:rosenweg_passwort/dienste/konto.dart';
 import 'package:rosenweg_passwort/dienste/signale.dart';
 
@@ -48,16 +49,21 @@ class FakeServer {
   void hinweisFuer(String kontoId, String tresorId, Map<String, Object?> details) =>
       (hinweise[kontoId] ??= []).add({'id': ++_hinweisId, 'tresorId': tresorId, 'art': 'passwoerter_aendern', 'details': details});
 
-  FakeApi als(String sub) => FakeApi(this, sub);
+  /// Geteilte Telefone: PIN-Versuche bis zur Sperre (wie PIN_VERSUCHE).
+  var pinVersuche = 5;
+
+  /// [telefon]: angemeldet über Rosenweg Gerät am geteilten Telefon (Token der Anlage).
+  FakeApi als(String sub, {String? telefon}) => FakeApi(this, sub, telefon: telefon);
 }
 
 AntwortFehler _fehler(int status, String fehler, [Map<String, dynamic> mehr = const {}]) =>
     AntwortFehler(status, {'fehler': fehler, ...mehr});
 
 class FakeApi implements PasswortApi {
-  FakeApi(this.s, this.sub);
+  FakeApi(this.s, this.sub, {this.telefon});
   final FakeServer s;
   final String sub;
+  final String? telefon;
 
   String get _ich => s.kontoVonSub[sub] ?? (throw _fehler(409, 'kein_konto'));
 
@@ -83,12 +89,70 @@ class FakeApi implements PasswortApi {
 
   @override
   Future<List<Map<String, dynamic>>> geraete() async => [
-    for (final g in s.geraete[_ich] ?? const <Map<String, dynamic>>[]) {...g}..remove('serverHaelfte'),
+    for (final g in s.geraete[_ich] ?? const <Map<String, dynamic>>[])
+      {
+        ...g,
+        if (g['art'] == 'geteilt') ...{
+          'diesesTelefon': telefon != null && g['telefon'] == telefon,
+          'pin': {...g['pin'] as Map<String, dynamic>}..remove('nachweis'),
+        },
+      }..remove('serverHaelfte'),
   ];
+
+  Map<String, dynamic> _amTelefon(String id) {
+    if (telefon == null) throw _fehler(403, 'nur_am_geteilten_telefon');
+    return (s.geraete[_ich] ?? const []).where((g) => g['id'] == id && g['art'] == 'geteilt' && g['telefon'] == telefon).firstOrNull ??
+        (throw _fehler(404, 'unbekannt'));
+  }
+
+  @override
+  Future<Map<String, dynamic>> pinEntsperren(String geraetId, String nachweis) async {
+    final p = _amTelefon(geraetId)['pin'] as Map<String, dynamic>;
+    if (p['gesperrt'] == true) throw _fehler(423, 'pin_gesperrt');
+    if (p['nachweis'] != nachweis) {
+      p['fehler'] = (p['fehler'] as int) + 1;
+      if (p['fehler'] as int >= s.pinVersuche) {
+        p['gesperrt'] = true;
+        throw _fehler(423, 'pin_gesperrt');
+      }
+      throw _fehler(403, 'pin_falsch', {'rest': s.pinVersuche - (p['fehler'] as int)});
+    }
+    p['fehler'] = 0;
+    return {'serverHaelfte': _amTelefon(geraetId)['serverHaelfte']};
+  }
+
+  @override
+  Future<void> pinFreigeben(String geraetId, String idToken, String zufall) async {
+    final g = _amTelefon(geraetId);
+    if (idToken != 'id-token-${geteiltNonce('freigeben', geraetId, zufall)}') throw _fehler(403, 'frische_anmeldung', {'grund': 'nonce'});
+    (g['pin'] as Map<String, dynamic>)
+      ..['fehler'] = 0
+      ..['gesperrt'] = false;
+  }
 
   @override
   Future<void> geraetAnmelden(Map<String, Object?> d) async {
     if (d['art'] == 'konto' && (d['serverHaelfte'] as String?)?.isNotEmpty != true) throw _fehler(400, 'eingabe');
+    if (d['art'] == 'geteilt') {
+      // wie server/lib/geteilt.js: nur am geteilten Telefon, eine PIN je Person und Telefon
+      if (telefon == null) throw _fehler(403, 'nur_am_geteilten_telefon');
+      final l = s.geraete[_ich] ??= [];
+      final alt = l.where((g) => g['art'] == 'geteilt' && g['telefon'] == telefon).toList();
+      if (alt.isNotEmpty) {
+        if (d['idToken'] == null) throw _fehler(409, 'schon_eingerichtet');
+        if (d['idToken'] != 'id-token-${geteiltNonce('ersetzen', d['id'] as String, d['zufall'] as String)}') {
+          throw _fehler(403, 'frische_anmeldung', {'grund': 'nonce'});
+        }
+        l.removeWhere(alt.contains);
+      }
+      final p = d['pin'] as Map<String, Object?>;
+      l.add({
+        'id': d['id'], 'art': 'geteilt', 'name': d['name'], 'umschlag': d['umschlag'], 'serverHaelfte': d['serverHaelfte'],
+        'telefon': telefon, 'zuletztGesehen': DateTime.now().toUtc().toIso8601String(),
+        'pin': {'salz': p['salz'], 'ops': p['ops'], 'mem': p['mem'], 'nachweis': p['nachweis'], 'fehler': 0, 'gesperrt': false},
+      });
+      return;
+    }
     (s.geraete[_ich] ??= []).add({
       'id': d['id'], 'art': d['art'], 'name': d['name'], 'umschlag': d['umschlag'], 'credentialId': d['credentialId'],
       'serverHaelfte': d['serverHaelfte'], 'zuletztGesehen': DateTime.now().toUtc().toIso8601String(),

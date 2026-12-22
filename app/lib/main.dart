@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:passwort_krypto/passwort_krypto.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
 
@@ -16,6 +17,7 @@ import 'dienste/app_schluessel.dart';
 import 'dienste/autofill_ablauf.dart';
 import 'dienste/desktop_umgebung.dart';
 import 'dienste/geraet_kanal.dart';
+import 'dienste/geteilt.dart';
 import 'dienste/passkey.dart';
 import 'dienste/push.dart';
 import 'dienste/signale.dart';
@@ -34,7 +36,17 @@ Future<TresorDienst> _dienstBauen(GeraetKanal? kanal, {bool nurAutofill = false,
   final sodium = await sodiumLaden();
   final krypto = Krypto(sodium);
   final konf = await PasswortApi.konfiguration(basis);
-  final anmeldung = Anmeldung(OidcEinstellungen.fromJson(konf['oidc'] as Map<String, dynamic>), nurGespeichert: nurAutofill);
+  final oidc = OidcEinstellungen.fromJson(konf['oidc'] as Map<String, dynamic>);
+  // Geteiltes Rosenweg-Telefon (Rosenweg Gerät installiert, wie rosenweg_basis es erkennt):
+  // angemeldet über Rosenweg Gerät, entsperrt mit der persönlichen PIN (Etappe 3e).
+  final geteilt = kanal != null && await RosenwegPlattform.geraetDa()
+      ? KanalTelefon(kanal, rufen: (m, {arg}) => RosenwegPlattform.geraetRufen(m, arg: arg), personWechsel: _personWechsel())
+      : null;
+  final Anmeldung anmeldung = geteilt != null
+      // Die frische authentik-Anmeldung (PIN freigeben, neue PIN) läuft über die normale
+      // App-Anmeldung; ihre Tokens vergisst GeteiltAnmeldung gleich wieder.
+      ? GeteiltAnmeldung(geteilt, frisch: Anmeldung(oidc, nurGespeichert: nurAutofill))
+      : Anmeldung(oidc, nurGespeichert: nurAutofill);
   final geraet = desktop == null ? null : await desktop.geraetWaehlen(krypto);
   final api = PasswortApi(basis, token: anmeldung.zugangsToken);
   return TresorDienst(
@@ -42,7 +54,8 @@ Future<TresorDienst> _dienstBauen(GeraetKanal? kanal, {bool nurAutofill = false,
     api: api,
     anmeldung: anmeldung,
     passkeys: Passkeys(),
-    appSchluessel: kanal != null ? KeystoreSchluessel(kanal) : geraet?.app,
+    geteilt: geteilt,
+    appSchluessel: geteilt != null ? null : kanal != null ? KeystoreSchluessel(kanal) : geraet?.app,
     geraeteSchluessel: geraet?.huelle,
     worte: geraet?.worte,
     geraetHinweis: geraet?.hinweis,
@@ -51,9 +64,16 @@ Future<TresorDienst> _dienstBauen(GeraetKanal? kanal, {bool nurAutofill = false,
     nurAutofill: nurAutofill,
     // Signale (Etappe 3d): Strom, solange die App läuft; Android zusätzlich FCM bzw. MQTT.
     signale: nurAutofill ? null : SignalVerbindung(basis: basis, karteHolen: api.signalKarte),
-    push: nurAutofill || kanal == null ? null : AndroidPush(api),
+    // Geteilte Telefone: kein Push (das Telefon gehört nicht der Person).
+    push: nurAutofill || kanal == null || geteilt != null ? null : AndroidPush(api),
   );
 }
+
+/// An- und Abmeldungen in Rosenweg Gerät (Broadcast, rosenweg_basis GeraetPerson).
+Stream<void> _personWechsel() => const EventChannel('ch.rosenweg4303.basis/person')
+    .receiveBroadcastStream()
+    .map<void>((_) {})
+    .handleError((Object _) {}, test: (e) => e is MissingPluginException);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -72,6 +92,11 @@ Future<void> main() async {
     final aktualisierung = desktop == null ? null : (RosenwegAktualisierung(passwortApp)..starten());
     runApp(PasswortApp(dienst: dienst, aktualisierung: aktualisierung));
     if (desktop != null) unawaited(schnellsucheVorbereiten(desktop));
+    if (dienst.geteilt case final t?) {
+      // Abmelden oder Personenwechsel in Rosenweg Gerät: sofort sperren, Schlüssel weg.
+      t.personWechsel.listen((_) => dienst.personGewechselt());
+      if (dienst.anmeldung case final GeteiltAnmeldung g) g.personGewechselt.listen((_) => dienst.personGewechselt());
+    }
     await dienst.starten();
   } catch (e) {
     runApp(MaterialApp(

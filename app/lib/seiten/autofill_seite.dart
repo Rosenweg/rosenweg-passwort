@@ -41,6 +41,7 @@ class AutofillSeite extends StatefulWidget {
 class _AutofillSeiteState extends State<AutofillSeite> {
   AppLifecycleListener? _leben;
   final _titel = TextEditingController();
+  final _pin = TextEditingController();
   String? _tresorId;
   bool _aktualisieren = true;
   bool _arbeitet = false;
@@ -65,6 +66,7 @@ class _AutofillSeiteState extends State<AutofillSeite> {
     a.removeListener(_geaendert);
     _leben?.dispose();
     _titel.dispose();
+    _pin.dispose();
     super.dispose();
   }
 
@@ -117,8 +119,12 @@ class _AutofillSeiteState extends State<AutofillSeite> {
         Icons.phonelink_lock,
         [
           if (a.meldung != null) a.meldung!,
-          'Ausfüllen geht nur, wenn dieses Handy deinen Tresor mit der Bildschirmsperre entsperrt. '
-              'Öffne die App, entsperre und bejahe «Das ist mein persönliches Handy».',
+          if (a.mitPin)
+            'Ausfüllen geht auf diesem geteilten Telefon erst, wenn du hier deine PIN eingerichtet hast. '
+                'Öffne die App, entsperre und richte die PIN aus Rosenweg Gerät ein.'
+          else
+            'Ausfüllen geht nur, wenn dieses Handy deinen Tresor mit der Bildschirmsperre entsperrt. '
+                'Öffne die App, entsperre und bejahe «Das ist mein persönliches Handy».',
         ].join('\n\n'),
       ),
     AutofillPhase.entsperren => _entsperren(),
@@ -135,7 +141,45 @@ class _AutofillSeiteState extends State<AutofillSeite> {
     Center(child: FilledButton(onPressed: a.abbrechen, child: const Text('Schliessen'))),
   ]);
 
-  Widget _entsperren() => ListView(padding: const EdgeInsets.all(24), children: [
+  Future<void> _mitPin() async {
+    final p = _pin.text.trim();
+    _pin.clear();
+    await _los(() => a.entsperren(pin: p));
+  }
+
+  /// Geteiltes Telefon: PIN der angemeldeten Person.
+  Widget _pinEntsperren() => ListView(padding: const EdgeInsets.all(24), children: [
+    const Icon(Icons.pin_outlined, size: 48),
+    const SizedBox(height: 16),
+    Text('Für $_wo', textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleMedium),
+    const SizedBox(height: 8),
+    Text('Angemeldet: ${a.dienst.nutzerName}', textAlign: TextAlign.center),
+    if (a.meldung != null) ...[const SizedBox(height: 16), Hinweis(a.meldung!, art: HinweisArt.warnung)],
+    if (!a.dienst.pinGesperrt) ...[
+      const SizedBox(height: 16),
+      TextField(
+        key: const Key('autofill-pin'),
+        controller: _pin,
+        autofocus: true,
+        obscureText: true,
+        keyboardType: TextInputType.number,
+        maxLength: 12,
+        decoration: const InputDecoration(labelText: 'PIN aus Rosenweg Gerät', counterText: ''),
+        onSubmitted: (_) => _arbeitet ? null : _mitPin(),
+      ),
+      const SizedBox(height: 16),
+      Center(
+        child: FilledButton.icon(
+          key: const Key('autofill-entsperren'),
+          onPressed: _arbeitet ? null : _mitPin,
+          icon: const Icon(Icons.lock_open),
+          label: const Text('Entsperren'),
+        ),
+      ),
+    ],
+  ]);
+
+  Widget _entsperren() => a.mitPin ? _pinEntsperren() : ListView(padding: const EdgeInsets.all(24), children: [
     const Icon(Icons.fingerprint, size: 48),
     const SizedBox(height: 16),
     Text('Für $_wo', textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleMedium),

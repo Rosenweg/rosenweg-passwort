@@ -45,7 +45,7 @@ function klient({ apiUrl, apiToken, holen = fetch, maxSeiten = 50 }) {
 
   /**
    * Aktueller Stand: Gruppen (nach Namen klein geschrieben) und Benutzer mit
-   * uid (= `sub` beim Modus hashed_user_id), aktiv und Gruppennamen.
+   * uid (= `sub` beim Modus hashed_user_id), E-Mail, aktiv und Gruppennamen.
    */
   async function stand() {
     const gruppen = await alle('/core/groups/?include_users=false');
@@ -63,6 +63,8 @@ function klient({ apiUrl, apiToken, holen = fetch, maxSeiten = 50 }) {
             : (b.groups || []).map((pk) => nachPk.get(String(pk))).filter(Boolean);
           return {
             uid: b.uid,
+            // für die Anmeldung über Rosenweg Gerät (geteilte Telefone, lib/anlage.js)
+            email: typeof b.email === 'string' ? b.email.trim().toLowerCase() : '',
             name: String(b.name || b.username || ''),
             aktiv: b.is_active === true,
             gruppen: new Set(namen.map((n) => String(n).toLowerCase())),

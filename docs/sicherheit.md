@@ -57,7 +57,7 @@ zusätzlich an der authentik-Anmeldung, ohne die der Server den Umschlag nicht h
 | Zwischenablage (andere Apps, Tastatur-Verlauf) | kopierte Passwörter | als sensibel markiert (Android 13+ zeigt keine Vorschau), nach 30 s geleert (WorkManager, auch wenn die App inzwischen beendet ist) |
 | Refresh-Token auf dem Handy (flutter_secure_storage, ohne Bildschirmsperre) | nur die authentik-Anmeldung der App bis zum Ablauf (30 Tage) – damit sieht man die Liste der Umschläge, öffnet aber nichts | Geräteschlüssel bzw. Code nötig; Abmelden löscht es |
 | Bildschirmsperre entfernt oder zurückgesetzt | Android löscht den Keystore-Schlüssel | Die App merkt es beim Entsperren, meldet das Gerät beim Server ab und richtet nach Code oder Freigabe ein neues ein |
-| Geteiltes Handy (Familie) | wer die Bildschirmsperre kennt, öffnet den Tresor | Frage «Ist das dein persönliches Handy?» vor dem Anlegen; Nein = kein Geräteschlüssel. Geteilte Telefone mit eigener PIN folgen in Etappe 3e |
+| Geteiltes Handy (Familie) | wer die Bildschirmsperre kennt, öffnet den Tresor | Frage «Ist das dein persönliches Handy?» vor dem Anlegen; Nein = kein Geräteschlüssel. Geteilte Rosenweg-Telefone: siehe [unten](#geteilte-telefone-etappe-3e) |
 
 Die authentik-Anmeldung läuft in einem Browser-Tab der App (Custom Tab) mit PKCE; der Rücksprung
 `ch.rosenweg4303.passwort.oidc:/anmeldung` kann von einer anderen App abgefangen werden, die
@@ -229,6 +229,54 @@ Freigabe steht im Tresorprotokoll (`automatisch_freigegeben`, für alle Mitglied
   Erstmitglied. Grenze wie beim Rollback oben.
 - **Der Dienst kann lesen** (siehe oben) – das ist der Preis für «ohne Prüfcode».
 
+## Geteilte Telefone (Etappe 3e)
+
+Auf den geteilten Rosenweg-Telefonen meldet sich die Person nur in Rosenweg Gerät an; die App
+bekommt dort ein **Token der Anlage** (300 s) statt eines authentik-Tokens und entsperrt mit der
+**persönlichen PIN aus Rosenweg Gerät** (Format: [krypto.md](krypto.md#geteilte-telefone-etappe-3e)).
+Die Handy-Bildschirmsperre ist auf diesen Telefonen dieselbe PIN der gerade angemeldeten Person
+(Rosenweg Gerät setzt sie beim Anmelden und nimmt sie beim Abmelden weg); die App benutzt sie nicht
+als Tor, sondern fragt die PIN selbst.
+
+**Wem vertraut wird:** Die **Anlage** (PBX-API, CT 220, `PASSWORT_ANLAGE_SECRET`) bestimmt, wer
+angemeldet ist – wie für das Portal und SIP. Wer das Geheimnis hat, kann sich beim Passwort-Server
+als jede Person ausgeben. Das öffnet aber **keinen Tresor**: Dazu braucht es zusätzlich die PIN der
+Person **und** den Keystore-Schlüssel eines Telefons, auf dem sie ihre PIN eingerichtet hat. Ein
+neues Telefon einrichten geht mit dem Token allein nicht (Code oder Freigabe nötig). Die Anlage kennt
+die PIN (Rosenweg Gerät speichert sie dort verschlüsselt): Ein Angriff braucht damit **Anlage +
+Passwort-Server + das Telefon** zugleich.
+
+**Warum der Server die Fehlversuche zählt:**
+
+- Android hat keinen manipulationssicheren Fehlerzähler für eigene Keystore-Schlüssel (der Zähler
+  der Bildschirmsperre gilt nur für sie, und die gehört hier Rosenweg Gerät). Ein Zähler in der App
+  (SharedPreferences, auch verschlüsselt) lässt sich mit Root oder einem Backup zurücksetzen.
+- Ohne die Serverhälfte `S` ist die PIN offline nicht prüfbar: Die Hülle hängt an `S`, und `S` gibt
+  der Server nur gegen den PIN-Nachweis heraus. Wer das Telefon hat (auch mit Root und benutzbarem
+  Keystore), hat also **5 Versuche** und danach eine Sperre, die nur eine frische
+  authentik-Anmeldung derselben Person löst. Der Zähler gilt je Gerät (Person × Telefon); er wird
+  in derselben Transaktion erhöht, bevor die Antwort kommt.
+- Bei 4 bis 6 Ziffern (10⁴–10⁶ PINs) wären 5 Versuche eine Chance von 1 : 2000 bzw. 1 : 200 000.
+- Der Preis: Wer den **Passwort-Server** übernimmt (Datenbank: `S` und SHA-256 des Nachweises), kann
+  die PIN offline erraten (Argon2id, 64 MiB, ops 3 bremst nur). Er bräuchte dann immer noch den
+  Keystore-Schlüssel des Telefons (verlässt es nie; mit StrongBox auch nicht mit Root).
+
+| Angreifer / Fall | Was er erreicht | Schutz |
+|---|---|---|
+| Andere Person am selben Telefon (eigene Anmeldung in Rosenweg Gerät) | nichts: Token und Server zeigen nur ihre eigenen Tresore; die Hülle der ersten Person hängt an deren Konto und PIN | Server prüft Konto und Telefon; Personenwechsel sperrt sofort |
+| Jemand am Telefon, während die Person angemeldet ist (sie hat sich nicht abgemeldet) | mit der PIN: öffnet den Tresor; ohne: 5 Versuche, dann gesperrt | Automatisch sperren wie sonst; abmelden in Rosenweg Gerät sperrt sofort und blendet die App aus |
+| Telefon gestohlen, gerootet | ohne PIN nichts (5 Versuche über den Server); die Serverhälfte braucht ausserdem ein gültiges Token der Anlage (Telefon muss dort als geteiltes Telefon bekannt sein) | Telefon an der Anlage sperren; Gerät in den Einstellungen entfernen |
+| Wer die PIN kennt (zugeschaut) und ein Telefon mit eingerichteter PIN in der Hand hat, auf dem die Person angemeldet ist | öffnet den Tresor | nicht verhindert – wie beim persönlichen Handy die Grenze. Abmelden in Rosenweg Gerät beendet die Möglichkeit |
+| Token der Anlage abgegriffen (300 s) | Liste der Umschläge, Geräteliste, PIN-Versuche (zählen mit), Freigabe-Anfragen | nie Admin, kein Zurücksetzen, kein Entsperren mit dem Konto, keine Bestätigungen, kein Tresor-Dienst, kein Abgleich; Geräte nur Art `geteilt`; Ersetzen einer PIN nur mit frischer authentik-Anmeldung |
+| Andere App auf dem Telefon will ein Token | nichts: Rosenweg Gerät gibt `passwort_token` nur an `ch.rosenweg4303.passwort` mit derselben Signatur | Signatur-Berechtigung `ch.rosenweg4303.permission.ANLAGE` und Paketprüfung im `AnlageProvider` |
+| PIN in Rosenweg Gerät geändert | die alte PIN öffnet hier weiter, bis die Person die neue übernimmt | Übernehmen nur mit frischer authentik-Anmeldung; wer die alte PIN missbraucht sieht, muss die neue übernehmen oder das Gerät entfernen |
+| App-Daten gelöscht (oder Katalog mit `persoenlich: true`) | Keystore-Schlüssel weg, PIN öffnet nichts mehr | App merkt es, meldet das Gerät ab; danach Code oder Freigabe und neue PIN. Darum steht die App im Katalog mit `persoenlich: false` |
+
+Was die App beim Abmelden tut: Rosenweg Gerät blendet sie aus (`setApplicationHidden`, der Prozess
+endet, alle Schlüssel sind aus dem Speicher). Läuft sie noch (Broadcast kommt zuerst), sperrt sie
+sofort, vergisst Token und Kontodaten und lädt neu. Wechselt die `sitzung` im Token (jemand anderes
+angemeldet), ebenso. Push gibt es auf geteilten Telefonen nicht.
+
 ## Signale (Etappe 3d)
 
 Signale sagen nur, **dass** sich etwas geändert hat, nie **was**: `{art, tresor, stand}` (Tresor-ID,
@@ -282,6 +330,8 @@ Schutz und Grenzen:
 - Prüfcode auch für den ersten Aussteller eines Zugangs und für Admin-Schlüssel (heute Vertrauen beim ersten Mal).
 - Benachrichtigung per Mail, wenn ein Schlüssel auf Bestätigung wartet (heute in der App und als
   Signal an Android-Handys der Admins).
+- Geteilte Telefone: Die App kann die eingegebene PIN nicht gegen Rosenweg Gerät prüfen; tippt die
+  Person beim Einrichten eine andere als die aus Rosenweg Gerät, gilt hier eben diese.
 - Anhänge (Etappe 4) müssen beim Schlüsselwechsel mit umgeschlüsselt werden.
 - Autofill: Browserliste vor Veröffentlichungen nachführen; die Public Suffix List führt der Workflow
   `psl.yml` monatlich per PR nach (Merge und neue App-Version von Hand).

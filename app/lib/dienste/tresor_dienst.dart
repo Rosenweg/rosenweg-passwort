@@ -15,6 +15,7 @@ import 'anmeldung.dart';
 import 'api.dart';
 import 'app_schluessel.dart';
 import 'geraeteschluessel.dart';
+import 'geteilt.dart';
 import 'gruppen.dart';
 import 'konto.dart';
 import 'geraet_worte.dart';
@@ -73,11 +74,41 @@ class TresorDienst extends ChangeNotifier {
     this.geraetHinweis,
     this.signale,
     this.push,
+    this.geteilt,
   }) : geraeteSchluessel = geraeteSchluessel ?? GeraeteSchluessel(),
        _worte = worte { // ignore: prefer_initializing_formals
     signale?.signale.listen(signalEmpfangen);
     signale?.addListener(notifyListeners);
   }
+
+  /// Geteiltes Rosenweg-Telefon (Etappe 3e): angemeldet über Rosenweg Gerät,
+  /// entsperrt mit der persönlichen PIN. null = eigenes Gerät.
+  final GeteiltesTelefon? geteilt;
+
+  /// Läuft die App auf einem geteilten Rosenweg-Telefon?
+  bool get geteiltesTelefon => geteilt != null;
+
+  late final GeteiltKrypto _gk = GeteiltKrypto(krypto);
+
+  /// Geteiltes Telefon: Hat die Person in Rosenweg Gerät eine PIN?
+  bool pinVorhanden = false;
+
+  /// Geteiltes Telefon, nach dem Entsperren mit Code oder Freigabe: die
+  /// Oberfläche bietet an, die PIN einzurichten ([pinEinrichten]).
+  bool pinFrage = false;
+
+  /// Geteiltes Telefon ohne PIN in Rosenweg Gerät: Hinweis «PIN in Rosenweg Gerät festlegen».
+  bool pinHinweis = false;
+
+  /// Geteiltes Telefon: Gerät dieser Person auf diesem Telefon (vom Server).
+  Map<String, dynamic>? get _geteiltGeraet =>
+      geteilt == null ? null : geraete.where((g) => g['art'] == 'geteilt' && g['diesesTelefon'] == true).firstOrNull;
+
+  /// Lässt sich der Tresor hier mit der PIN entsperren?
+  bool get pinEntsperrenMoeglich => _geteiltGeraet != null;
+
+  /// Nach zu vielen falschen PINs gesperrt (frische authentik-Anmeldung nötig)?
+  bool get pinGesperrt => (_geteiltGeraet?['pin'] as Map<String, dynamic>?)?['gesperrt'] == true;
 
   /// Signale vom Server (Strom, solange die App läuft); null = nur Abfrage.
   final SignalVerbindung? signale;
@@ -247,21 +278,22 @@ class TresorDienst extends ChangeNotifier {
   /// ID dieses Geräts in der Geräteliste (Konto-Hülle im Browser bzw.
   /// Geräteschlüssel der App), sonst null.
   String? get diesesGeraet {
+    if (geteilt != null) return _geteiltGeraet?['id'] as String?;
     final h = appSchluessel != null ? _appHuelle : _huelle;
     if (h == null || h.kontoId != kontoId || !geraete.any((g) => g['id'] == h.geraetId)) return null;
     return h.geraetId;
   }
 
   /// Lässt sich dieser Browser mit dem Rosenweg-Konto entsperren?
-  bool get kontoEntsperrenMoeglich => appSchluessel == null && diesesGeraet != null && geraeteSchluessel.verfuegbar;
+  bool get kontoEntsperrenMoeglich => geteilt == null && appSchluessel == null && diesesGeraet != null && geraeteSchluessel.verfuegbar;
 
   /// Lässt sich diese App mit der Bildschirmsperre entsperren?
   bool get appEntsperrenMoeglich => appSchluessel != null && diesesGeraet != null;
 
   /// Kann dieses Gerät überhaupt eine Hülle halten (Frage «persönliches Gerät?»)?
-  bool get geraetEinrichtbar => appSchluessel != null ? appSperreVorhanden : geraeteSchluessel.verfuegbar;
+  bool get geraetEinrichtbar => geteilt != null ? false : appSchluessel != null ? appSperreVorhanden : geraeteSchluessel.verfuegbar;
 
-  String get _geraetName => appSchluessel?.geraetName ?? geraeteSchluessel.geraetName;
+  String get _geraetName => geteilt?.name ?? appSchluessel?.geraetName ?? geraeteSchluessel.geraetName;
 
   List<EintragZustand> eintraege({String suche = '', bool papierkorb = false}) {
     final l = _eintraege.values
@@ -334,6 +366,7 @@ class TresorDienst extends ChangeNotifier {
       _appHuelle = await s.laden();
       appSperreVorhanden = await s.verfuegbar();
     }
+    if (geteilt case final t?) pinVorhanden = await t.pinVorhanden();
     await kontoLaden();
     if (phase == AppPhase.gesperrt && _kontoAnmeldung != null) await _kontoAnmeldungEinloesen();
   }
@@ -646,6 +679,15 @@ class TresorDienst extends ChangeNotifier {
   /// Konto-Hülle, je nach Antwort auf «Ist das dein persönliches Gerät?»
   /// eine anlegen (ja), nichts tun (nein) oder fragen (noch keine Antwort).
   Future<void> _huelleSicherstellen() async {
+    if (geteilt case final t?) {
+      // Geteiltes Telefon: keine Frage «persönlich?». Mit PIN in Rosenweg Gerät anbieten,
+      // sie hier einzurichten; ohne PIN bleibt es bei Code und Freigabe (Hinweis in der Oberfläche).
+      if (_konto == null) return;
+      pinVorhanden = await t.pinVorhanden();
+      pinFrage = pinVorhanden && diesesGeraet == null;
+      pinHinweis = !pinVorhanden && diesesGeraet == null;
+      return notifyListeners();
+    }
     if (appSchluessel case final s?) {
       if (_konto == null) return;
       appSperreVorhanden = await s.verfuegbar();
@@ -748,6 +790,204 @@ class TresorDienst extends ChangeNotifier {
       if (_konto != null && diesesGeraet == null) await _huelleAnlegen();
     } else if (diesesGeraet case final g?) {
       await geraetEntfernen(g);
+    }
+  }
+
+  // ───── Geteiltes Telefon: PIN aus Rosenweg Gerät (Etappe 3e) ─────
+
+  /// Mit der PIN entsperren: Nachweis an den Server (er zählt die Fehlversuche),
+  /// Serverhälfte zurück, äussere Schicht mit dem Keystore, innere mit PIN-Teil
+  /// und Serverhälfte öffnen. Wirft [PinFalsch] bzw. [PinGesperrt].
+  Future<void> mitPinEntsperren(String pin) async {
+    final t = geteilt;
+    if (t == null) throw StateError('Kein geteiltes Telefon.');
+    geraete = await api.geraete();
+    final g = _geteiltGeraet;
+    if (g == null) {
+      kontoMeldung = 'Deine PIN ist auf diesem Telefon nicht mehr eingerichtet (entfernt). Entsperre mit dem '
+          'Wiederherstellungscode oder lass das Telefon von einem anderen Gerät freigeben.';
+      return notifyListeners();
+    }
+    final id = g['id'] as String;
+    if (!await t.vorhanden(id)) {
+      // Keystore-Schlüssel weg (z. B. App-Daten gelöscht): Gerät ist wertlos.
+      unawaited(api.geraetEntfernen(id).catchError((_) {}));
+      geraete = [for (final x in geraete) if (x['id'] != id) x];
+      kontoMeldung = 'Auf diesem Telefon fehlt der Schlüssel für deine PIN. Entsperre mit dem Wiederherstellungscode '
+          'oder lass das Telefon von einem anderen Gerät freigeben; danach richtest du die PIN neu ein.';
+      return notifyListeners();
+    }
+    final p = g['pin'] as Map<String, dynamic>;
+    final ps = _gk.pinSchluessel(pin, ausB64(p['salz'] as String), Argon2Parameter(ops: p['ops'] as int, mem: p['mem'] as int));
+    try {
+      final Map<String, dynamic> r;
+      try {
+        r = await api.pinEntsperren(id, b64(ps.nachweis));
+      } on AntwortFehler catch (e) {
+        if (e.status == 403 && e.fehler == 'pin_falsch') throw PinFalsch(e.body['rest'] as int? ?? 0);
+        if (e.status == 423) {
+          geraete = await api.geraete();
+          notifyListeners();
+          throw PinGesperrt();
+        }
+        rethrow;
+      }
+      final innen = await t.auspacken(geraetId: id, aussen: ausB64(g['umschlag'] as String), aad: GeteiltKrypto.aussenAad(kontoId!, id));
+      final s = SecureKey.fromList(krypto.sodium, ausB64(r['serverHaelfte'] as String));
+      final schl = _gk.innenSchluessel(s, ps.teil, kontoId!, id);
+      s.dispose();
+      final Kontoschluessel k;
+      try {
+        k = _gk.oeffnen(innen, schl, kontoId!, id);
+      } on KryptoFehler {
+        throw KryptoFehler('Die Hülle deiner PIN lässt sich nicht öffnen.');
+      } finally {
+        schl.dispose();
+        innen.fillRange(0, innen.length, 0);
+      }
+      _pruefeEigeneSchluessel(k);
+      _konto = k;
+    } on GeraeteSchluesselFehlt {
+      unawaited(api.geraetEntfernen(id).catchError((_) {}));
+      kontoMeldung = 'Auf diesem Telefon fehlt der Schlüssel für deine PIN. Entsperre mit dem Wiederherstellungscode '
+          'oder lass das Telefon von einem anderen Gerät freigeben; danach richtest du die PIN neu ein.';
+      geraete = await api.geraete();
+      return notifyListeners();
+    } finally {
+      ps.vernichten();
+    }
+    kontoMeldung = null;
+    await _nachEntsperren();
+  }
+
+  /// Frische authentik-Anmeldung derselben Person (Custom Tab), gebunden an
+  /// [zweck] und [geraetId]. Während sie läuft, sperrt die App nicht (sie ist
+  /// dabei kurz im Hintergrund). Gibt ID-Token und Zufall zurück.
+  Future<({String idToken, String zufall})> _geteiltFrisch(String zweck, String geraetId) async {
+    final zufall = _zufallText();
+    abfrageLaeuft = true;
+    try {
+      await _mitAnmeldung(() => anmeldung.frischAnmelden(
+          nonce: geteiltNonce(zweck, geraetId, zufall), auftrag: jsonEncode({'geteilt': zweck, 'geraet': geraetId})));
+    } finally {
+      abfrageLaeuft = false;
+    }
+    final f = anmeldung.frischeAnmeldungAbholen();
+    if (f == null) throw AnmeldeFehler('Die Anmeldung bei authentik hat kein Ergebnis gebracht. Bitte nochmals.');
+    return (idToken: f.idToken, zufall: zufall);
+  }
+
+  /// Nach zu vielen falschen PINs: mit dem Rosenweg-Konto (frisch bei authentik)
+  /// die PIN wieder freigeben. Danach gibt es wieder alle Versuche.
+  Future<void> pinFreigeben() async {
+    final id = diesesGeraet;
+    if (geteilt == null || id == null) throw StateError('Keine PIN auf diesem Telefon.');
+    final f = await _geteiltFrisch('freigeben', id);
+    try {
+      await api.pinFreigeben(id, f.idToken, f.zufall);
+    } on AntwortFehler catch (e) {
+      if (e.fehler == 'frische_anmeldung') {
+        throw AnmeldeFehler(e.body['grund'] == 'andere_person'
+            ? 'Bei authentik hat sich eine andere Person angemeldet als hier am Telefon.'
+            : 'Die Anmeldung bei authentik war nicht frisch genug. Bitte nochmals.');
+      }
+      rethrow;
+    }
+    geraete = await api.geraete();
+    kontoMeldung = 'Deine PIN ist wieder freigegeben.';
+    notifyListeners();
+  }
+
+  /// PIN für dieses Telefon einrichten (Tresor offen). Hat das Telefon schon
+  /// eine (neue PIN in Rosenweg Gerät), ersetzt die neue sie – nur nach einer
+  /// frischen authentik-Anmeldung. [pin] ist die PIN aus Rosenweg Gerät.
+  Future<void> pinEinrichten(String pin) async {
+    final t = geteilt;
+    final konto = _konto;
+    if (t == null || konto == null) throw StateError('Der Tresor ist nicht offen.');
+    if (!GeteiltKrypto.pinGueltig(pin)) throw StateError('Die PIN hat 4 bis 12 Ziffern.');
+    final kId = kontoId!;
+    final gId = krypto.neueId();
+    final alt = _geteiltGeraet?['id'] as String?;
+    final frisch = alt == null ? null : await _geteiltFrisch('ersetzen', gId);
+    final salz = krypto.zufall(16);
+    const par = GeteiltKrypto.standard;
+    final ps = _gk.pinSchluessel(pin, salz, par);
+    final s = krypto.neuerSchluessel();
+    var eingepackt = false;
+    try {
+      final schl = _gk.innenSchluessel(s, ps.teil, kId, gId);
+      final Uint8List innen;
+      try {
+        innen = _gk.innen(konto, schl, kId, gId);
+      } finally {
+        schl.dispose();
+      }
+      final aussen = await t.einpacken(geraetId: gId, innen: innen, aad: GeteiltKrypto.aussenAad(kId, gId));
+      eingepackt = true;
+      try {
+        await api.geraetAnmelden({
+          'id': gId,
+          'art': 'geteilt',
+          'name': _geraetName,
+          'umschlag': b64(aussen),
+          'serverHaelfte': b64(s.extractBytes()),
+          'pin': {'salz': b64(salz), 'ops': par.ops, 'mem': par.mem, 'nachweis': b64(ps.nachweis)},
+          'signatur': b64(krypto.geraetAnmeldungSignieren(konto, kId, gId, 'geteilt', aussen)),
+          if (frisch != null) ...{'idToken': frisch.idToken, 'zufall': frisch.zufall},
+        });
+      } on AntwortFehler catch (e) {
+        if (e.fehler == 'frische_anmeldung') throw AnmeldeFehler('Die Anmeldung bei authentik passte nicht (andere Person oder zu alt).');
+        rethrow;
+      }
+      if (alt != null) await t.vergessen(alt);
+    } catch (_) {
+      if (eingepackt) await t.vergessen(gId);
+      rethrow;
+    } finally {
+      ps.vernichten();
+      s.dispose();
+    }
+    pinFrage = false;
+    geraete = await api.geraete();
+    notifyListeners();
+  }
+
+  /// «Später»: die Frage nach der PIN für diese Sitzung wegräumen.
+  void pinSpaeter() {
+    pinFrage = false;
+    pinHinweis = false;
+    notifyListeners();
+  }
+
+  /// PIN auf diesem Telefon entfernen (Gerät beim Server und Keystore-Schlüssel).
+  Future<void> pinEntfernen() async {
+    final id = diesesGeraet;
+    if (geteilt == null || id == null) return;
+    await geraetEntfernen(id);
+  }
+
+  bool _wechselLaeuft = false;
+
+  /// In Rosenweg Gerät hat sich jemand ab- oder angemeldet: sofort sperren,
+  /// alle Schlüssel der Person aus dem Speicher, alles neu laden.
+  Future<void> personGewechselt() async {
+    if (_wechselLaeuft) return;
+    _wechselLaeuft = true;
+    try {
+      sperren();
+      anmeldung.abmelden();
+      _kontoDaten = null;
+      geraete = [];
+      kontoMeldung = null;
+      neueFreigabe?.vernichten();
+      neueFreigabe = null;
+      nutzerName = '';
+      nutzerEmail = null;
+      _setze(AppPhase.laden);
+      await starten();
+    } finally {
+      _wechselLaeuft = false;
     }
   }
 
@@ -924,6 +1164,11 @@ class TresorDienst extends ChangeNotifier {
 
   Future<void> geraetEntfernen(String id) async {
     await api.geraetEntfernen(id);
+    if (geteilt case final t? when geraete.any((g) => g['id'] == id && g['art'] == 'geteilt')) {
+      await t.vergessen(id);
+      geraete = await api.geraete();
+      return notifyListeners();
+    }
     final app = appSchluessel != null && id == _appHuelle?.geraetId;
     if (app || id == _huelle?.geraetId) {
       await (app ? _appHuelleVergessen() : _huelleVergessen());
@@ -960,6 +1205,8 @@ class TresorDienst extends ChangeNotifier {
     gruppenHinweis = null;
     dienstMeldung = null;
     geraetFrage = false;
+    pinFrage = false;
+    pinHinweis = false;
     freigabeAnfragen = [];
     _antworten.clear();
     bekannte = BekannteSchluessel();
@@ -1775,6 +2022,9 @@ class TresorDienst extends ChangeNotifier {
     AnmeldungAbgelaufen() => 'Die Anmeldung ist abgelaufen. Bitte neu anmelden.',
     AntwortFehler(status: final s) => 'Der Server hat die Anfrage abgelehnt ($s).',
     AppSchluesselAbgebrochen() => 'Abgebrochen.',
+    PinFalsch(:final rest) => rest == 1 ? 'Falsche PIN. Noch ein Versuch.' : 'Falsche PIN. Noch $rest Versuche.',
+    PinGesperrt() => 'Zu viele falsche PINs. Gib die PIN mit deinem Rosenweg-Konto wieder frei.',
+    GeraetFehler(:final meldung) => meldung,
     GeraeteSchluesselFehler(:final meldung) => meldung,
     AnmeldeFehler(:final meldung) => meldung,
     StateError(:final message) => message,
@@ -1786,3 +2036,17 @@ class TresorDienst extends ChangeNotifier {
 
 /// Sodium-Instanz holen (Web: sodium.js, sonst FFI).
 Future<SodiumSumo> sodiumLaden() async => await SodiumSumoInit.init();
+
+/// Falsche PIN; [rest] Versuche bleiben, bevor der Server sperrt.
+class PinFalsch implements Exception {
+  PinFalsch(this.rest);
+  final int rest;
+  @override
+  String toString() => 'Falsche PIN (noch $rest)';
+}
+
+/// Zu viele falsche PINs: erst nach einer frischen authentik-Anmeldung wieder.
+class PinGesperrt implements Exception {
+  @override
+  String toString() => 'PIN gesperrt';
+}

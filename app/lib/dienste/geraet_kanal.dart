@@ -9,7 +9,9 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-class GeraetKanal {
+import 'geteilt.dart';
+
+class GeraetKanal implements KanalFuerTelefon {
   GeraetKanal._(this._kanal, this.name, this.sdk) {
     _kanal.setMethodCallHandler((c) async {
       if (c.method == 'rueckkehr' && c.arguments is String) _rueckkehr.add(c.arguments as String);
@@ -32,6 +34,7 @@ class GeraetKanal {
   final MethodChannel _kanal;
 
   /// z. B. «Google Pixel 8».
+  @override
   final String name;
 
   /// Android-API-Stufe.
@@ -76,6 +79,27 @@ class GeraetKanal {
 
   /// Zur Systemeinstellung «Autofill-Dienst» (Android fragt dort nach). false = gibt es nicht.
   Future<bool> autofillEinrichten() async => await _kanal.invokeMethod<bool>('autofillEinrichten') ?? false;
+
+  // ───── Geteiltes Rosenweg-Telefon (Etappe 3e): Keystore-Schlüssel der PIN-Hülle ─────
+
+  /// Geteiltes Telefon: ist eine Bildschirmsperre gesetzt (= PIN der Person in Rosenweg Gerät)?
+  @override
+  Future<bool> geteiltPin() async => await _kanal.invokeMethod<bool>('geteiltPin') ?? false;
+
+  @override
+  Future<Uint8List> geteiltEinpacken({required String geraetId, required Uint8List innen, required Uint8List aad}) async =>
+      (await _kanal.invokeMethod<Uint8List>('geteiltEinpacken', {'geraetId': geraetId, 'innen': innen, 'aad': aad}))!;
+
+  /// null = Keystore-Schlüssel fehlt.
+  @override
+  Future<Uint8List?> geteiltAuspacken({required String geraetId, required Uint8List aussen, required Uint8List aad}) =>
+      _kanal.invokeMethod<Uint8List>('geteiltAuspacken', {'geraetId': geraetId, 'aussen': aussen, 'aad': aad});
+
+  @override
+  Future<bool> geteiltVorhanden(String geraetId) async => await _kanal.invokeMethod<bool>('geteiltVorhanden', {'geraetId': geraetId}) ?? false;
+
+  @override
+  Future<void> geteiltVergessen(String geraetId) => _kanal.invokeMethod<void>('geteiltVergessen', {'geraetId': geraetId});
 
   /// Rosenweg Passwort als Autofill-Dienst abwählen.
   Future<void> autofillAusschalten() => _kanal.invokeMethod<void>('autofillAusschalten');

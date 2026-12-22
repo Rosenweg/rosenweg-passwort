@@ -23,6 +23,7 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
   bool _arbeitet = false;
   String? _fehler;
   final _code = TextEditingController();
+  final _pin = TextEditingController();
   Timer? _freigabeTimer;
   bool _prueft = false;
   AppLifecycleListener? _leben;
@@ -52,6 +53,7 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
     d.freigabeSignal.removeListener(_freigabeNachsehen);
     _leben?.dispose();
     _code.dispose();
+    _pin.dispose();
     super.dispose();
   }
 
@@ -123,6 +125,12 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
       _fehler = e.meldung.startsWith('Der') ? e.meldung : 'Entsperren fehlgeschlagen.';
     } on PasskeyFehler catch (e) {
       _fehler = e.meldung;
+    } on PinFalsch catch (e) {
+      _fehler = TresorDienst.fehlerText(e);
+      _pin.clear();
+    } on PinGesperrt catch (e) {
+      _fehler = TresorDienst.fehlerText(e);
+      _pin.clear();
     } on AppSchluesselAbgebrochen {
       // Person hat die Abfrage der Bildschirmsperre abgebrochen: Knopf bleibt
     } catch (e) {
@@ -169,14 +177,52 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
     final passkey = d.passkeyGeraete.isNotEmpty && d.passkeys.verfuegbar;
     final konto = d.kontoEntsperrenMoeglich;
     final app = d.appEntsperrenMoeglich;
-    final code = _mitCode || (!passkey && !konto && !app);
+    final pin = d.pinEntsperrenMoeglich;
+    final code = _mitCode || (!passkey && !konto && !app && !pin);
     final w = d.worte;
+    final geteilt = d.geteiltesTelefon;
     return Karte(titel: 'Tresor gesperrt', kinder: [
-      Text('Angemeldet als ${d.nutzerName}.', textAlign: TextAlign.center),
+      Text(geteilt ? 'Angemeldet als ${d.nutzerName} (über Rosenweg Gerät).' : 'Angemeldet als ${d.nutzerName}.', textAlign: TextAlign.center),
       const SizedBox(height: 24),
       if (d.geraetHinweis != null) ...[Hinweis(d.geraetHinweis!), const SizedBox(height: 16)],
       if (d.kontoMeldung != null) ...[Hinweis(d.kontoMeldung!, art: HinweisArt.warnung), const SizedBox(height: 16)],
       if (d.freigabeMeldung != null) ...[Hinweis(d.freigabeMeldung!, art: HinweisArt.warnung), const SizedBox(height: 16)],
+      if (pin && !code && d.pinGesperrt) ...[
+        const Hinweis('Zu viele falsche PINs. Melde dich einmal mit deinem Rosenweg-Konto an, dann gilt deine PIN wieder.',
+            art: HinweisArt.warnung),
+        const SizedBox(height: 16),
+        FilledButton.icon(
+          key: const Key('pin-freigeben'),
+          onPressed: _arbeitet ? null : () => _los(d.pinFreigeben),
+          icon: const Icon(Icons.account_circle_outlined),
+          label: const Text('Mit Rosenweg-Konto freigeben'),
+        ),
+        if (d.anmeldungLaeuft)
+          TextButton(onPressed: d.anmeldungAbbrechen, child: const Text('Anmeldung im Browser abbrechen')),
+        TextButton(onPressed: () => setState(() => _mitCode = true), child: const Text('Wiederherstellungscode verwenden')),
+      ],
+      if (pin && !code && !d.pinGesperrt) ...[
+        TextField(
+          key: const Key('pin-eingabe'),
+          controller: _pin,
+          autofocus: true,
+          obscureText: true,
+          keyboardType: TextInputType.number,
+          autocorrect: false,
+          enableSuggestions: false,
+          maxLength: 12,
+          decoration: const InputDecoration(labelText: 'PIN', helperText: 'Deine persönliche PIN aus Rosenweg Gerät', counterText: ''),
+          onSubmitted: (_) => _los(() => d.mitPinEntsperren(_pin.text.trim())),
+        ),
+        const SizedBox(height: 16),
+        FilledButton.icon(
+          key: const Key('mit-pin'),
+          onPressed: _arbeitet ? null : () => _los(() => d.mitPinEntsperren(_pin.text.trim())),
+          icon: const Icon(Icons.pin_outlined),
+          label: Text(_arbeitet ? 'Wird geprüft …' : 'Mit PIN entsperren'),
+        ),
+        TextButton(onPressed: () => setState(() => _mitCode = true), child: const Text('Wiederherstellungscode verwenden')),
+      ],
       if (app && !code) ...[
         FilledButton.icon(
           key: const Key('mit-bildschirmsperre'),
@@ -226,7 +272,13 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
         TextButton(onPressed: () => setState(() => _mitCode = true), child: const Text('Wiederherstellungscode verwenden')),
       ],
       if (code) ...[
-        if (!passkey && !konto && !app)
+        if (geteilt && !pin)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text('Zum ersten Mal auf diesem Telefon? Gib deinen Wiederherstellungscode ein oder lass es von einem '
+                'Gerät freigeben, auf dem dein Tresor offen ist. ${d.pinVorhanden ? 'Danach entsperrst du hier mit deiner PIN aus Rosenweg Gerät.' : 'Lege in Rosenweg Gerät eine PIN fest; dann entsperrst du hier danach mit ihr.'}'),
+          )
+        else if (!passkey && !konto && !app && !pin)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: Text('Neues Gerät? Gib deinen Wiederherstellungscode ein oder lass es von einem Gerät freigeben, '
@@ -253,14 +305,16 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
           onPressed: _arbeitet ? null : () => _los(() => d.mitCodeEntsperren(_code.text)),
           child: Text(_arbeitet ? 'Wird geprüft …' : 'Entsperren'),
         ),
-        if (app)
+        if (pin)
+          TextButton(onPressed: () => setState(() => _mitCode = false), child: const Text('Doch mit PIN'))
+        else if (app)
           TextButton(onPressed: () => setState(() => _mitCode = false), child: Text('Doch ${w.mitSperre}'))
         else if (konto)
           TextButton(onPressed: () => setState(() => _mitCode = false), child: const Text('Doch mit Rosenweg-Konto'))
         else if (passkey)
           TextButton(onPressed: () => setState(() => _mitCode = false), child: const Text('Doch mit Passkey')),
       ],
-      if (!konto && !app) ...[
+      if (!konto && !app && (!pin || code)) ...[
         const SizedBox(height: 8),
         OutlinedButton.icon(
           key: const Key('freigabe-starten'),
@@ -271,8 +325,11 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
       ],
       if (_fehler != null) ...[const SizedBox(height: 16), Hinweis(_fehler!, art: HinweisArt.fehler)],
       const SizedBox(height: 24),
-      TextButton(onPressed: _zuruecksetzen, child: const Text('Code und Passkeys verloren?')),
-      TextButton(onPressed: d.abmelden, child: const Text('Abmelden')),
+      // Geteiltes Telefon: Zurücksetzen nur auf eigenen Geräten; abmelden in Rosenweg Gerät.
+      if (!geteilt) ...[
+        TextButton(onPressed: _zuruecksetzen, child: const Text('Code und Passkeys verloren?')),
+        TextButton(onPressed: d.abmelden, child: const Text('Abmelden')),
+      ],
     ]);
   }
 

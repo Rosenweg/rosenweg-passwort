@@ -10,8 +10,9 @@ const crypto = require('node:crypto');
 const ISSUER = 'https://authentik.test/application/o/passwort/';
 
 const DIENST_TOKEN = 'dienst-geheimnis-fuer-tests-0123456789abcdef';
+const ANLAGE_GEHEIMNIS = 'anlage-geheimnis-fuer-tests-0123456789abcdef';
 
-async function umgebung({ authentik = null } = {}) {
+async function umgebung({ authentik = null, env = {} } = {}) {
   const { default: EmbeddedPostgres } = await import('embedded-postgres');
   const { generateKeyPair, exportJWK, createLocalJWKSet, SignJWT } = await import('jose');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pw-pg-'));
@@ -28,6 +29,8 @@ async function umgebung({ authentik = null } = {}) {
     OIDC_CLIENT_ID: 'passwort',
     WEB_VERZEICHNIS: '',
     TRESOR_DIENST_TOKEN_SHA256: crypto.createHash('sha256').update(DIENST_TOKEN).digest('hex'),
+    PASSWORT_ANLAGE_SECRET: ANLAGE_GEHEIMNIS,
+    ...env,
   });
   const pool = db.pool(config.datenbank);
   await db.migrieren(pool);
@@ -72,14 +75,21 @@ async function umgebung({ authentik = null } = {}) {
   const signale = signalZentrale({ pool, fcm, mqtt, log: { warn: (m) => console.error(m), log() {} } });
   await signale.starten();
 
+  // Geteilte Telefone: Anlage-Token (E-Mail → sub über den AD-Abgleich, also nur mit authentik-Attrappe).
+  const anlageMod = require('../lib/anlage');
+  const anlage = anlageMod.anlagePruefer({ geheimnis: config.anlageGeheimnis, personFinden: anlageMod.personSucher(abgleich, { frischMs: 0 }) });
   const { erstellen } = require('../lib/app');
-  const app = erstellen({ pool, config, pruefen, abgleich, signale, protokollFehler: (e) => console.error(e) });
+  const app = erstellen({ pool, config, pruefen, anlage, abgleich, signale, protokollFehler: (e) => console.error(e) });
   const server = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
   const basis = `http://127.0.0.1:${server.address().port}/api/v1`;
 
-  /** Kleiner Client für eine angemeldete Person. */
+  /** Anlage-Token wie die PBX-API (geteiltes Telefon [ext], Person über die E-Mail). */
+  const anlageToken = (email, { ext = '201', geheimnis = ANLAGE_GEHEIMNIS, ...rest } = {}) =>
+    anlageMod.tokenAusstellen(geheimnis, { email, name: 'Am Telefon', ext, sitzung: 'marke', ...rest });
+
+  /** Kleiner Client für eine angemeldete Person ([opt.anlage]: Anlage-Token statt authentik). */
   async function als(sub, opt = {}) {
-    const t = await token(sub, opt);
+    const t = opt.anlage ? anlageToken(opt.anlage.email, opt.anlage) : await token(sub, opt);
     const anfrage = async (methode, pfad, body) => {
       const r = await fetch(basis + pfad, {
         method: methode,
@@ -108,9 +118,9 @@ async function umgebung({ authentik = null } = {}) {
   /** Client des Tresor-Dienstes (eigenes Geheimnis statt authentik). */
   const dienstApi = (geheimnis = DIENST_TOKEN) => require('../lib/tresordienst').apiKlient({ basis, token: geheimnis });
 
-  return { basis, pool, token, idToken, als, dienstApi, ende, config, abgleich, signale, gesendet, fcm };
+  return { basis, pool, token, idToken, anlageToken, als, dienstApi, ende, config, abgleich, signale, gesendet, fcm };
 }
 
 const uuid = () => crypto.randomUUID();
 
-module.exports = { umgebung, uuid, ISSUER, DIENST_TOKEN };
+module.exports = { umgebung, uuid, ISSUER, DIENST_TOKEN, ANLAGE_GEHEIMNIS };

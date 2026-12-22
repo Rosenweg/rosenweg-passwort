@@ -135,6 +135,16 @@ class PasswortApi {
   Future<void> freigeben(String id, String versiegelt) => _anfrage('POST', '/freigaben/$id/freigeben', {'versiegelt': versiegelt});
   Future<void> freigabeLoeschen(String id) => _anfrage('DELETE', '/freigaben/$id');
 
+  // ───── Geteilte Telefone (Etappe 3e) ─────
+
+  /// Serverhälfte gegen den PIN-Nachweis. 403 `pin_falsch` (mit `rest`), 423 `pin_gesperrt`.
+  Future<Map<String, dynamic>> pinEntsperren(String geraetId, String nachweis) =>
+      _anfrage('POST', '/geraete/$geraetId/pin', {'nachweis': nachweis});
+
+  /// Nach zu vielen falschen PINs: frische authentik-Anmeldung setzt den Zähler zurück.
+  Future<void> pinFreigeben(String geraetId, String idToken, String zufall) =>
+      _anfrage('POST', '/geraete/$geraetId/pin/freigeben', {'idToken': idToken, 'zufall': zufall});
+
   // ───── Signale an die Geräte (Etappe 3d) ─────
 
   /// Karte für den Signal-Strom (60 s, einmal). Wirft [KeineSignale], wenn der

@@ -49,6 +49,11 @@ function lesen(env = process.env) {
       benutzer: env.ZUSTELLUNG_MQTT_BENUTZER || '',
       passwort: env.ZUSTELLUNG_MQTT_PASSWORT || '',
     },
+    // Geteilte Telefone (Etappe 3e): Schlüssel der Anlage-Tokens (HS256, gleicher Wert wie
+    // PASSWORT_ANLAGE_SECRET der PBX-API auf CT 220). Leer = aus (nur authentik).
+    anlageGeheimnis: env.PASSWORT_ANLAGE_SECRET || '',
+    // So viele falsche PINs nacheinander, dann braucht es eine frische authentik-Anmeldung.
+    pinVersuche: env.PIN_VERSUCHE === undefined ? 5 : Number(env.PIN_VERSUCHE),
     signaleJeKonto: env.SIGNALE_JE_KONTO === undefined ? 10 : Number(env.SIGNALE_JE_KONTO),
   };
 }
