@@ -29,11 +29,11 @@ void main() {
   setUp(() => server = FakeServer());
 
   TresorDienst dienst(String sub) => TresorDienst(
-        krypto: k,
-        api: server.als(sub),
-        anmeldung: Anmeldung(const OidcEinstellungen(issuer: 'https://x.test/', clientId: 'passwort', scopes: 'openid')),
-        passkeys: Passkeys(),
-      );
+    krypto: k,
+    api: server.als(sub),
+    anmeldung: Anmeldung(const OidcEinstellungen(issuer: 'https://x.test/', clientId: 'passwort', scopes: 'openid')),
+    passkeys: Passkeys(),
+  );
 
   Future<(TresorDienst, String)> person(String sub) async {
     if (sub == 'anna') server.admins.add(sub);
@@ -55,8 +55,7 @@ void main() {
   String? status(String t, TresorDienst d) => server.mitglieder[t]![d.kontoId!]?['status'] as String?;
 
   group('W1: Schlüsselwechsel nimmt nur nachweislich dazugehörige Mitglieder mit', () {
-    test('G1b über den Wechsel: geprüftes Fremdkonto aus Tresor A, vom Server in B als aktiv gemeldet, bekommt den neuen Schlüssel nicht',
-        () async {
+    test('G1b über den Wechsel: geprüftes Fremdkonto aus Tresor A, vom Server in B als aktiv gemeldet, bekommt den neuen Schlüssel nicht', () async {
       final (anna, annaCode) = await person('anna');
       final (bert, _) = await person('bert');
       final (mallory, _) = await person('mallory');
@@ -64,11 +63,22 @@ void main() {
       await anna.tresorAnlegen('Allgemein');
       await anna.mitgliedHinzufuegen(anna.tresorId!, mallory.kontoId!, Rolle.lesen);
       await anna.freischalten(anna.wartende.single); // Mallorys Prüfcode in «Allgemein» verglichen
-      expect(anna.schluesselStand(Mitglied.ausJson({
-        'kontoId': mallory.kontoId!, 'name': 'Mallory', 'rolle': 'lesen', 'status': 'aktiv',
-        'schluessel': {'boxPublic': server.konten[mallory.kontoId!]!['boxPublic'], 'signPublic': server.konten[mallory.kontoId!]!['signPublic'],
-            'signatur': server.konten[mallory.kontoId!]!['signatur']},
-      })), SchluesselStand.geprueft);
+      expect(
+        anna.schluesselStand(
+          Mitglied.ausJson({
+            'kontoId': mallory.kontoId!,
+            'name': 'Mallory',
+            'rolle': 'lesen',
+            'status': 'aktiv',
+            'schluessel': {
+              'boxPublic': server.konten[mallory.kontoId!]!['boxPublic'],
+              'signPublic': server.konten[mallory.kontoId!]!['signPublic'],
+              'signatur': server.konten[mallory.kontoId!]!['signatur'],
+            },
+          }),
+        ),
+        SchluesselStand.geprueft,
+      );
 
       await anna.tresorAnlegen('Vorstand');
       final v = anna.tresorId!;
@@ -168,7 +178,9 @@ void main() {
       await bert.tresoreLaden();
       await bert.ausstellerBestaetigen(bert.tresore.firstWhere((x) => x.id == t));
       // Zugang wie von einer App vor der Empfängerbindung, Einladung wie vor 0.9.0: keine.
-      server.mitglieder[t]![bert.kontoId!]!..remove('bindung')..remove('einladung');
+      server.mitglieder[t]![bert.kontoId!]!
+        ..remove('bindung')
+        ..remove('einladung');
       server.entfernt[t] = [xaver.kontoId!];
       await neuEntsperren(anna, annaCode);
       expect(server.tresore[t]!['version'], 2);
@@ -183,6 +195,127 @@ void main() {
       expect(status(t, bert), 'aktiv');
       await bert.tresoreLaden();
       expect(bert.tresore.firstWhere((x) => x.id == t).problem, isNull);
+    });
+  });
+
+  group('Nachprüfung: Kette auch rückwärts', () {
+    // Anna legt an und schaltet Bert (Verwalten) frei; Bert lädt Emil ein und schaltet ihn
+    // frei (Emils Marke = Bert); Anna nimmt Dora auf. Danach wechselt Emil.
+    Future<(TresorDienst, TresorDienst, TresorDienst, TresorDienst, String, String, String)> aufbau({Rolle emilRolle = Rolle.verwalten}) async {
+      final (anna, _) = await person('anna');
+      final (bert, bertCode) = await person('bert');
+      final (emil, emilCode) = await person('emil');
+      final (dora, _) = await person('dora');
+      await anna.tresorAnlegen('Team');
+      final t = anna.tresorId!;
+      await anna.mitgliedHinzufuegen(t, bert.kontoId!, Rolle.verwalten);
+      await anna.freischalten(anna.wartende.single);
+      await neuEntsperren(bert, bertCode);
+      await bert.ausstellerBestaetigen(bert.tresore.firstWhere((x) => x.id == t));
+      await bert.mitgliedHinzufuegen(t, emil.kontoId!, emilRolle);
+      await bert.freischalten(bert.wartende.single);
+      await anna.mitgliedHinzufuegen(t, dora.kontoId!, Rolle.lesen);
+      await anna.freischalten(anna.wartende.single);
+      await emil.tresoreLaden();
+      await emil.ausstellerBestaetigen(emil.tresore.firstWhere((x) => x.id == t));
+      expect(emil.bekannte.marke(t)?.von, bert.kontoId);
+      return (anna, bert, emil, dora, t, emilCode, bertCode);
+    }
+
+    Mitglied mitglied(TresorDienst d) => Mitglied.ausJson({
+      'kontoId': d.kontoId!,
+      'name': 'x',
+      'rolle': 'lesen',
+      'status': 'aktiv',
+      'schluessel': {
+        'boxPublic': server.konten[d.kontoId!]!['boxPublic'],
+        'signPublic': server.konten[d.kontoId!]!['signPublic'],
+        'signatur': server.konten[d.kontoId!]!['signatur'],
+      },
+    });
+
+    test('Ersteller mit geprüftem Schlüssel: über Berts Zugang rückwärts vertraut, Dora dann vorwärts', () async {
+      final (anna, _, emil, dora, t, emilCode, _) = await aufbau();
+      final (xaver, _) = await person('xaver');
+      await emil.schluesselBestaetigen(mitglied(anna)); // Emil kennt Annas Prüfcode
+      server.entfernt[t] = [xaver.kontoId!];
+      await neuEntsperren(emil, emilCode);
+      expect(server.tresore[t]!['version'], 2);
+      for (final p in [anna, dora]) {
+        expect(status(t, p), 'aktiv');
+        expect(server.mitglieder[t]![p.kontoId!]!['version'], 2);
+      }
+      expect(emil.wechsel.where((w) => w.tresorId == t).single.ausgelassen, isEmpty);
+    });
+
+    test('Ersteller ungeprüft: rückwärts nicht (Signatur beweist keinen echten Zugang) – Rückfrage statt Aufnahme', () async {
+      final (anna, _, emil, dora, t, emilCode, _) = await aufbau();
+      final (xaver, _) = await person('xaver');
+      server.entfernt[t] = [xaver.kontoId!];
+      await neuEntsperren(emil, emilCode);
+      expect(server.tresore[t]!['version'], 2);
+      expect(status(t, anna), 'ausstehend');
+      expect(status(t, dora), 'ausstehend');
+      expect(emil.wartende.map((w) => w.mitglied.kontoId), containsAll([anna.kontoId, dora.kontoId]));
+    });
+
+    test('Angriff: Server meldet Berts Zugang als von einem eigenen Konto gebunden → dieses wird nicht vertraut', () async {
+      final (_, bert, emil, _, t, emilCode, _) = await aufbau();
+      final (mallory, malloryCode) = await person('mallory');
+      final (xaver, _) = await person('xaver');
+      final w = server.konten[mallory.kontoId!]!['wiederherstellung'] as Map<String, dynamic>;
+      final mk = k.wiederherstellen(
+        Wiederherstellung(
+          salz: base64.decode(w['salz'] as String),
+          parameter: Argon2Parameter(ops: w['ops'] as int, mem: w['mem'] as int),
+          umschlag: base64.decode(w['umschlag'] as String),
+        ),
+        mallory.kontoId!,
+        malloryCode,
+      );
+      final falsch = k.neuerTresorschluessel(t, 1);
+      final bo = mitglied(bert).schluessel;
+      final z = k.zugangErstellen(tresor: falsch, fuer: bo, von: mk, vonKonto: mallory.kontoId!);
+      server.mitglieder[t]![bert.kontoId!]!.addAll({
+        'versiegelt': base64.encode(z.versiegelt),
+        'signatur': base64.encode(z.signatur),
+        'bindung': base64.encode(z.bindung!),
+        'von': mallory.kontoId!,
+      });
+      server.mitglieder[t]![mallory.kontoId!] = {'rolle': 'lesen', 'status': 'aktiv', 'quelle': 'manuell'};
+      server.entfernt[t] = [xaver.kontoId!];
+      await neuEntsperren(emil, emilCode);
+      expect(server.tresore[t]!['version'], 2);
+      expect(status(t, mallory), 'ausstehend');
+      expect(server.mitglieder[t]![mallory.kontoId!]!['versiegelt'], isNull);
+    });
+
+    test('Nicht-Verwalter, der einen Verwalter auslassen müsste: kein Wechsel, keine Vorarbeit, ein gesammelter Hinweis', () async {
+      final (anna, bert, emil, _, t, emilCode, _) = await aufbau(emilRolle: Rolle.bearbeiten);
+      final (xaver, _) = await person('xaver');
+      // Zweiter Tresor mit demselben Problem: Bert legt an, ein Verwalter mit selbst
+      // ausgestelltem (nicht nachweisbarem) Zugang ist dabei.
+      server.admins.add('bert');
+      await bert.tresorAnlegen('Zweit');
+      final t2 = bert.tresorId!;
+      await bert.mitgliedHinzufuegen(t2, emil.kontoId!, Rolle.bearbeiten); // Emil bei Bert geprüft + Einladung → automatisch
+      expect(status(t2, emil), 'aktiv');
+      await emil.tresoreLaden();
+      expect(emil.tresore.firstWhere((x) => x.id == t2).problem, isNull);
+      final (bert2, _) = await person('bert2');
+      server.mitglieder[t2]![bert2.kontoId!] = {'rolle': 'verwalten', 'status': 'aktiv', 'quelle': 'manuell'};
+      server.entfernt[t] = [xaver.kontoId!];
+      server.entfernt[t2] = [xaver.kontoId!];
+      var eintraegeGeholt = 0;
+      server.beiEintraegen = (x) {
+        if (x == t || x == t2) eintraegeGeholt++;
+      };
+      await neuEntsperren(emil, emilCode);
+      expect(server.tresore[t]!['version'], 1);
+      expect(server.tresore[t2]!['version'], 1);
+      expect(status(t, anna), 'aktiv', reason: 'nichts ausgelassen');
+      expect(eintraegeGeholt, 0, reason: 'nichts neu verschlüsselt');
+      expect(emil.gruppenHinweis, allOf(contains('«Team»'), contains('«Zweit»')));
     });
   });
 
@@ -239,6 +372,50 @@ void main() {
       expect(dritt.bekannte.persoenlich, isNull);
       expect(dritt.tresore.where((t) => t.persoenlich), isEmpty);
       expect(dritt.persoenlichWarnung, isNotNull);
+    });
+
+    test('Nachprüfung: Widerspruch beim persönlichen Tresor bricht das Laden nicht ab', () async {
+      final (anna, annaCode) = await person('anna');
+      final (bert, _) = await person('bert');
+      final p = anna.tresorId!;
+      await anna.tresorAnlegen('Team');
+      final t = anna.tresorId!;
+      // Server: Zugang zum persönlichen Tresor angeblich von Bert.
+      server.mitglieder[p]![anna.kontoId!]!['von'] = bert.kontoId!;
+      anna.sperren();
+      await anna.mitCodeEntsperren(annaCode);
+      final pi = anna.tresore.firstWhere((x) => x.id == p);
+      expect(pi.problem, isNotNull);
+      expect(anna.persoenlichWarnung, isNotNull);
+      expect(anna.tresore.firstWhere((x) => x.id == t).problem, isNull, reason: 'der Rest bleibt nutzbar');
+      expect(anna.tresorId, t);
+    });
+
+    test('Nachprüfung: TOFU nur, was auch der lokale Gerätestand kennt; Kandidat ohne andere Mitglieder', () async {
+      final (anna, annaCode) = await person('anna');
+      final (bert, _) = await person('bert');
+      final echt = anna.tresorId!;
+      await anna.tresorAnlegen('Vorstand');
+      final v = anna.tresorId!;
+      // Gleiches Gerät (lokaler Stand kennt «echt»), Ablage weg, Server vertauscht die Arten.
+      server.ablage.clear();
+      server.tresore[echt]!['art'] = 'eigen';
+      server.tresore[v]!['art'] = 'persoenlich';
+      anna.sperren();
+      await anna.mitCodeEntsperren(annaCode);
+      expect(anna.tresore.firstWhere((x) => x.id == v).persoenlich, isFalse, reason: 'Gerät kennt einen anderen');
+      expect(anna.persoenlichWarnung, isNotNull);
+
+      // Neues Gerät: der einzige gemeldete «persönliche» hat ein weiteres Mitglied → kein Kandidat.
+      server.tresore[echt]!['art'] = 'persoenlich';
+      server.mitglieder[echt]!.remove(anna.kontoId!); // echter Tresor verschwiegen
+      server.mitglieder[v]![bert.kontoId!] = {'rolle': 'lesen', 'status': 'aktiv', 'quelle': 'manuell'};
+      server.ablage.clear();
+      final neu = dienst('anna');
+      await neu.kontoLaden();
+      await neu.mitCodeEntsperren(annaCode);
+      expect(neu.bekannte.persoenlich, isNull);
+      expect(neu.tresore.firstWhere((x) => x.id == v).persoenlich, isFalse);
     });
 
     test('Ablage: persönlicher Tresor übersteht JSON und Zusammenführen, einmal gesetzt bleibt er', () {

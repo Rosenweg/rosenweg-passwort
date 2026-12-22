@@ -23,6 +23,8 @@ class FakeServer {
   final kontoVonSub = <String, String>{};
   final tresore = <String, Map<String, dynamic>>{}; // id → {art, name, version, adGruppe}
   final mitglieder = <String, Map<String, Map<String, dynamic>>>{}; // tresor → konto → Mitglied
+  /// Test-Haken: bei jedem Abruf der Einträge eines Tresors.
+  void Function(String tresor)? beiEintraegen;
   final entfernt = <String, List<String>>{}; // tresor → Konto-IDs
   final eintraege = <String, Map<String, Map<String, dynamic>>>{}; // tresor → id → Eintrag
   final verlauf = <String, List<Map<String, dynamic>>>{}; // Eintrag-ID → frühere Fassungen (neueste zuerst)
@@ -441,6 +443,7 @@ class FakeApi implements PasswortApi {
   @override
   Future<Map<String, dynamic>> eintraege(String t, {int seit = 0}) async {
     _mitglied(t);
+    s.beiEintraegen?.call(t);
     final l = (s.eintraege[t] ?? {}).values.where((e) => (e['aenderung'] as int) > seit).toList()
       ..sort((a, b) => (a['aenderung'] as int).compareTo(b['aenderung'] as int));
     return {'eintraege': l, 'stand': s._aenderung};

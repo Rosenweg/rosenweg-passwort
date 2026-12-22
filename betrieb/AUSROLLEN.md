@@ -1467,6 +1467,8 @@ Reihenfolge: **Server → App 0.9.1** (kein Dump nötig, keine Migration).
      dazugehören.
    - Wer nur «Bearbeiten» hat, wechselt nicht mehr, wenn dafür ein Verwalter ausgelassen werden
      müsste: Hinweis «Der Schlüsselwechsel wartet auf einen Verwalter».
+   - Wer den Prüfcode des Erstellers verglichen hat, nimmt ihn (und die von ihm
+     Freigeschalteten) beim Wechsel mit, auch wenn der eigene Zugang von jemand anderem kam.
    - **Persönlicher Tresor:** beim ersten Entsperren mit 0.9.1 merkt sich die App, welcher Tresor
      der persönliche ist. Warnung «Der Server meldet … als deinen persönlichen» → Betrieb
      informieren (der Tresor wird wie ein Gruppentresor behandelt).

@@ -1740,7 +1740,7 @@ class TresorDienst extends ChangeNotifier {
     final behalten = <String>{};
     var markeGeaendert = false;
     // Neunte Prüfung (T1): Persönlich ist nur der Tresor, den die Ablage als eigenen kennt.
-    if (_persoenlichMerken(liste)) markeGeaendert = true;
+    if (await _persoenlichMerken(liste)) markeGeaendert = true;
     final pId = bekannte.persoenlich ?? _persoenlichVorlaeufig;
     final widerspruch = <TresorInfo>[];
     for (final t in liste) {
@@ -1813,8 +1813,12 @@ class TresorDienst extends ChangeNotifier {
             : 'Diesen Tresor hat dir $wer freigegeben, dessen Schlüssel '
                 'die App noch nicht kennt. Vergleiche den Prüfcode mit dieser Person, dann öffnet er sich.';
       } on KryptoFehler catch (f) {
-        if (t.persoenlich) rethrow;
+        // Nachprüfung (T1): Auch ein Fehler beim persönlichen Tresor bricht das Laden nie ab
+        // – nur dieser Tresor bleibt zu, mit Warnung.
         t.problem = f.meldung;
+        if (t.persoenlich) {
+          persoenlichWarnung = 'Dein persönlicher Tresor lässt sich nicht öffnen: ${f.meldung} Bitte den Betrieb informieren.';
+        }
       }
     }
     if (markeGeaendert) await _ablageSpeichern();
@@ -1833,19 +1837,29 @@ class TresorDienst extends ChangeNotifier {
   }
 
   /// Persönlicher Tresor beim Entsperren (neunte Prüfung, T1). Steht er schon in der
-  /// Ablage, gilt nur er. Sonst: gerade eingerichtet ([_neuerPersoenlich]), oder – Konten
-  /// von vor 0.9.1, neues Gerät nach einem Ablage-Rollback – Trust on first use: genau ein
-  /// Tresor, den der Server als persönlich meldet und dessen Zugang man selbst ausgestellt
-  /// hat. Bei mehreren Kandidaten gilt keiner (Warnung). Liefert true, wenn die Ablage zu
-  /// speichern ist.
-  bool _persoenlichMerken(List<TresorInfo> liste) {
-    if (bekannte.persoenlich != null) return false;
+  /// Ablage, gilt nur er. Sonst: gerade eingerichtet ([_neuerPersoenlich]); oder kennt der
+  /// lokale Gerätestand einen, nur dieser; oder – Konten von vor 0.9.1, neues Gerät nach
+  /// einem Ablage-Rollback – Trust on first use: genau ein Tresor, den der Server als
+  /// persönlich meldet, dessen Zugang man selbst ausgestellt hat und der keine anderen
+  /// Mitglieder hat. Bei mehreren Kandidaten gilt keiner (Warnung). Den gemerkten merkt
+  /// sich auch das Gerät. Liefert true, wenn die Ablage zu speichern ist.
+  Future<bool> _persoenlichMerken(List<TresorInfo> liste) async {
+    final lokal = await _lokalPersoenlichLesen();
+    final gemerkt = bekannte.persoenlich;
+    if (gemerkt != null) {
+      if (lokal != gemerkt && ablageAlarm == null) await _lokalPersoenlichSchreiben(gemerkt);
+      return false;
+    }
+    bool kandidat(TresorInfo t) => t.art == 'persoenlich' && t.aktiv && t.zugang?['vonKonto'] == kontoId && t.mitglieder <= 1;
     final neu = _neuerPersoenlich;
     String? id;
     if (neu != null && liste.any((t) => t.id == neu)) {
       id = neu;
+    } else if (lokal != null) {
+      // Das Gerät kennt den persönlichen Tresor schon: nur diesen (z. B. Ablage zurückgespielt).
+      if (liste.any((t) => t.id == lokal && kandidat(t))) id = lokal;
     } else {
-      final kandidaten = liste.where((t) => t.art == 'persoenlich' && t.aktiv && t.zugang?['vonKonto'] == kontoId).toList();
+      final kandidaten = liste.where(kandidat).toList();
       if (kandidaten.length == 1) id = kandidaten.single.id;
     }
     if (id == null) return false;
@@ -1855,7 +1869,27 @@ class TresorDienst extends ChangeNotifier {
       return false;
     }
     _neuerPersoenlich = null;
+    if (lokal != id) await _lokalPersoenlichSchreiben(id);
     return bekannte.persoenlichSetzen(id);
+  }
+
+  /// Persönlicher Tresor im lokalen Gerätestand (sicherer Speicher wie der Ablage-Stand,
+  /// eigener Schlüssel, damit ältere Apps den Ablage-Stand weiter lesen). null = keiner.
+  Future<String?> _lokalPersoenlichLesen() async {
+    try {
+      final s = await ablageStand.lesen('persoenlich|${kontoId!}');
+      return s == null || s.hash.isEmpty ? null : s.hash;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _lokalPersoenlichSchreiben(String id) async {
+    try {
+      await ablageStand.schreiben('persoenlich|${kontoId!}', AblageStand(1, id));
+    } catch (_) {
+      // Speicher nicht verfügbar: dann nur die Ablage (Restrisiko wie N3)
+    }
   }
 
   /// Bei der Einrichtung angelegter persönlicher Tresor (bis er in der Ablage steht).
@@ -2101,20 +2135,26 @@ class TresorDienst extends ChangeNotifier {
     if (ablageAlarm != null) return;
     try {
       // Verwaltete Tresore wechselt der Tresor-Dienst selbst.
+      final wartetAufVerwalter = <String>[];
       for (final t in tresore
           .where((t) => t.gruppe && !t.verwaltet && t.aktiv && t.wechselNoetig && t.rolle.darfSchreiben && t.problem == null)
           .toList()) {
         try {
           await schluesselWechseln(t.id);
-        } on AntwortFehler catch (f) {
+        } on Object catch (f) {
           // Neunte Prüfung (W1): Wer nicht verwaltet, darf beim Server niemanden mit
           // Empfängerbindung und keine Verwalter auslassen. Kann die App so jemanden nicht
-          // nachweisen, wechselt sie nicht und überlässt den Wechsel einem Verwalter.
-          if (f.fehler != 'auslassen_verboten') rethrow;
-          gruppenHinweis = '«${t.anzeigeName}»: Der Schlüsselwechsel wartet auf einen Verwalter. Die App kann nicht '
-              'nachweisen, dass alle Mitglieder, die der Server meldet, zu diesem Tresor gehören.';
-          notifyListeners();
+          // nachweisen, wechselt sie nicht und überlässt den Wechsel einem Verwalter. Das
+          // prüft sie vorher selbst ([WechselWartetAufVerwalter]); 403 nur als Rückfall.
+          if (f is! WechselWartetAufVerwalter && !(f is AntwortFehler && f.fehler == 'auslassen_verboten')) rethrow;
+          wartetAufVerwalter.add(t.anzeigeName);
         }
+      }
+      if (wartetAufVerwalter.isNotEmpty) {
+        gruppenHinweis = 'Der Schlüsselwechsel von ${wartetAufVerwalter.map((n) => '«$n»').join(', ')} wartet auf einen Verwalter. '
+            'Die App kann nicht nachweisen, dass alle Mitglieder, die der Server meldet, zu '
+            '${wartetAufVerwalter.length == 1 ? 'diesem Tresor' : 'diesen Tresoren'} gehören.';
+        notifyListeners();
       }
       // Nach dem Entfernen (auch unterbrochen): Anhänge neu verschlüsseln, im Hintergrund.
       anhaengeNeuVerschluesselnStarten();
@@ -2298,6 +2338,12 @@ class TresorDienst extends ChangeNotifier {
         } else {
           ausgelassen.add(m);
         }
+      }
+      // Wer nicht verwaltet, darf beim Server keine Verwalter und keine Mitglieder mit
+      // Empfängerbindung auslassen (V2). Dann gar nicht erst alles neu verschlüsseln.
+      final meineRolle = alle.where((m) => m.kontoId == kontoId).firstOrNull?.rolle ?? t.rolle;
+      if (meineRolle != Rolle.verwalten && ausgelassen.any((m) => m.rolle == Rolle.verwalten || m.zugangBindung != null)) {
+        throw WechselWartetAufVerwalter(t.anzeigeName);
       }
       final roh = [
         for (final e in ((await api.eintraege(tId))['eintraege'] as List).cast<Map<String, dynamic>>())

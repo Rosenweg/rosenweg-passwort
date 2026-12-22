@@ -519,6 +519,10 @@ bool zugangGebundenVon(Krypto k,
 /// die Zugänge zur Vorversion ([Mitglied.zugangVorher]) statt der aktuellen. Konten
 /// oder Schlüssel, die diese Person selbst aus dem Tresor entfernt hat, nie.
 ///
+/// Rückwärts: Wer den gebundenen Zugang eines schon vertrauten Mitglieds zu dieser
+/// Version ausgestellt hat und dessen Schlüssel geprüft ist, gilt ebenfalls (dann wieder
+/// vorwärts, bis nichts mehr dazukommt).
+///
 /// «Geprüft» allein reicht hier nicht: Ein geprüfter Schlüssel sagt, wem er gehört,
 /// nicht, dass diese Person in diesem Tresor ist.
 Map<String, OeffentlicheSchluessel> tresorVertraute(Krypto k,
@@ -565,6 +569,37 @@ Map<String, OeffentlicheSchluessel> tresorVertraute(Krypto k,
       if (zugangGebundenVon(k,
           tresorId: tresorId, version: version, empfaenger: m.schluessel, versiegelt: versiegelt, bindung: bindung, signierer: signierer)) {
         v[m.kontoId] = m.schluessel;
+        weiter = true;
+      }
+    }
+    // Rückwärts (Nachprüfung der neunten Prüfung): Wer den gebundenen Zugang eines schon
+    // vertrauten Mitglieds zu genau dieser Version ausgestellt hat, hatte diese Version –
+    // aber nur, wenn sein Schlüssel **geprüft** ist. Eine Signatur beweist nicht, dass der
+    // versiegelte Inhalt echt ist; ein vom Server erzeugtes Konto könnte sonst eine
+    // Bindung über den Zugang der Marke ausstellen (deren eigenen Zugang meldet nur der
+    // Server) und wäre danach vertraut. Ein geprüfter Schlüssel gehört einer echten
+    // Person, und deren App signiert eine Bindung nur mit dem Tresorschlüssel in der Hand.
+    for (final m in mitglieder) {
+      final mv = v[m.kontoId];
+      if (mv == null || !k.gleicheSchluessel(m.schluessel, mv.box, mv.sign)) continue;
+      String? von;
+      Uint8List? versiegelt;
+      Uint8List? bindung;
+      if (vorher) {
+        final z = m.zugangVorher;
+        if (z == null || z.version != version) continue;
+        (von, versiegelt, bindung) = (z.von, z.versiegelt, z.bindung);
+      } else {
+        if (!m.aktiv) continue;
+        (von, versiegelt, bindung) = (m.zugangVon, m.zugangVersiegelt, m.zugangBindung);
+      }
+      if (von == null || von == m.kontoId || v.containsKey(von) || versiegelt == null) continue;
+      final x = mitglieder.where((x) => x.kontoId == von).firstOrNull;
+      if (x == null || (!vorher && !x.aktiv) || entfernt(x.schluessel)) continue;
+      if (bekannt.stand(k, x.schluessel) != SchluesselStand.geprueft) continue;
+      if (zugangGebundenVon(k,
+          tresorId: tresorId, version: version, empfaenger: m.schluessel, versiegelt: versiegelt, bindung: bindung, signierer: x.schluessel)) {
+        v[x.kontoId] = x.schluessel;
         weiter = true;
       }
     }
@@ -644,6 +679,15 @@ Freischaltung freischaltungFuer(Krypto k, BekannteSchluessel bekannt, Mitglied m
     SchluesselStand.unbekannt =>
       m.ersetzt != null && bekannt.kennt(m.ersetzt!) ? Freischaltung.warnungNeuerSchluessel : Freischaltung.bestaetigen,
   };
+}
+
+/// Schlüsselwechsel nicht möglich: Wer nicht verwaltet, müsste Verwalter oder Mitglieder
+/// mit Empfängerbindung auslassen (das lehnt der Server ab). Ein Verwalter muss wechseln.
+class WechselWartetAufVerwalter implements Exception {
+  WechselWartetAufVerwalter(this.tresorName);
+  final String tresorName;
+  @override
+  String toString() => 'Der Schlüsselwechsel von «$tresorName» wartet auf einen Verwalter.';
 }
 
 /// Ein Eintrag, wie ihn der Schlüsselwechsel braucht.
