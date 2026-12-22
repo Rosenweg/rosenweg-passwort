@@ -152,9 +152,10 @@ test('Am geteilten Telefon gesperrt: Konto zurücksetzen, Konto-Hülle, Bestäti
   const h = huelle(c, '1234');
   r = await web.post('/geraete', h.body);
   assert.deepEqual([r.status, r.body.feld], [400, 'geraet.art']);
-  // Andere Geräte entfernen nur dort, wo authentik gilt
+  // Andere Geräte entfernen nur dort, wo authentik gilt (seit der achten Prüfung braucht
+  // Entfernen am Telefon zudem die PIN-Sitzung)
   r = await tel.del(`/geraete/${c.einrichtung.geraet.id}`);
-  assert.equal(r.status, 404);
+  assert.deepEqual([r.status, r.body.fehler], [403, 'pin_sitzung']);
   // Ohne PIN-Teil oder Serverhälfte nicht
   r = await tel.post('/geraete', { ...h.body, pin: undefined });
   assert.equal(r.body.feld, 'geraet.pin.nachweis');
@@ -235,7 +236,8 @@ test('Neu einrichten bzw. neue PIN: ersetzt das Gerät dieses Telefons nur mit f
   const c = await K.neuerClient();
   ak.benutzer.push({ uid: 'sub-ida', email: 'ida@rosenweg.test', gruppen: [] });
   assert.equal((await (await u.als('sub-ida')).post('/konto', c.einrichtung)).status, 201);
-  const tel = await u.als(null, { anlage: { email: 'ida@rosenweg.test', ext: '205' } });
+  const kopf = {};
+  const tel = await u.als(null, { anlage: { email: 'ida@rosenweg.test', ext: '205' }, kopf });
   const alt = huelle(c, '1111');
   assert.equal((await tel.post('/geraete', alt.body)).status, 201);
   const neu = huelle(c, '2222');
@@ -250,6 +252,7 @@ test('Neu einrichten bzw. neue PIN: ersetzt das Gerät dieses Telefons nur mit f
   assert.deepEqual(ids, [neu.geraetId]);
   r = await tel.post(`/geraete/${neu.geraetId}/pin`, { nachweis: neu.nachweisFuer('2222') });
   assert.equal(r.status, 200);
+  kopf['x-pin-sitzung'] = r.body.sitzung;
   // Auf einem anderen Telefon geht ein eigenes Gerät ohne Rückfrage
   const tel2 = await u.als(null, { anlage: { email: 'ida@rosenweg.test', ext: '206' } });
   assert.equal((await tel2.post('/geraete', huelle(c, '3333').body)).status, 201);

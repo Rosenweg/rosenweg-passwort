@@ -106,7 +106,10 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
   app.signale.offenEinbinden(api);
 
   // ───── ab hier angemeldet ─────
-  api.use(middleware(pruefen, { dienstTokenSha256: config.dienstTokenSha256, anlage }));
+  // Achte Prüfung (A2): gespeicherte Bindungen (ID-Tokens, für Admins und den Dienst sichtbar) nie als Bearer.
+  const bindungGesperrt = async (token, nutzer) => (await pool.query(
+    'SELECT 1 FROM konto WHERE authentik_sub = $1 AND bindung_token = $2 LIMIT 1', [nutzer.sub, token])).rowCount > 0;
+  api.use(middleware(pruefen, { dienstTokenSha256: config.dienstTokenSha256, anlage, bindungGesperrt }));
   // Der Tresor-Dienst darf nur wenige Endpunkte benutzen (kein eigener Tresor, keine Einträge schreiben).
   api.use((req, res, next) => {
     if (!req.nutzer.dienst || dienst.erlaubtFuerDienst(req.method, req.path)) return next();
@@ -491,10 +494,13 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
     if (!k) return;
     const id = P.uuid(req.params.id, 'id');
     const geloescht = await transaktion(pool, async (db) => {
-      // Erst prüfen, dass das Gerät diesem Konto gehört (am geteilten Telefon nur
-      // Geräte «geteilt»; andere entfernt man dort, wo authentik gilt), dann ändern.
+      // Erst prüfen, dass das Gerät diesem Konto gehört (am geteilten Telefon nur das
+      // Gerät «geteilt» DIESES Telefons und nur mit PIN-Sitzung, achte Prüfung A3; andere
+      // entfernt man dort, wo authentik gilt), dann ändern.
+      const telefon = req.nutzer.geteilt ? [req.nutzer.geteilt.telefon] : [];
       const { rows: [g] } = await db.query(
-        `SELECT id FROM geraet WHERE id = $1 AND konto_id = $2${req.nutzer.geteilt ? " AND art = 'geteilt'" : ''} FOR UPDATE`, [id, k.id]);
+        `SELECT id FROM geraet WHERE id = $1 AND konto_id = $2${req.nutzer.geteilt ? " AND art = 'geteilt' AND telefon_kennung = $3" : ''} FOR UPDATE`,
+        [id, k.id, ...telefon]);
       if (!g) return 0;
       await db.query('UPDATE geraet SET freigegeben_von = NULL WHERE freigegeben_von = $1', [id]);
       const r = await db.query('DELETE FROM geraet WHERE id = $1 AND konto_id = $2 RETURNING art, name', [id, k.id]);

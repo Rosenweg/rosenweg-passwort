@@ -6,8 +6,10 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:passwort_krypto/passwort_krypto.dart' show ausB64;
 import 'package:rosenweg_passwort/dienste/api.dart';
 import 'package:rosenweg_passwort/dienste/geteilt.dart';
+import 'package:rosenweg_passwort/dienste/gruppen.dart' show bestaetigungNonce, widerrufNonce;
 import 'package:rosenweg_passwort/dienste/konto.dart';
 import 'package:rosenweg_passwort/dienste/signale.dart';
 
@@ -57,6 +59,12 @@ class FakeServer {
 
   /// Letzte Bestätigung (Admin-Konto, Ziel, ID-Token).
   final bestaetigt = <(String, String, String)>[];
+
+  /// Achte Prüfung (A1): Widerrufe und Rücknahmen (Admin-Konto, Ziel, Zeit, Signatur, Rücknahme?).
+  final widerrufe = <({String admin, String konto, String zeit, String signatur, bool zurueck})>[];
+
+  /// Achte Prüfung (A4): verbrauchte nonces der frischen Anmeldung (wie konto_nonce).
+  final verbrauchteNoncen = <String>{};
 
   /// Geräte je Konto (mit Serverhälfte bei Art «konto»).
   final geraete = <String, List<Map<String, dynamic>>>{};
@@ -741,19 +749,34 @@ class FakeApi implements PasswortApi {
   }
 
   @override
-  Future<void> bestaetigen(String kontoId, String signatur, String idToken) async {
+  Future<void> bestaetigen(String kontoId, String signatur, String idToken, String zufall) async {
     if (!s.admins.contains(sub)) throw _fehler(403, 'nur_admin');
     final b = s.bestaetigungen[kontoId] ?? (throw _fehler(404, 'unbekannt'));
     if (kontoId == _ich) throw _fehler(403, 'selbst');
     if (b['bestaetigt'] != null) throw _fehler(409, 'schon_bestaetigt');
+    // Wie der Server seit der achten Prüfung (A4): nonce mit Zufall, jede nur einmal.
+    final kt = s.konten[kontoId]!;
+    final nonce = bestaetigungNonce(kontoId, ausB64(kt['boxPublic'] as String), ausB64(kt['signPublic'] as String), zufall);
+    if (idToken != 'id-token-$nonce') throw _fehler(403, 'frische_anmeldung', {'grund': 'nonce'});
+    if (!s.verbrauchteNoncen.add(nonce)) throw _fehler(403, 'frische_anmeldung', {'grund': 'schon_verwendet'});
     b.addAll({'vonKonto': _ich, 'signatur': signatur, 'bestaetigt': DateTime.now().toUtc().toIso8601String()});
     s.bestaetigt.add((_ich, kontoId, idToken));
   }
 
   @override
-  Future<void> bestaetigungWiderrufen(String kontoId) async {
+  Future<void> bestaetigungWiderrufen(String kontoId,
+      {required String signatur, required String idToken, required String zufall, required String zeit, bool zurueck = false}) async {
     if (!s.admins.contains(sub)) throw _fehler(403, 'nur_admin');
-    (s.bestaetigungen[kontoId] ?? (throw _fehler(404, 'unbekannt')))['widerrufen'] = DateTime.now().toUtc().toIso8601String();
+    final b = s.bestaetigungen[kontoId] ?? (throw _fehler(404, 'unbekannt'));
+    if (zurueck && b['widerrufen'] == null) throw _fehler(409, 'nicht_widerrufen');
+    if (!zurueck && b['widerrufen'] != null) throw _fehler(409, 'schon_widerrufen');
+    // Wie der Server (A1): frische Anmeldung mit eigener nonce; die Signatur prüft der Dienst (Test).
+    final kt = s.konten[kontoId]!;
+    final nonce = widerrufNonce(kontoId, ausB64(kt['boxPublic'] as String), ausB64(kt['signPublic'] as String), zufall, zurueck: zurueck);
+    if (idToken != 'id-token-$nonce') throw _fehler(403, 'frische_anmeldung', {'grund': 'nonce'});
+    if (!s.verbrauchteNoncen.add(nonce)) throw _fehler(403, 'frische_anmeldung', {'grund': 'schon_verwendet'});
+    s.widerrufe.add((admin: _ich, konto: kontoId, zeit: zeit, signatur: signatur, zurueck: zurueck));
+    b['widerrufen'] = zurueck ? null : DateTime.now().toUtc().toIso8601String();
   }
 
   @override

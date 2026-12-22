@@ -211,8 +211,12 @@ const sitzungHash = (t) => crypto.createHash('sha256').update(String(t)).digest(
  * Schreibende Anfragen eines Tokens der Anlage, die eine Sitzung nach dem
  * PIN-Nachweis brauchen (N6): Einträge und Anhänge anlegen, ändern, in den
  * Papierkorb und zurück (alles Schreibende unter /tresore/:t/eintraege bzw. /anhaenge).
+ * Seit der achten Prüfung (A3) auch ein Gerät entfernen (DELETE /geraete/:id) – und
+ * dann nur das Gerät dieses Telefons (app.js).
  */
 const MIT_SITZUNG = /^\/tresore\/[^/]+\/(eintraege|anhaenge)(\/|$)/;
-const brauchtSitzung = (methode, pfad) => methode !== 'GET' && MIT_SITZUNG.test(pfad);
+const GERAET_ENTFERNEN = /^\/geraete\/[^/]+$/;
+const brauchtSitzung = (methode, pfad) => (methode !== 'GET' && MIT_SITZUNG.test(pfad))
+  || (methode === 'DELETE' && GERAET_ENTFERNEN.test(pfad));
 
 module.exports = { einbinden, geteiltNonce, pinLesen, geraetZusatz, brauchtSitzung };

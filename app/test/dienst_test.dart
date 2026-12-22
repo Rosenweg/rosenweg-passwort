@@ -4,6 +4,7 @@
 // Bestätigen mit frischer Anmeldung, Widerruf, untergeschobener Dienst,
 // neuer Dienstschlüssel (braucht eine neue App-Version), «diese Passwörter ändern» nach einem Wechsel durch
 // den Dienst. Der Tresor-Dienst selbst wird hier im Test nachgespielt.
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -26,6 +27,7 @@ class FakeAnmeldung implements Anmeldung {
   bool get bleibtInApp => false;
   String? nonce;
   String? _auftrag;
+  String? get auftrag => _auftrag;
   bool zurueck = false;
 
   @override
@@ -75,8 +77,12 @@ void main() {
     test('nonce wie beim Server', () {
       final box = Uint8List(32)..fillRange(0, 32, 1);
       final sign = Uint8List(32)..fillRange(0, 32, 2);
-      // Wert aus server/lib/dienst.js bestaetigungNonce
-      expect(bestaetigungNonce('5d4c3b2a-1908-4f7e-8d5c-4b3a29180f7e', box, sign), 'eXyV1vqwxcJWs3aUdtkJRnUHD_ncC_UbFIeONykrcjY');
+      // Werte aus server/lib/dienst.js bestaetigungNonce bzw. widerrufNonce (achte Prüfung: mit Zufall)
+      const id = '5d4c3b2a-1908-4f7e-8d5c-4b3a29180f7e';
+      const z = 'zufall-zufall-zufall-zufall';
+      expect(bestaetigungNonce(id, box, sign, z), 'dtEAM4ny1E-sq5twghayltMjvbhV3F39zfs6plWuVXY');
+      expect(widerrufNonce(id, box, sign, z), 'kyZW1KXibCXTO5d4M-tl-1UMyv3iIzeGAfrn29vUnSg');
+      expect(widerrufNonce(id, box, sign, z, zurueck: true), 'VZELfe8BZNCQ6XFFxwkpiCw7GSesE1kFzQ0ePR3Iw5M');
     });
 
     test('nur der eingebaute Dienstschlüssel, bestätigt und nicht widerrufen (N2)', () {
@@ -197,7 +203,8 @@ void main() {
       expect(anna.offeneBestaetigungen, 1);
       expect(anna.fingerabdruckVon(offen), k.pruefcodeVon(dienst.$2));
       await anna.bestaetigenStarten(offen);
-      expect(anmeldungen['anna']!.nonce, bestaetigungNonce(dienst.$2.kontoId, dienst.$2.box, dienst.$2.sign));
+      final zufall = (jsonDecode(anmeldungen['anna']!.auftrag!) as Map<String, dynamic>)['zufall'] as String;
+      expect(anmeldungen['anna']!.nonce, bestaetigungNonce(dienst.$2.kontoId, dienst.$2.box, dienst.$2.sign, zufall));
       anna.sperren();
       anmeldungen['anna']!.zurueck = true;
       await anna.starten();
@@ -261,8 +268,18 @@ void main() {
       expect(bert.tresore.firstWhere((t) => t.id == tId).problem, contains('hat sich geändert'));
       server.konten[dienst.$2.kontoId] = dienstEcht;
 
-      // Widerruf: Apps nehmen nichts mehr an
-      await anna.bestaetigungWiderrufen((await anna.bestaetigungenLaden()).single);
+      // Widerruf (achte Prüfung: frische Anmeldung und Signatur): Apps nehmen nichts mehr an
+      await anna.widerrufenStarten((await anna.bestaetigungenLaden()).single);
+      final wz = (jsonDecode(anmeldungen['anna']!.auftrag!) as Map<String, dynamic>)['zufall'] as String;
+      expect(anmeldungen['anna']!.nonce, widerrufNonce(dienst.$2.kontoId, dienst.$2.box, dienst.$2.sign, wz));
+      expect(server.bestaetigungen[dienst.$2.kontoId]!['widerrufen'], isNull, reason: 'erst nach der Rückkehr');
+      anna.sperren();
+      anmeldungen['anna']!.zurueck = true;
+      await anna.starten();
+      await anna.mitCodeEntsperren(annaCode);
+      expect(anna.dienstMeldung, contains('widerrufen'));
+      final wr = server.widerrufe.single;
+      expect(k.widerrufPruefen(oeffentlich(anna), dienst.$2, wr.zeit, ausB64(wr.signatur)), isTrue);
       bert.sperren();
       await bert.mitCodeEntsperren(bertCode);
       expect(bert.tresore.firstWhere((t) => t.id == tId).problem, contains('widerrufen'));

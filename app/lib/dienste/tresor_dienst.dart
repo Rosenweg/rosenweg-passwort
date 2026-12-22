@@ -2594,8 +2594,40 @@ class TresorDienst extends ChangeNotifier {
       if (b.bindung == null) throw StateError(ohneBindungText);
       sub = (await bindungPruefen(b)).sub;
     }
-    final auftrag = jsonEncode({'konto': b.kontoId, 'zweck': b.zweck, 'name': b.name, 'box': hex(o.box), 'sign': hex(o.sign), 'sub': ?sub});
-    await _mitAnmeldung(() => anmeldung.frischAnmelden(nonce: bestaetigungNonce(b.kontoId, o.box, o.sign), auftrag: auftrag));
+    // Achte Prüfung (A4): nonce mit Zufall (reist im Auftrag mit), der Server nimmt jede nur einmal.
+    final zufall = _zufallText();
+    final auftrag = jsonEncode({
+      'konto': b.kontoId, 'zweck': b.zweck, 'name': b.name, 'box': hex(o.box), 'sign': hex(o.sign), 'sub': ?sub, 'zufall': zufall,
+    });
+    await _mitAnmeldung(() => anmeldung.frischAnmelden(nonce: bestaetigungNonce(b.kontoId, o.box, o.sign, zufall), auftrag: auftrag));
+    await _nachFrischerAnmeldung();
+  }
+
+  /// Widerrufen (Dienst: die Apps nehmen nichts mehr von ihm an) bzw. ablehnen, oder
+  /// ([zurueck]) einen Widerruf des Dienstes zurücknehmen. Seit der achten Prüfung (A1) wie das
+  /// Bestätigen: Schritt 1 frische Anmeldung (verlässt im Browser die Seite), Schritt 2 nach der
+  /// Rückkehr und dem Entsperren mit dem eigenen Kontoschlüssel signieren
+  /// ([_bestaetigungAbschliessen]). Der Tresor-Dienst prüft die Signatur selbst.
+  Future<void> widerrufenStarten(Bestaetigung b, {bool zurueck = false}) async {
+    final o = b.schluessel;
+    krypto.oeffentlichePruefen(o);
+    if (zurueck) {
+      if (!b.dienst) throw StateError('Zurücknehmen geht nur beim Tresor-Dienst; eine abgelehnte Person fragt der Dienst neu an.');
+      if (!dienstPin.passt(krypto, o)) {
+        throw KryptoFehler('Dieser Schlüssel ist nicht der in die App eingebaute Schlüssel des Tresor-Dienstes. Nicht zurücknehmen.');
+      }
+    }
+    final zufall = _zufallText();
+    final auftrag = jsonEncode({
+      'aktion': zurueck ? 'zuruecknehmen' : 'widerrufen',
+      'konto': b.kontoId, 'zweck': b.zweck, 'name': b.name, 'box': hex(o.box), 'sign': hex(o.sign), 'zufall': zufall,
+    });
+    await _mitAnmeldung(
+        () => anmeldung.frischAnmelden(nonce: widerrufNonce(b.kontoId, o.box, o.sign, zufall, zurueck: zurueck), auftrag: auftrag));
+    await _nachFrischerAnmeldung();
+  }
+
+  Future<void> _nachFrischerAnmeldung() async {
     // App: zurück von authentik, ohne Neuladen. Ist der Tresor noch offen, gleich
     // signieren; sonst nach dem Entsperren (wie im Browser).
     if (anmeldung.bleibtInApp) {
@@ -2612,8 +2644,17 @@ class TresorDienst extends ChangeNotifier {
   Future<void> _bestaetigungAbschliessen() async {
     final f = _frisch!;
     _frisch = null;
+    final Map<String, dynamic> a;
     try {
-      final a = jsonDecode(f.auftrag) as Map<String, dynamic>;
+      a = jsonDecode(f.auftrag) as Map<String, dynamic>;
+    } catch (e) {
+      dienstMeldung = 'Bestätigen ging nicht: ${_text(e)}';
+      return notifyListeners();
+    }
+    if (a['aktion'] == 'widerrufen' || a['aktion'] == 'zuruecknehmen') return _widerrufAbschliessen(f.idToken, a);
+    try {
+      final zufall = a['zufall'];
+      if (zufall is! String) throw StateError('Bitte nochmals bestätigen (Anmeldung einer älteren App-Version).');
       final b = (await bestaetigungenLaden()).where((b) => b.kontoId == a['konto'] && b.zweck == a['zweck']).firstOrNull;
       if (b != null && b.bestaetigt != null && b.widerrufen == null) {
         // Schon erledigt, z. B. zweimal auf «Bestätigen» (die Liste war noch nicht neu geladen).
@@ -2641,7 +2682,7 @@ class TresorDienst extends ChangeNotifier {
         }
         sig = krypto.kontoBestaetigen(_konto!, kontoId!, b.schluessel, sub);
       }
-      await api.bestaetigen(b.kontoId, b64(sig), f.idToken);
+      await api.bestaetigen(b.kontoId, b64(sig), f.idToken, zufall);
       if (bekannte.merken(krypto, b.schluessel, geprueft: true, name: b.dienst ? 'Tresor-Dienst' : b.name)) await _ablageSpeichern();
       await bestaetigungenLaden();
       dienstMeldung = b.dienst
@@ -2650,6 +2691,7 @@ class TresorDienst extends ChangeNotifier {
     } on AntwortFehler catch (e) {
       dienstMeldung = switch (e.fehler) {
         'frische_anmeldung' => 'Die Anmeldung war nicht frisch genug. Bitte nochmals bestätigen.',
+        'app_zu_alt' => 'Bitte nochmals bestätigen.',
         'selbst' => 'Den eigenen Schlüssel muss ein anderer Admin bestätigen.',
         'ohne_bindung' => ohneBindungText,
         _ => 'Bestätigen ging nicht: ${_text(e)}',
@@ -2665,10 +2707,51 @@ class TresorDienst extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Widerrufen (Dienst: die Apps nehmen nichts mehr von ihm an) bzw. ablehnen.
-  Future<void> bestaetigungWiderrufen(Bestaetigung b) async {
-    await api.bestaetigungWiderrufen(b.kontoId);
-    await bestaetigungenLaden();
+  /// Widerruf bzw. Rücknahme, Schritt 2 (nach der frischen Anmeldung und dem Entsperren):
+  /// dieselben Schlüssel wie beim Start? Dann Zeit und Schlüssel mit dem eigenen Kontoschlüssel
+  /// signieren und mit dem ID-Token zum Server (achte Prüfung, A1).
+  Future<void> _widerrufAbschliessen(String idToken, Map<String, dynamic> a) async {
+    final zurueck = a['aktion'] == 'zuruecknehmen';
+    final was = zurueck ? 'Zurücknehmen' : (a['zweck'] == 'dienst' ? 'Widerrufen' : 'Ablehnen');
+    try {
+      final b = (await bestaetigungenLaden()).where((b) => b.kontoId == a['konto'] && b.zweck == a['zweck']).firstOrNull;
+      if (b == null) throw StateError('Diese Bestätigung gibt es nicht mehr.');
+      if (hex(b.schluessel.box) != a['box'] || hex(b.schluessel.sign) != a['sign']) {
+        throw KryptoFehler('Die Schlüssel haben sich seit dem Start geändert. Bitte nochmals.');
+      }
+      if (!zurueck && b.widerrufen != null) {
+        dienstMeldung = b.dienst ? 'Der Tresor-Dienst ist schon widerrufen.' : 'Der Schlüssel von ${b.name} ist schon abgelehnt.';
+        return notifyListeners();
+      }
+      if (zurueck) {
+        if (!b.dienst || !dienstPin.passt(krypto, b.schluessel)) {
+          throw KryptoFehler('Dieser Schlüssel ist nicht der in die App eingebaute Schlüssel des Tresor-Dienstes.');
+        }
+        if (b.widerrufen == null) {
+          dienstMeldung = 'Der Tresor-Dienst ist nicht widerrufen.';
+          return notifyListeners();
+        }
+      }
+      final zeit = DateTime.fromMillisecondsSinceEpoch(DateTime.now().millisecondsSinceEpoch, isUtc: true).toIso8601String();
+      final sig = krypto.widerrufSignieren(_konto!, kontoId!, b.schluessel, zeit, zurueck: zurueck);
+      await api.bestaetigungWiderrufen(b.kontoId, signatur: b64(sig), idToken: idToken, zufall: a['zufall'] as String, zeit: zeit, zurueck: zurueck);
+      await bestaetigungenLaden();
+      dienstMeldung = zurueck
+          ? 'Der Widerruf des Tresor-Dienstes ist zurückgenommen.'
+          : b.dienst
+          ? 'Der Tresor-Dienst ist widerrufen. Die Apps nehmen nichts mehr von ihm an.'
+          : 'Der Schlüssel von ${b.name} ist abgelehnt.';
+    } on AntwortFehler catch (e) {
+      dienstMeldung = switch (e.fehler) {
+        'frische_anmeldung' => 'Die Anmeldung war nicht frisch genug. Bitte nochmals.',
+        'schon_widerrufen' => 'Schon widerrufen.',
+        'nicht_widerrufen' => 'Der Tresor-Dienst ist nicht widerrufen.',
+        _ => '$was ging nicht: ${_text(e)}',
+      };
+    } catch (e) {
+      dienstMeldung = '$was ging nicht: ${_text(e)}';
+    }
+    notifyListeners();
   }
 
   Future<Map<String, dynamic>> tresorProtokoll(String tId) => api.tresorProtokoll(tId);

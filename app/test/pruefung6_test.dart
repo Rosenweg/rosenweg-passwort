@@ -34,6 +34,7 @@ class BindungsAnmeldung implements Anmeldung {
   final FakeAuthentik authentik;
   final bool bleibt;
   String? nonce;
+  String? letzterAuftrag;
   ({String auftrag, String idToken})? _frisch;
   bool zurueck = false;
 
@@ -50,6 +51,7 @@ class BindungsAnmeldung implements Anmeldung {
   @override
   Future<void> frischAnmelden({required String nonce, required String auftrag}) async {
     this.nonce = nonce;
+    letzterAuftrag = auftrag;
     _frisch = (auftrag: auftrag, idToken: 'id-token-$nonce');
   }
 
@@ -302,7 +304,8 @@ void main() {
       final offen = (await anna.bestaetigungenLaden()).firstWhere((b) => b.kontoId == bob.kontoId);
       await anna.bestaetigenStarten(offen);
       final ob = oeffentlich(bob.kontoId!);
-      expect(a.nonce, bestaetigungNonce(bob.kontoId!, ob.box, ob.sign), reason: 'nur die Bestätigung, keine Bindung');
+      final zufall = (jsonDecode(a.letzterAuftrag!) as Map<String, dynamic>)['zufall'] as String;
+      expect(a.nonce, bestaetigungNonce(bob.kontoId!, ob.box, ob.sign, zufall), reason: 'nur die Bestätigung, keine Bindung');
       expect(server.bindungen[anna.kontoId], isNull);
     });
   });

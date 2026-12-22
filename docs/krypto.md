@@ -512,7 +512,11 @@ prüft selbst:
 - `sub` nicht leer, nicht `dienst:…`.
 
 Ein ID-Token ist signiert, nicht geheim (Name, Benutzername, E-Mail, Gruppen, `at_hash`); Access-
-und Refresh-Token speichert die App nie beim Server. `GET /bestaetigungen` und `GET /dienst/stand`
+und Refresh-Token speichert die App nie beim Server. Als Zugangstoken (Bearer) nimmt der Server ein
+ID-Token seit der achten Prüfung (A2) nicht an: Ein Token mit `nonce`, aber ohne `azp` ist ein
+ID-Token (authentik setzt `azp` in Access-Tokens), und ein als Bindung gespeichertes Token gilt nie
+als Bearer – auch wenn authentik `azp` setzen sollte. Sonst hätte jeder Admin (und der Dienst), der
+die Bindung zum Prüfen bekommt, sich bis zu deren `exp` als die Person anmelden können. `GET /bestaetigungen` und `GET /dienst/stand`
 liefern die Bindung je Konto mit. Die Admin-App zeigt Name, Benutzername und E-Mail **aus dem
 Token** und signiert dessen `sub`; ohne gültige Bindung lässt sich eine Person nicht bestätigen
 (der Server antwortet zudem `409 ohne_bindung`). Testvektor (RS256, ES256, abgelehnte Fälle):
@@ -522,14 +526,45 @@ Token** und signiert dessen `sub`; ohne gültige Bindung lässt sich eine Person
 (`prompt=login`, `max_age=0`). Das ID-Token trägt
 
 ```
-nonce = base64url(SHA-256('rwpw1|bestaetigen|<Konto>|<boxPk hex>|<signPk hex>'))   (ohne «=»)
+zufall = 24 Byte Zufall, base64url (ohne «=»), reist im Auftrag der Anmeldung mit
+nonce  = base64url(SHA-256('rwpw1|bestaetigen|<Konto>|<boxPk hex>|<signPk hex>|<zufall>'))   (ohne «=»)
 ```
 
-und `auth_time`. Der Server nimmt die Bestätigung nur an, wenn Aussteller, Empfänger (`aud`),
-`sub` (= der angemeldete Admin), `nonce` (= genau diese Schlüssel) stimmen und `auth_time`
-höchstens `BESTAETIGUNG_FRISCH_S` (600 s) alt ist, und nie für das eigene Konto (Admin ≠
-Betroffener). Die App prüft vor dem Signieren, dass die Schlüssel noch dieselben sind wie beim
+und `auth_time`; `zufall` geht mit (`POST /bestaetigungen/:konto` mit `signatur`, `idToken`,
+`zufall`). Der Server nimmt die Bestätigung nur an, wenn Aussteller, Empfänger (`aud`),
+`sub` (= der angemeldete Admin), `nonce` (= genau diese Schlüssel und dieser Zufall) stimmen und
+`auth_time` höchstens `BESTAETIGUNG_FRISCH_S` (600 s) alt ist, und nie für das eigene Konto (Admin ≠
+Betroffener). **Jede nonce gilt nur einmal** (Tabelle `konto_nonce` wie beim Entsperren, achte
+Prüfung A4; bis dahin war die nonce fest – Konto und Schlüssel –, ein Server konnte eine frische
+Anmeldung innert der Frist für dieselben Schlüssel nochmals vorlegen). Ohne `zufall` (ältere App):
+`409 app_zu_alt`. Die App prüft vor dem Signieren, dass die Schlüssel noch dieselben sind wie beim
 Vergleich vor der Anmeldung.
+
+**Widerruf und Rücknahme (seit der achten Prüfung, A1):** Widerrufen (Dienst) bzw. ablehnen
+(Person) geht nur noch wie Bestätigen: frische Anmeldung mit
+
+```
+nonce = base64url(SHA-256('rwpw1|widerrufen|<Konto>|<boxPk hex>|<signPk hex>|<zufall>'))
+      | base64url(SHA-256('rwpw1|widerruf-zuruecknehmen|<Konto>|<boxPk hex>|<signPk hex>|<zufall>'))   (Rücknahme)
+```
+
+(jede nur einmal) und Signatur des Admins mit seinem Kontoschlüssel:
+
+```
+signatur = Ed25519(adminSign, 'rwpw1|bestaetigung-widerruf|<Konto>|<Admin-Konto>|<zeit>' ‖ boxPk ‖ signPk)
+         | Ed25519(adminSign, 'rwpw1|bestaetigung-widerruf-zurueck|<Konto>|<Admin-Konto>|<zeit>' ‖ boxPk ‖ signPk)   (Rücknahme)
+zeit     = ISO 8601 in UTC, z. B. 2026-12-22T10:15:30.123Z (die App wählt sie; der Server nimmt nur ±600 s um jetzt)
+```
+
+`POST /bestaetigungen/:konto/widerrufen` bzw. `…/widerruf-zuruecknehmen` mit `signatur`, `idToken`,
+`zufall`, `zeit`. Zurücknehmen geht nur beim Tresor-Dienst (eine abgelehnte Person fragt der Dienst
+ohnehin neu an), nur mit einer Zeit nach der des Widerrufs, und die App signiert sie nur für den
+eingebauten Dienstschlüssel. Der Server speichert Admin, Zeit und Signatur (Migration 015) und
+liefert sie in `/dienst/stand` (`ich.widerruf`, `ich.zurueck`, `bestaetigungen[].widerruf`). Der
+**Dienst prüft sie selbst** gegen seine verankerten Admin-Schlüssel (unten, «Was der Dienst
+prüft»). Ohne `zufall` (ältere App): `409 app_zu_alt`. Die Zwecke sind von der Bestätigung getrennt:
+Eine Bestätigung gilt nie als Widerruf, ein Widerruf nie als Rücknahme. Testvektor: Abschnitt
+`dienst.widerruf` und `dienst.widerrufZurueck`.
 
 ### Eingebauter Dienstschlüssel (Apps, seit 0.7.1, N2)
 
@@ -634,10 +669,19 @@ eingebaute ist.
   nennen **und** alle gemerkten Konten laut authentik (gemerkter sub) genau in dieser Gruppe sind
   (sechste Prüfung); danach ALARM `gruppe_uebernommen`, bis am Dienst `gruppe-bestaetigen` lief
   (Ablage `quittieren["gruppe:<id>"]`).
+- **Widerruf (achte Prüfung, A1):** Meldet der Server den Dienst als widerrufen, gilt das nur mit
+  gültiger Signatur (`bestaetigung-widerruf`, oben) eines **verankerten** Admins (Schlüssel aus
+  `admins`, nie vom Server). Dann merkt der Dienst ihn (`widerruf = { kontoId, zeit, von, gesehen }`)
+  und bleibt widerrufen – auch wenn der Server den Widerruf später nicht mehr meldet (ALARM
+  `widerruf_unterdrueckt`) –, bis eine gültige Rücknahme (`bestaetigung-widerruf-zurueck`) mit
+  späterer Zeit vorliegt. Ohne gültige Signatur: ALARM `widerruf_ungueltig`, der Dienst tut nichts
+  (der Server lässt ihn ohnehin nicht), merkt ihn aber nicht. Ein abgelehnter Schlüssel einer
+  Person bleibt abgelehnt (der Dienst fragt neu an); fehlt die gültige Signatur: ALARM
+  `widerruf_ungueltig:<konto>` (absenken kann der Server ohnehin).
 - **Ohne Anker** (dritte Prüfung, N4): Ist kein Admin verankert, verankert er niemanden selbst
   und gibt keine Zugänge, bis `tresor-dienst.js admin-verankern` lief.
 - **Ablage:** Alles liegt in seiner Ablage beim Server (Format wie oben, `v: 1`,
-  `{"freigegeben":{sub:{kontoId,box,sign,seit}},"admins":{sub:{kontoId,box,sign,seit,quelle}},"anfragen":{kontoId:{box,sign,zeit,grund}},"tresore":{…},"ausgetreten":{sub:zeit},"quittieren":{"gruppe:<id>"|"pin:<sub>"|"sub:<konto>"|"zurueck:<sub>":{…}},"bindungen":{kontoId:{sub,seit,iat}},"ersetzt":{sub:[…]},"adminListeVersion":n}`),
+  `{"freigegeben":{sub:{kontoId,box,sign,seit}},"admins":{sub:{kontoId,box,sign,seit,quelle}},"anfragen":{kontoId:{box,sign,zeit,grund}},"tresore":{…},"ausgetreten":{sub:zeit},"quittieren":{"gruppe:<id>"|"pin:<sub>"|"sub:<konto>"|"zurueck:<sub>":{…}},"bindungen":{kontoId:{sub,seit,iat}},"ersetzt":{sub:[…]},"widerruf":{kontoId,zeit,von,gesehen}?,"adminListeVersion":n}`),
   verschlüsselt mit seinem Kontogeheimnis.
 - **Lokaler Stand (N5):** Version und SHA-256 des Umschlags der zuletzt gesehenen Ablage liegen
   zusätzlich in `/daten/ablage-stand.json` (Volume). Leere, ältere oder bei gleicher Version

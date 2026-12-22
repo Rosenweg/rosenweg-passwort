@@ -223,9 +223,14 @@ class PasswortApi {
   Future<List<Map<String, dynamic>>> verwaltet() async =>
       ((await _anfrage('GET', '/verwaltet'))['tresore'] as List).cast<Map<String, dynamic>>();
   Future<Map<String, dynamic>> bestaetigungen() => _anfrage('GET', '/bestaetigungen');
-  Future<void> bestaetigen(String kontoId, String signatur, String idToken) =>
-      _anfrage('POST', '/bestaetigungen/$kontoId', {'signatur': signatur, 'idToken': idToken});
-  Future<void> bestaetigungWiderrufen(String kontoId) => _anfrage('POST', '/bestaetigungen/$kontoId/widerrufen', const {});
+  Future<void> bestaetigen(String kontoId, String signatur, String idToken, String zufall) =>
+      _anfrage('POST', '/bestaetigungen/$kontoId', {'signatur': signatur, 'idToken': idToken, 'zufall': zufall});
+
+  /// Achte Prüfung (A1): Widerruf bzw. Rücknahme ([zurueck]) nur mit frischer Anmeldung und Signatur.
+  Future<void> bestaetigungWiderrufen(String kontoId,
+          {required String signatur, required String idToken, required String zufall, required String zeit, bool zurueck = false}) =>
+      _anfrage('POST', '/bestaetigungen/$kontoId/${zurueck ? 'widerruf-zuruecknehmen' : 'widerrufen'}',
+          {'signatur': signatur, 'idToken': idToken, 'zufall': zufall, 'zeit': zeit});
   Future<List<Map<String, dynamic>>> hinweise() async =>
       ((await _anfrage('GET', '/hinweise'))['hinweise'] as List).cast<Map<String, dynamic>>();
   Future<void> hinweisGesehen(int id) => _anfrage('DELETE', '/hinweise/$id');

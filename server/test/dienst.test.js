@@ -6,7 +6,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { umgebung, uuid, DIENST_TOKEN, bestaetigungText } = require('./hilfe');
+const { umgebung, uuid, DIENST_TOKEN, bestaetigungText, widerrufen } = require('./hilfe');
 const { signalWecker, sseLeser } = require('../lib/dienstsignale');
 const K = require('./klient');
 const KR = require('../lib/krypto');
@@ -75,8 +75,9 @@ async function bestaetigen(admin, kontoId, { authTime, nonce, zweck = KR.ZWECK_D
   const sk = (await admin.api.get(`/konten/${kontoId}/schluessel`)).body;
   const o = { kontoId, box: B(sk.boxPublic), sign: B(sk.signPublic), signatur: B(sk.signatur) };
   const signatur = admin.c.signieren(await bestaetigungText(u.pool, zweck, kontoId, admin.id, o.box, o.sign));
-  const idToken = await u.idToken(admin.sub, { nonce: nonce ?? bestaetigungNonce(kontoId, o.box, o.sign), authTime });
-  return admin.api.post(`/bestaetigungen/${kontoId}`, { signatur: b64(signatur), idToken });
+  const zufall = require('node:crypto').randomBytes(24).toString('base64url');
+  const idToken = await u.idToken(admin.sub, { nonce: nonce ?? bestaetigungNonce(kontoId, o.box, o.sign, zufall), authTime });
+  return admin.api.post(`/bestaetigungen/${kontoId}`, { signatur: b64(signatur), idToken, zufall });
 }
 
 /** Admin bestätigt die Kontoschlüssel von Mitgliedern (H2: ohne das kein Zugang vom Dienst). */
@@ -358,7 +359,10 @@ test('Widerruf und neuer Dienstschlüssel: Mitglieder schalten den neuen Dienst 
 
   // Widerruf: danach tut der Dienst nichts mehr
   assert.equal((await eva.api.post(`/bestaetigungen/${neu}/widerrufen`)).status, 403, 'nur Admins');
-  assert.equal((await admin.api.post(`/bestaetigungen/${neu}/widerrufen`)).status, 200);
+  // Achte Prüfung (A1): nur mit frischer Anmeldung und Signatur
+  assert.equal((await admin.api.post(`/bestaetigungen/${neu}/widerrufen`)).status, 409, 'ältere App');
+  const w = await widerrufen(u, admin, neu);
+  assert.equal(w.status, 200, JSON.stringify(w.body));
   e = await d.lauf();
   assert.equal(e.status, 'widerrufen');
   assert.ok((await admin.api.get(`/konten/${neu}/schluessel`)).body.bestaetigung.widerrufen);

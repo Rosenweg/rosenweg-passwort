@@ -82,11 +82,17 @@ function pruefer(oidc, opt = {}) {
     if (typeof payload.sub !== 'string' || !payload.sub) throw new AnmeldeFehler('ohne_sub');
     // «dienst:…» ist für den Tresor-Dienst reserviert (authentik vergibt Hashes).
     if (payload.sub.startsWith(DIENST_PRAEFIX)) throw new AnmeldeFehler('sub_reserviert');
+    // Achte Prüfung (A2): Ein ID-Token ist kein Zugangstoken. authentik setzt in Access-Tokens
+    // immer azp (= Client); ein Token mit nonce, aber ohne azp ist ein ID-Token (Bindung,
+    // frische Anmeldung) – das sehen auch Admins und der Tresor-Dienst (Bindung), nie als Bearer.
+    if (payload.nonce != null && payload.azp == null) throw new AnmeldeFehler('id_token');
     return {
       sub: payload.sub,
       name: String(payload.name || payload.preferred_username || payload.email || ''),
       email: typeof payload.email === 'string' ? payload.email : null,
       gruppen: Array.isArray(payload.groups) ? payload.groups.filter((g) => typeof g === 'string') : [],
+      // Für die Middleware: Tokens mit nonce gegen gespeicherte Bindungen prüfen (bindungGesperrt).
+      mitNonce: payload.nonce != null,
     };
   };
   pruefen.idToken = idToken;
@@ -114,8 +120,11 @@ function dienstPruefen(sha256hex, geheimnis) {
  * Express-Middleware: setzt req.nutzer oder antwortet 401.
  * [anlage] (lib/anlage.js, anlagePruefer): Anlage-Token geteilter Telefone; ohne
  * ihn gilt nur authentik.
+ * [bindungGesperrt] (token, nutzer) → true: dieses Token ist als Bindung eines Kontos
+ * gespeichert (achte Prüfung, A2) und gilt darum nie als Bearer – Admins und der
+ * Tresor-Dienst bekommen es zu sehen.
  */
-function middleware(pruefen, { dienstTokenSha256 = '', anlage = null } = {}) {
+function middleware(pruefen, { dienstTokenSha256 = '', anlage = null, bindungGesperrt = null } = {}) {
   return async (req, res, next) => {
     const h = req.get('authorization') || '';
     const d = /^Dienst ([A-Za-z0-9._~+/=-]{32,200})$/.exec(h);
@@ -127,7 +136,13 @@ function middleware(pruefen, { dienstTokenSha256 = '', anlage = null } = {}) {
     const m = /^Bearer ([A-Za-z0-9._~+/=-]+)$/.exec(h);
     if (!m) return res.status(401).json({ fehler: 'nicht_angemeldet' });
     try {
-      req.nutzer = anlage && anlage.ist(m[1]) ? await anlage(m[1]) : await pruefen(m[1]);
+      if (anlage && anlage.ist(m[1])) {
+        req.nutzer = await anlage(m[1]);
+      } else {
+        const { mitNonce, ...nutzer } = await pruefen(m[1]);
+        if (mitNonce && bindungGesperrt && await bindungGesperrt(m[1], nutzer)) throw new AnmeldeFehler('bindung');
+        req.nutzer = nutzer;
+      }
       next();
     } catch (e) {
       if (e instanceof AnmeldeFehler) return res.status(401).json({ fehler: 'nicht_angemeldet', grund: e.message });

@@ -4,6 +4,7 @@
 // Entsperren anlegen, nach frischer Anmeldung entsperren, nicht frisch genug,
 // Gerät entfernt, Freigabe eines neuen Geräts (auch mit einem Server, der
 // Schlüssel tauscht) und eine offene Bestätigung, die die Anmeldung überlebt.
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -481,7 +482,8 @@ void main() {
     server.bestaetigungen[o.kontoId] = {'zweck': 'dienst', 'angefragt': '2026-12-20T09:00:00Z'};
     final offen = (await b.d.bestaetigungenLaden()).single;
     await b.d.bestaetigenStarten(offen);
-    expect(b.a.nonce, bestaetigungNonce(o.kontoId, o.box, o.sign));
+    final zufall = (jsonDecode(b.a.auftrag!) as Map<String, dynamic>)['zufall'] as String;
+    expect(b.a.nonce, bestaetigungNonce(o.kontoId, o.box, o.sign, zufall));
     b.d.sperren();
     b.a.zurueck = true;
     await b.d.starten();
@@ -496,7 +498,7 @@ void main() {
     await b.d.starten();
     expect(b.d.phase, AppPhase.offen);
     expect(server.bestaetigt.single.$2, o.kontoId);
-    expect(server.bestaetigt.single.$3, 'id-token-${bestaetigungNonce(o.kontoId, o.box, o.sign)}');
+    expect(server.bestaetigt.single.$3, 'id-token-${bestaetigungNonce(o.kontoId, o.box, o.sign, zufall)}');
     expect(b.d.dienstMeldung, contains('bestätigt'));
   });
 }
