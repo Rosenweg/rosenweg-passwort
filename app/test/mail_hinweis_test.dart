@@ -72,8 +72,14 @@ void main() {
       anna = await person('anna', admin: true);
       bert = await person('bert');
     });
+    // Hohe Fläche: die ganze Einstellungsseite passt, der Schalter ist sicher treffbar.
+    tester.view.physicalSize = const Size(1200, 4000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     Future<void> oeffnen(TresorDienst d) async {
+      // Eigener Schlüssel: sonst bliebe die Einstellungsseite des vorigen Aufrufs oben.
       await tester.pumpWidget(MaterialApp(
+        key: UniqueKey(),
         home: Builder(builder: (c) => TextButton(onPressed: () => zeigePasswortEinstellungen(c, d), child: const Text('auf'))),
       ));
       await tester.tap(find.text('auf'));
@@ -82,14 +88,14 @@ void main() {
 
     await oeffnen(anna);
     final schalter = find.byKey(const Key('mail-hinweis'));
-    await tester.scrollUntilVisible(schalter, 200, scrollable: find.byType(Scrollable).first);
     expect(schalter, findsOneWidget);
+    await tester.ensureVisible(schalter);
+    await tester.pumpAndSettle();
     expect(find.textContaining('Der Server sendet zurzeit keine Mails'), findsOneWidget);
     expect(tester.widget<SwitchListTile>(schalter).value, isTrue);
-    await tester.runAsync(() async {
-      await tester.tap(schalter);
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    });
+    await tester.tap(find.descendant(of: schalter, matching: find.byType(Switch)));
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
     await tester.pump();
     expect(anna.mailHinweisAn, isFalse);
     expect(server.mailHinweisAus, contains(anna.kontoId));
