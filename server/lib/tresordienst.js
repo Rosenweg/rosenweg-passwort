@@ -58,6 +58,15 @@
 //   • Die Gruppe eines alten Tresors (ohne gemerkte Gruppe) übernimmt er aus dem
 //     verschlüsselten Namen nur, wenn alle gemerkten Konten laut authentik in genau
 //     dieser Gruppe sind; danach ALARM, bis «gruppe-bestaetigen» am Dienst.
+//
+// Ergänzt in 0.8.6 (Bindung nachfordern):
+//   • Gemerkte Konten von vor 0.8.5 reichen die Bindung nach. Der Dienst prüft sie selbst: nennt
+//     das Token den gemerkten sub, merkt er «Bindung bestätigt» (ablage.bindungen); nennt es einen
+//     anderen, ALARM «sub_abweichend» (dauerhaft, bis «bindungen --quittieren»), und dieses Konto
+//     bekommt keine neuen Zugänge. Der gemerkte sub ändert sich durch ein Token nie.
+//   • Ein neuer Pin (Konto zurückgesetzt) ist still, wenn das neue Konto eine gültige Bindung mit
+//     demselben sub hat UND ein verankerter Admin genau diese Schlüssel bestätigt hat; sonst ALARM
+//     wie bisher. Admin-Anker ersetzt weiterhin nur «admin-verankern --ersetzen».
 // ═══════════════════════════════════════════════════════════════════════════════
 //
 // Ein Lauf (alle DIENST_SEKUNDEN):
@@ -257,7 +266,10 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
   // bestätigt wurden (fehlen in authentik) – zählen nicht mehr zum Zweifel.
   // quittieren (sechste Prüfung): Ereignisse, die ALARM bleiben, bis sie am Dienst quittiert sind
   // («gruppe:<tresor>» → gruppe-bestaetigen, «pin:<sub>» → ersatz-quittieren).
-  const ablageLeer = () => ({ v: 1, freigegeben: {}, admins: {}, anfragen: {}, tresore: {}, ausgetreten: {}, quittieren: {} });
+  // bindungen (0.8.6): je gemerktem Konto der Bindungsstand { sub, seit } (sub aus einem geprüften
+  // ID-Token, gleich dem gemerkten) und am Dienst quittierte abweichende subs (quittiert: [sub]).
+  // «sub:<konto>» in quittieren: nachgereichte Bindung nennt einen anderen sub als gemerkt.
+  const ablageLeer = () => ({ v: 1, freigegeben: {}, admins: {}, anfragen: {}, tresore: {}, ausgetreten: {}, quittieren: {}, bindungen: {} });
   /** Hat der Dienst schon etwas zu schützen (Tresore oder Freigaben)? */
   const ablageHatInhalt = () => Boolean(ablage && (Object.keys(ablage.tresore).length || Object.keys(ablage.freigegeben).length));
 
@@ -292,6 +304,7 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
       ablage = {
         v: 1, freigegeben: j.freigegeben || {}, admins: j.admins || {}, anfragen: j.anfragen || {}, tresore: j.tresore || {},
         ausgetreten: j.ausgetreten || {}, adminListeVersion: j.adminListeVersion || 0, quittieren: j.quittieren || {},
+        bindungen: j.bindungen || {},
       };
       if (!l || l.kontoId !== kontoId || l.version !== a.version) lokal.schreiben({ kontoId, version: a.version, hash: sha256(a.umschlag) });
     }
@@ -398,7 +411,7 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
     }
     // Nur Konten mit sub aus der eigenen Ablage oder aus einer gültigen Bindung (ctx.konten).
     for (const k of ctx.konten) {
-      if (ctx.umgehaengt.has(k.id) || !istAdmin(k, ctx)) continue;
+      if (ctx.umgehaengt.has(k.id) || ctx.abweichend?.has(k.id) || !istAdmin(k, ctx)) continue;
       const o = oeffentlichAus(k);
       const p = ablage.admins[k.sub];
       if (p && gleicherPin(p, o)) continue;
@@ -423,6 +436,7 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
       const warum = bestaetigungGueltig(b, o, k, ctx);
       if (!warum) {
         ablage.admins[k.sub] = { ...pin(o), seit: new Date().toISOString(), quelle: 'bestaetigt', von: b.vonKonto };
+        bindungMerken(k);
         delete ablage.anfragen[k.id];
         ctx.ablageGeaendert = true;
         log.log(`Tresor-Dienst: Admin-Schlüssel von ${k.name} (${k.id}) verankert (bestätigt durch ${b.vonKonto})`);
@@ -1015,6 +1029,12 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
     for (const k of soll) {
       const m = mitglied.get(k.id);
       if (m?.status === 'aktiv') continue;
+      // 0.8.6: Nachgereichte Bindung nennt einen anderen sub (ALARM sub_abweichend): nichts Neues,
+      // aber auch kein Austritt (bestehende Zugänge bleiben) – das entscheidet ein Admin am Dienst.
+      if (ctx.abweichend?.has(k.id)) {
+        e.wartet.push(k.name);
+        continue;
+      }
       const o = oeffentlichAus(k);
       try {
         K.oeffentlichePruefen(o);
@@ -1053,12 +1073,20 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
       }
       const grund = p && gleicherPin(p, o) ? 'ad_gruppe' : 'bestaetigt';
       if (p && !gleicherPin(p, o)) {
-        // Sechste Prüfung: Ein neuer Pin für eine Person mit Pin ist nie still – ALARM, bis am Dienst
-        // quittiert («ersatz-quittieren»). Erlaubt ist er nur mit Bindung und Bestätigung mit sub.
-        log.error(`Tresor-Dienst: ALARM – Schlüssel von ${k.name} (${k.sub}) ersetzt: Konto ${p.kontoId} → ${k.id} `
-          + '(Bindung durch authentik, vom Admin mit sub bestätigt). Prüfen und quittieren: «node tresor-dienst.js ersatz-quittieren»');
-        ablage.quittieren[`pin:${k.sub}`] = { alt: p.kontoId, neu: k.id, zeit: new Date().toISOString() };
-        e.alarme.push(`pin_ersetzt:${k.sub}`);
+        // 0.8.6: Zurücksetzen ohne Aufwand am Dienst – kein ALARM, wenn das neue Konto eine gültige
+        // Bindung (nonce = neues Konto + neue Schlüssel) mit demselben sub wie der Pin hat UND ein
+        // verankerter Admin genau diese Schlüssel bestätigt hat. Sonst (z. B. nur der Admin, der den
+        // Dienst bestätigt hat, ohne Bestätigung): ALARM, bis am Dienst quittiert («ersatz-quittieren»).
+        const b = ctx.bestaetigungen.find((x) => x.kontoId === k.id);
+        if (k.gebunden?.sub === k.sub && b && !bestaetigungGueltig(b, o, k, ctx)) {
+          log.log(`Tresor-Dienst: Schlüssel von ${k.gebunden.benutzername ?? k.name} (${k.sub}) ersetzt: Konto ${p.kontoId} → ${k.id} `
+            + `(Bindung durch authentik mit demselben sub, bestätigt durch ${b.vonKonto})`);
+        } else {
+          log.error(`Tresor-Dienst: ALARM – Schlüssel von ${k.name} (${k.sub}) ersetzt: Konto ${p.kontoId} → ${k.id} `
+            + '(ohne Bindung mit demselben sub und Bestätigung eines Admins). Prüfen und quittieren: «node tresor-dienst.js ersatz-quittieren»');
+          ablage.quittieren[`pin:${k.sub}`] = { alt: p.kontoId, neu: k.id, zeit: new Date().toISOString() };
+          e.alarme.push(`pin_ersetzt:${k.sub}`);
+        }
       }
       const z = K.zugangErstellen({ tresorId: t.id, version: s.version, schluessel: s.schluessel, fuer: o, von: konto });
       await api.post(`/dienst/tresore/${t.id}/mitglieder`, {
@@ -1066,6 +1094,7 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
       });
       ablage.freigegeben[k.sub] = pin(o);
       ablage.tresore[t.id].konten[k.id] = k.sub;
+      bindungMerken(k);
       delete ablage.anfragen[k.id];
       ctx.ablageGeaendert = true;
       e.freigegeben++;
@@ -1116,12 +1145,103 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
   }
 
   /**
+   * 0.8.6: Bindung [k.gebunden] (geprüftes Token, sub = gemerkter bzw. neu zugeordneter sub) als
+   * bestätigt merken. true = Ablage geändert.
+   */
+  function bindungMerken(k) {
+    if (!k?.gebunden || k.gebunden.sub !== k.sub) return false;
+    const alt = ablage.bindungen[k.id];
+    if (alt?.sub === k.sub) return false;
+    ablage.bindungen[k.id] = { ...(alt ?? {}), sub: k.sub, seit: new Date().toISOString() };
+    return true;
+  }
+
+  /**
+   * 0.8.6: Bindung eines gemerkten Kontos (sub aus der Ablage = Server-sub) prüfen. Liefert die
+   * Angaben aus dem Token, wenn es gültig ist und den gemerkten sub nennt, sonst null.
+   * Abweichender sub: ALARM «sub_abweichend», dauerhaft in der Ablage (quittieren «sub:<konto>»).
+   */
+  async function gemerkteBindungPruefen(k, e) {
+    let info;
+    try {
+      info = await bindung.pruefen(k.bindung, { kontoId: k.id, box: B(k.boxPublic), sign: B(k.signPublic) });
+    } catch (f) {
+      if (!(f instanceof BindungFehler)) throw f;
+      if (f.netz) {
+        if (!e.alarme.includes('jwks')) {
+          log.error(`Tresor-Dienst: ALARM – Schlüssel von authentik (JWKS) nicht abrufbar (${f.message}) – keine neuen Zuordnungen`);
+          e.alarme.push('jwks');
+        }
+        return null;
+      }
+      // Für ein gemerktes Konto ändert ein ungültiges Token nichts (Zugang über den Pin), aber es
+      // ist nie still.
+      e.alarme.push(`bindung_ungueltig:${k.id}`);
+      if (!gemeldet.has(`bindung:${k.id}:${f.message}`)) {
+        log.error(`Tresor-Dienst: ALARM – die nachgereichte Bindung des gemerkten Kontos ${k.id} (${k.name}) ist ungültig (${f.message})`);
+        gemeldet.add(`bindung:${k.id}:${f.message}`);
+      }
+      return null;
+    }
+    const merk = ablage.bindungen[k.id];
+    if (info.sub === k.sub) {
+      if (merk?.sub !== k.sub) {
+        bindungMerken({ ...k, gebunden: info });
+        e.ablageGeaendert = true;
+        log.log(`Tresor-Dienst: Bindung von Konto ${k.id} (${info.benutzername ?? k.name}) bestätigt – sub ${k.sub} wie gemerkt`);
+      }
+      return info;
+    }
+    if (merk?.quittiert?.includes(info.sub)) return null;
+    const schl = `sub:${k.id}`;
+    if (!ablage.quittieren[schl]) {
+      ablage.quittieren[schl] = {
+        gemerkt: k.sub, laut: info.sub, name: info.name, benutzername: info.benutzername, email: info.email, zeit: new Date().toISOString(),
+      };
+      e.ablageGeaendert = true;
+      log.error(`Tresor-Dienst: ALARM – die nachgereichte Bindung von Konto ${k.id} nennt sub «${info.sub}» `
+        + `(${info.benutzername ?? info.name ?? '?'}), gemerkt ist «${k.sub}» – keine neuen Zugänge für dieses Konto, `
+        + 'bis am Dienst geprüft («node tresor-dienst.js bindungen --quittieren»).');
+      gemeldet.add(`quittieren:${schl}`);
+    }
+    return null;
+  }
+
+  /**
+   * 0.8.6: Gemerkte Konten (Pins, Konten der Tresore, Admin-Anker) mit Bindungsstand.
+   * [serverKonten]: Konten beim Server (server = noch vorhanden, bindungBeimServer = Token liegt dort).
+   */
+  function gemerkteKonten(gemerktSub, serverKonten) {
+    const server = new Map(serverKonten.map((k) => [k.id, k]));
+    const liste = new Map();
+    const eintrag = (id, sub) => {
+      if (!liste.has(id)) {
+        const b = ablage.bindungen[id];
+        liste.set(id, {
+          kontoId: id, sub, pin: false, admin: false, tresore: 0, server: server.has(id), bindungBeimServer: Boolean(server.get(id)?.bindung),
+          bestaetigt: Boolean(sub && b?.sub === sub), seit: b?.sub === sub ? b.seit : null, abweichend: ablage.quittieren[`sub:${id}`] ?? null,
+        });
+      }
+      return liste.get(id);
+    };
+    for (const [id, sub] of gemerktSub) eintrag(id, sub);
+    for (const [sub, p] of Object.entries(ablage.freigegeben)) if (p.kontoId) eintrag(p.kontoId, gemerktSub.get(p.kontoId) ?? sub).pin = true;
+    for (const [sub, p] of Object.entries(ablage.admins)) eintrag(p.kontoId, gemerktSub.get(p.kontoId) ?? sub).admin = true;
+    for (const g of Object.values(ablage.tresore)) for (const id of Object.keys(g.konten || {})) if (liste.has(id)) liste.get(id).tresore++;
+    return [...liste.values()];
+  }
+
+  /** 0.8.6: Konten mit offener Abweichung (nachgereichte Bindung nennt einen anderen sub). */
+  const bindungAbweichend = () => new Set(Object.keys(ablage.quittieren).filter((s) => s.startsWith('sub:')).map((s) => s.slice(4)));
+
+  /**
    * Sechste Prüfung (S1): sub je Konto nur aus der eigenen Ablage (gemerkte Konten, Pins,
    * Admin-Anker) oder aus einer gültigen Bindung (ID-Token von authentik mit nonce über Konto und
    * Schlüssel). Liefert die nutzbaren Konten (sub ersetzt), die umgehängten (gemerkt, Server nennt
    * anderen sub: gelten als ausgetreten) und die ungebundenen (unbekannt, ohne gültige Bindung).
    */
   async function kontenZuordnen(serverKonten, gemerktSub, e) {
+    e.ablageGeaendert = false;
     const bekannt = new Map(gemerktSub);
     for (const [sub, p] of Object.entries(ablage.admins)) {
       if (!bekannt.has(p.kontoId)) bekannt.set(p.kontoId, sub);
@@ -1142,8 +1262,15 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
             log.error(`Tresor-Dienst: ALARM – der Server führt Konto ${k.id} unter sub «${k.sub}», gemerkt ist «${bekannt.get(k.id) ?? '(widersprüchlich)'}» – kein Zugang, gilt als ausgetreten`);
             gemeldet.add(`umgehaengt:${k.id}`);
           }
+          konten.push(k);
+          continue;
         }
-        konten.push(k);
+        // 0.8.6: Nachgereichte Bindung eines gemerkten Kontos (von vor 0.8.5) selbst prüfen. Passt
+        // der sub aus dem Token zum gemerkten: «Bindung bestätigt» merken. Sonst ALARM, dauerhaft
+        // (Ablage), bis am Dienst quittiert («bindungen --quittieren»). Am gemerkten sub ändert
+        // ein Token nie etwas.
+        const info = k.bindung ? await gemerkteBindungPruefen(k, e) : null;
+        konten.push(info ? { ...k, gebunden: info } : k);
         continue;
       }
       if (!k.bindung) {
@@ -1241,16 +1368,26 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
     // bestätigt man am Dienst («zweifel-bestaetigen»); sie zählen dann nicht mehr.
     const vertrauen = !(zaehlen.length >= 3 && fehlen.length * 2 > zaehlen.length);
     const ctx = {
-      ak, nachUid, konten, bestaetigungen: stand.bestaetigungen, ablageGeaendert: false, gemeldet, rollback: e.rollback, umgehaengt,
-      ungebunden, gemerktSub, alarme: e.alarme,
+      ak, nachUid, konten, bestaetigungen: stand.bestaetigungen, ablageGeaendert: e.ablageGeaendert, gemeldet, rollback: e.rollback, umgehaengt,
+      ungebunden, gemerktSub, alarme: e.alarme, abweichend: bindungAbweichend(),
     };
+    delete e.ablageGeaendert;
+    // 0.8.6: Wie viele gemerkte Konten (beim Server noch vorhanden) haben noch keine bestätigte
+    // Bindung? Einmal je Lauf ins Log, kein ALARM (die App holt sie nach).
+    const ohne = gemerkteKonten(gemerktSub, stand.konten).filter((x) => x.server && !x.bestaetigt && !ctx.abweichend.has(x.kontoId));
+    e.gemerktOhneBindung = ohne.length;
+    if (ohne.length) {
+      log.log(`Tresor-Dienst: ${ohne.length} gemerkte Konten noch ohne Bindung durch authentik (App 0.8.6 holt sie nach; `
+        + '«node tresor-dienst.js bindungen»)');
+    }
     // Sechste Prüfung: Was am Dienst noch nicht quittiert ist, bleibt ALARM.
     for (const [schl, q] of Object.entries(ablage.quittieren)) {
       const [art, id] = [schl.slice(0, schl.indexOf(':')), schl.slice(schl.indexOf(':') + 1)];
-      e.alarme.push(`${art === 'gruppe' ? 'gruppe_uebernommen' : art === 'pin' ? 'pin_ersetzt' : art}:${id}`);
+      e.alarme.push(`${art === 'gruppe' ? 'gruppe_uebernommen' : art === 'pin' ? 'pin_ersetzt' : art === 'sub' ? 'sub_abweichend' : art}:${id}`);
       if (!gemeldet.has(`quittieren:${schl}`)) {
         log.error(`Tresor-Dienst: ALARM – noch nicht quittiert: ${art === 'gruppe' ? `AD-Gruppe «${q.gruppe}» von Tresor ${id} aus dem Namen übernommen `
-          + `(«gruppe-bestaetigen ${id}»)` : art === 'pin' ? `Schlüssel von ${id} ersetzt (Konto ${q.alt} → ${q.neu}, «ersatz-quittieren»)` : schl}`);
+          + `(«gruppe-bestaetigen ${id}»)` : art === 'pin' ? `Schlüssel von ${id} ersetzt (Konto ${q.alt} → ${q.neu}, «ersatz-quittieren»)`
+          : art === 'sub' ? `Bindung von Konto ${id} nennt sub «${q.laut}», gemerkt ist «${q.gemerkt}» («bindungen --quittieren»)` : schl}`);
         gemeldet.add(`quittieren:${schl}`);
       }
     }
@@ -1357,8 +1494,13 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
     if (!authentik) throw new Error('authentik-API fehlt (AUTHENTIK_API_URL/AUTHENTIK_API_TOKEN)');
     if (!bindung) throw new Error('Bindungsprüfung fehlt (OIDC_ISSUER/OIDC_CLIENT_ID)');
     // Sechste Prüfung: Der sub kommt nur aus der Ablage oder aus der Bindung durch authentik.
-    const { konten, umgehaengt, ungebunden } = await kontenZuordnen([kServer], gemerktePersonen(new Map()).gemerktSub, { alarme: [] });
+    const ez = { alarme: [] };
+    const { konten, umgehaengt, ungebunden } = await kontenZuordnen([kServer], gemerktePersonen(new Map()).gemerktSub, ez);
+    if (ez.ablageGeaendert) await ablageSpeichern();
     const k = konten[0];
+    if (k && bindungAbweichend().has(k.id)) {
+      throw new Error(`Die Bindung von Konto ${k.id} nennt einen anderen sub als gemerkt – erst klären («bindungen»), nichts verankert.`);
+    }
     if (!k || umgehaengt.has(k.id)) {
       throw new Error(ungebunden.has(kServer.id)
         ? `Konto ${kServer.id} hat keine gültige Bindung durch authentik – die Person soll die App aktualisieren und sich neu anmelden.`
@@ -1378,6 +1520,7 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
       kontoId: k.id, sub: k.sub, pruefcode: K.pruefcode(o.box, o.sign), ersetzt: Boolean(p),
     }))) return { abgebrochen: true };
     ablage.admins[k.sub] = { ...pin(o), seit: new Date().toISOString(), quelle: 'manuell' };
+    bindungMerken(k);
     delete ablage.anfragen[k.id];
     await ablageSpeichern();
     gemeldet.delete(`admin:${k.sub}`);
@@ -1478,6 +1621,37 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
     return { quittiert: subs.length };
   }
 
+  /** 0.8.6: Gemerkte Konten mit Bindungsstand (für «tresor-dienst.js bindungen»). */
+  async function bindungenListe() {
+    if (!(await ablageLaden())) throw new Error(`Ablage-Alarm (${alarm}) – erst klären («ablage-annehmen»).`);
+    const stand = await api.get('/dienst/stand');
+    const namen = new Map(stand.konten.map((k) => [k.id, k.name]));
+    return gemerkteKonten(gemerktePersonen(new Map()).gemerktSub, stand.konten)
+      .map((x) => ({ ...x, name: namen.get(x.kontoId) ?? null }))
+      .sort((a, b) => Number(a.bestaetigt) - Number(b.bestaetigt) || String(a.sub).localeCompare(String(b.sub)));
+  }
+
+  /**
+   * Am Dienst («bindungen --quittieren»): abweichende Bindungen [kontoIds] als geprüft quittieren
+   * (ALARM weg). Das gemerkte Konto bleibt bei seinem gemerkten sub; ein Token mit genau diesem
+   * abweichenden sub meldet der Dienst danach nicht mehr.
+   */
+  async function bindungQuittieren(kontoIds) {
+    if (!(await ablageLaden())) throw new Error(`Ablage-Alarm (${alarm}) – erst klären («ablage-annehmen»).`);
+    const offen = bindungAbweichend();
+    if (!kontoIds.length || kontoIds.some((x) => !offen.has(x))) throw new Error('Die Liste hat sich inzwischen geändert – nichts quittiert, bitte nochmals.');
+    for (const id of kontoIds) {
+      const q = ablage.quittieren[`sub:${id}`];
+      const b = ablage.bindungen[id] ?? {};
+      ablage.bindungen[id] = { ...b, quittiert: [...new Set([...(b.quittiert ?? []), q.laut])] };
+      delete ablage.quittieren[`sub:${id}`];
+      gemeldet.delete(`quittieren:sub:${id}`);
+    }
+    await ablageSpeichern();
+    log.log(`Tresor-Dienst: ${kontoIds.length} abweichende Bindungen am Dienst quittiert`);
+    return { quittiert: kontoIds.length };
+  }
+
   /**
    * Gemerkte Personen, die in authentik fehlen (für «zweifel-bestaetigen»): sub, Konten und
    * Tresore, in denen sie gemerkt sind.
@@ -1513,7 +1687,7 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
   return {
     lauf, ich, pruefcode: () => K.pruefcode(ich.box, ich.sign), ablage: () => ablage, alarm: () => alarm,
     ablageAnnehmen, adminManuellVerankern, admins, adminListeVeroeffentlichen, gruppen, gruppeBestaetigen, zweifelListe, zweifelBestaetigen,
-    ersatzListe, ersatzQuittieren,
+    ersatzListe, ersatzQuittieren, bindungenListe, bindungQuittieren,
   };
 }
 

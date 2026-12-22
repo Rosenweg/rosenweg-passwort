@@ -353,9 +353,10 @@ schreibt seine «lebt»-Datei nicht). Nach jedem Lauf mit ALARM steht eine Samme
 | `austritt_verschwiegen`, `aktiv_ohne_gruppe` | Server verschweigt einen Austritt bzw. führt Ausgetretene als aktiv | Der Dienst wechselt trotzdem; DB prüfen |
 | `pin_ohne_sub` – «das bestätigte Konto … gehört laut Bindung der Person …, für die schon Konto … gemerkt ist» | Neues Konto für eine Person mit Pin, die Bestätigung bindet den sub nicht. Seit 0.8.5 ALARM in jedem Lauf, solange es so ist | Mit der Person klären; ein Admin bestätigt mit App 0.8.5 neu |
 | `gruppe_uebernommen:<tresor>` – «AD-Gruppe … aus dem verschlüsselten Tresornamen übernommen» / «noch nicht quittiert» | (0.8.5) Übergang: Gruppe aus dem Namen übernommen; bleibt ALARM, bis quittiert | `gruppe-bestaetigen <tresor-id>`: zeigt die gemerkten Personen mit ihren authentik-Gruppen; stimmt es, mit derselben Gruppe bestätigen |
-| `pin_ersetzt:<sub>` – «Schlüssel von … ersetzt: Konto … → …» | (0.8.5) Eine Person mit Pin hat ein neues Konto/einen neuen Schlüssel bekommen (Zurücksetzen, von einem Admin bestätigt) | Mit der Person klären, ob **sie** zurückgesetzt hat. Ja: `ersatz-quittieren`. Nein: Konto in der App widerrufen, authentik-Zugang der Person prüfen |
-| `sub_abweichend:<konto>` – «der Server führt Konto … unter sub …, laut authentik gehört es …» | (0.8.5) Server-sub ≠ sub aus dem authentik-Token (Bindung) | Angriff des Servers oder DB-Fehler: DB `konto.authentik_sub` prüfen. Das Konto bekommt nichts |
-| `bindung_ungueltig:<konto>` – «die Bindung von Konto … ist ungültig» | (0.8.5) Token falsch signiert, falscher Client/Aussteller, nonce passt nicht zu Konto/Schlüssel | Server liefert ein fremdes Token oder es wurde verändert: melden. Die Person holt in der App die Bindung neu (Einstellungen → «Mit authentik verbinden») |
+| `pin_ersetzt:<sub>` – «Schlüssel von … ersetzt: Konto … → … (ohne Bindung mit demselben sub und Bestätigung eines Admins)» | (0.8.5) Eine Person mit Pin hat ein neues Konto/einen neuen Schlüssel bekommen. **Seit 0.8.6 nur noch**, wenn dabei keine gültige Bindung mit demselben sub **und** keine Bestätigung eines verankerten Admins vorlag – das normale Zurücksetzen (App 0.8.5+, Admin bestätigt) ist still (Info-Zeile «Schlüssel von … ersetzt … Bindung durch authentik mit demselben sub») | Mit der Person klären, ob **sie** zurückgesetzt hat. Ja: `ersatz-quittieren`. Nein: Konto in der App widerrufen, authentik-Zugang der Person prüfen |
+| `sub_abweichend:<konto>` – «der Server führt Konto … unter sub …, laut authentik gehört es …» | (0.8.5) Server-sub ≠ sub aus dem authentik-Token (Bindung) eines dem Dienst unbekannten Kontos | Angriff des Servers oder DB-Fehler: DB `konto.authentik_sub` prüfen. Das Konto bekommt nichts |
+| `sub_abweichend:<konto>` – «die nachgereichte Bindung von Konto … nennt sub …, gemerkt ist …» / «noch nicht quittiert» | (0.8.6) Ein **gemerktes** Konto (von vor 0.8.5) hat eine Bindung nachgereicht, die einen anderen sub nennt als der Dienst gemerkt hat. Bleibt ALARM (auch wenn das Token wieder verschwindet), bis quittiert. Das Konto behält seine Zugänge (kein Austritt, kein Wechsel), bekommt aber keine neuen und wird nicht als Admin verankert | `bindungen` zeigt gemerkten und abweichenden sub mit Name/Benutzername aus dem Token. Mit der gemerkten Person den Prüfcode vergleichen. Ist es ihr Konto (jemand hat sich mit den öffentlichen Schlüsseln als andere Person angemeldet): `bindungen --quittieren`. Ist es **nicht** ihr Konto (Zuordnung von vor 0.8.5 war falsch): nicht quittieren, Person aus der AD-Gruppe nehmen bzw. Konto widerrufen, Server/DB prüfen |
+| `bindung_ungueltig:<konto>` – «die (nachgereichte) Bindung von Konto … ist ungültig» | (0.8.5) Token falsch signiert, falscher Client/Aussteller, nonce passt nicht zu Konto/Schlüssel | Server liefert ein fremdes Token oder es wurde verändert: melden. Die Person holt in der App die Bindung neu (Einstellungen → «Mit authentik verbinden») |
 | `jwks` – «Schlüssel von authentik (JWKS) nicht abrufbar» | (0.8.5) Der Dienst erreicht `…/application/o/passwort/jwks/` nicht | Netz zu authentik, `AUTHENTIK_API_URL` bzw. `OIDC_JWKS_URL` prüfen. Bis dahin keine neuen Zuordnungen |
 | `admin_schluessel_abweichend:<sub>` – «der Server liefert für Admin … ein anderes Konto/einen anderen Schlüssel» | (0.8.5) Für einen verankerten Admin kommt ein anderer Schlüssel; wird nie über eine Bestätigung ersetzt | Hat der Admin wirklich zurückgesetzt: am Dienst `admin-verankern <konto-id> --ersetzen` (Prüfcode mit dem Admin vergleichen). Sonst: Angriff, Server prüfen |
 | `anhaenge_404:<tresor>` – «… Anhänge seit n Läufen nicht neu verschlüsseln» | (0.8.5) Nach einem Wechsel meldet der Server Anhänge 5 Läufe nacheinander als «nicht gefunden» | DB `anhang`/Speicher prüfen; der Inhalt ist mit dem alten Schlüssel lesbar für Ausgetretene |
@@ -1206,6 +1207,38 @@ Access-/Refresh-Token speichert weder App noch Server.
 6. **ALARM-Liste** (Abschnitt 9) ist ergänzt; neu immer rot, solange der Zustand besteht:
    `pin_ohne_sub`, `admin_schluessel_abweichend`, «Kein Admin-Schlüssel verankert», Anhänge mit
    404 nach 5 Läufen.
+
+**Nachtrag 0.8.6 (App 0.8.6+22, Server/Dienst ohne Migration):** Bindung für bestehende Konten
+nachfordern und Zurücksetzen ohne Aufwand am Dienst. Reihenfolge: **Tresor-Dienst (neues Image;
+Server-Teil unverändert, gleiches Image) → App 0.8.6.** Voraussetzung: 0.8.5 oben ist ausgerollt.
+
+7. **Tresor-Dienst** neu starten (wie Punkt 2). Neu im Log, einmal je Lauf und **kein** ALARM:
+   «n gemerkte Konten noch ohne Bindung durch authentik». Die Liste mit Stand je Konto:
+   ```bash
+   docker compose run --rm -it tresor-dienst node tresor-dienst.js bindungen
+   ```
+   (gemerkte Pins, Konten der Tresore, Admin-Anker; «Bindung bestätigt seit …», «ohne Bindung»,
+   «nachgereicht, wird beim nächsten Lauf geprüft», «ABWEICHEND …».) Reicht eine App die Bindung
+   nach, prüft der Dienst sie selbst: gleicher sub wie gemerkt → Info «Bindung von Konto …
+   bestätigt»; anderer sub → ALARM `sub_abweichend` (ALARM-Liste), quittieren mit
+   `bindungen --quittieren` nach Prüfung.
+8. **App 0.8.6** verteilen. Konten ohne Bindung holen sie bei der nächsten Gelegenheit nach: in der
+   App gleich nach jeder ohnehin stattfindenden authentik-Anmeldung (Anmelden/Entsperren mit dem
+   Rosenweg-Konto, Bestätigen) ohne Eingabe (authentik leitet sofort zurück, der Browser blitzt
+   kurz auf), an der Rosenweg-Station still mit Kerberos; sonst steht oben in der Tresorliste
+   «Bitte einmal mit authentik verbinden» (ein Tipp). Im Browser: über den Hinweis oder die
+   Einstellungen (verlässt kurz die Seite, danach nochmals entsperren). Am geteilten Telefon über
+   die Anmeldung für frische Anmeldungen.
+9. **Zurücksetzen** einer Person mit Pin: hat das neue Konto eine Bindung mit **demselben sub** und
+   bestätigt ein Admin die neuen Schlüssel, ersetzt der Dienst den Pin ohne ALARM (Info-Zeile).
+   `ersatz-quittieren` braucht es nur noch, wenn eins davon fehlte. **Admin-Anker** ersetzt
+   weiterhin nur `admin-verankern <konto-id> --ersetzen` (keine Automatik).
+10. Fortschritt verfolgen: `bindungen` ab und zu ansehen; wenn «0 gemerkte Konten beim Server
+    noch ohne Bindung», ist die Erstzuordnung von vor 0.8.5 für alle aktiven Konten durch
+    authentik bestätigt (Grenze «Erstzuordnung» in `docs/sicherheit.md` geschlossen).
+
+**Zurückrollen (0.8.6):** Dienst auf das 0.8.5-Image; die zusätzlichen Felder der Ablage
+(`bindungen`, `quittieren` «sub:…») ignoriert er, ein offener Pin-Ersatz ohne Eintrag bleibt still.
 
 **Zurückrollen:** Server und Dienst auf das vorige Image; Spalte `bindung_token` stört den alten
 Server nicht. **Nie auf ein Dienst-Image vor 0.8.4 zurückrollen:** der alte Dienst verliert die

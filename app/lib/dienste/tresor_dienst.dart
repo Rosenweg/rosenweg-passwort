@@ -194,11 +194,14 @@ class TresorDienst extends ChangeNotifier {
     if (anmeldung case final Abbrechbar a) a.abbrechen();
   }
 
-  Future<void> _mitAnmeldung(Future<void> Function() f) async {
+  /// [authentik] false: keine Anmeldung bei authentik selbst (geteiltes Telefon: Rosenweg Gerät).
+  Future<void> _mitAnmeldung(Future<void> Function() f, {bool authentik = true}) async {
     anmeldungLaeuft = true;
     notifyListeners();
     try {
       await f();
+      // 0.8.6: Eben bei authentik angemeldet (App): Die Bindung lässt sich jetzt ohne Eingabe holen.
+      if (authentik && anmeldung.bleibtInApp) _authentikGerade = true;
     } finally {
       anmeldungLaeuft = false;
       notifyListeners();
@@ -253,6 +256,35 @@ class TresorDienst extends ChangeNotifier {
   /// Browser: ID-Token der Bindung, zurück von authentik, bis entsperrt ist.
   String? _bindungOffen;
 
+  /// 0.8.6: Die App war eben bei authentik angemeldet (Sitzung frisch) – die Bindung lässt sich
+  /// gleich danach ohne Eingabe holen (authentik leitet direkt zurück).
+  bool _authentikGerade = false;
+
+  /// Holt die App gerade die Bindung? (nicht zweimal, nicht aus sich selbst heraus)
+  bool _bindungLaeuft = false;
+
+  /// 0.8.6: Hinweis oben in der Tresorliste («Bitte einmal mit authentik verbinden»): Das Konto hat
+  /// noch keine Bindung (von vor 0.8.5), die App konnte sie nicht still nachholen.
+  bool get bindungHinweis => bindungFehlt && !nurAutofill && _konto != null;
+
+  /// 0.8.6: Bindung bei der nächsten Gelegenheit nachholen – still: auf der Rosenweg-Station mit dem
+  /// Kerberos-Ticket, in der App direkt nach einer ohnehin erfolgten authentik-Anmeldung (die
+  /// Sitzung ist frisch, authentik fragt nichts). Geht das nicht, bleibt der Hinweis in der Liste.
+  /// Browser: nie von selbst (verliesse die Seite) – dort über den Hinweis/die Einstellungen.
+  Future<void> _bindungNachholen() async {
+    final gerade = _authentikGerade;
+    _authentikGerade = false;
+    if (nurAutofill || !bindungFehlt || _konto == null || _bindungLaeuft) return;
+    try {
+      if (anmeldung case final StillFaehig s when s.stillMoeglich) {
+        if (await bindungHolen(still: true)) return;
+      }
+      if (gerade && anmeldung.bleibtInApp) await bindungHolen();
+    } catch (_) {
+      // Still: kein Fehler anzeigen, der Hinweis bleibt.
+    }
+  }
+
   static bool _istBindung(String auftrag) {
     try {
       final j = jsonDecode(auftrag);
@@ -267,6 +299,17 @@ class TresorDienst extends ChangeNotifier {
   /// Neuladen und Entsperren lädt die App sie hoch. [still]: nur ohne Browser (Rosenweg-Station).
   /// true = hochgeladen.
   Future<bool> bindungHolen({bool still = false}) async {
+    if (_bindungLaeuft) return false;
+    _bindungLaeuft = true;
+    try {
+      return await _bindungHolen(still: still);
+    } finally {
+      _bindungLaeuft = false;
+      _authentikGerade = false;
+    }
+  }
+
+  Future<bool> _bindungHolen({required bool still}) async {
     final k = _konto;
     final id = kontoId;
     if (k == null || id == null) throw StateError('Zuerst entsperren.');
@@ -285,6 +328,10 @@ class TresorDienst extends ChangeNotifier {
       } else {
         return false;
       }
+    } else if (anmeldung case final GeteiltAnmeldung g) {
+      // Geteiltes Telefon: kein eigener Login über Rosenweg Gerät – die Bindung holt die App mit
+      // der Anmeldung, die sie sonst für frische Anmeldungen nutzt (0.8.6).
+      await _mitAnmeldung(() => g.frisch.anmelden(nonce: nonce, auftrag: auftrag));
     } else {
       await _mitAnmeldung(() => anmeldung.anmelden(nonce: nonce, auftrag: auftrag));
     }
@@ -548,7 +595,7 @@ class TresorDienst extends ChangeNotifier {
   Future<void> anmelden() async {
     try {
       final h = geraeteSchluessel.verfuegbar ? await geraeteSchluessel.laden() : null;
-      await _mitAnmeldung(() async {
+      await _mitAnmeldung(authentik: anmeldung is! GeteiltAnmeldung, () async {
         if (h == null) {
           await anmeldung.anmelden();
         } else {
@@ -1486,8 +1533,11 @@ class TresorDienst extends ChangeNotifier {
       _bindungOffen = null;
       await _bindungEinreichen(t);
     } else if (bindungFehlt) {
-      // Still nachlegen, wenn es ohne Browser geht (Rosenweg-Station); sonst Hinweis in den Einstellungen.
-      unawaited(bindungHolen(still: true).catchError((_) => false));
+      // 0.8.6: Still nachholen (Rosenweg-Station, oder in der App gleich nach einer authentik-Anmeldung);
+      // sonst Hinweis oben in der Tresorliste und in den Einstellungen.
+      unawaited(_bindungNachholen());
+    } else {
+      _authentikGerade = false;
     }
     await _huelleSicherstellen();
     unawaited(freigabenLaden().catchError((_) {}));
@@ -2333,6 +2383,8 @@ class TresorDienst extends ChangeNotifier {
     if (anmeldung.bleibtInApp) {
       _frisch = anmeldung.frischeAnmeldungAbholen() ?? _frisch;
       if (_frisch != null && _konto != null) await _bestaetigungAbschliessen();
+      // 0.8.6: eben bei authentik angemeldet – fehlt die eigene Bindung, gleich still nachholen.
+      await _bindungNachholen();
     }
   }
 

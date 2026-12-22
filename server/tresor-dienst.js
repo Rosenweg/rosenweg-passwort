@@ -14,6 +14,7 @@
 //                                                   AD-Gruppe eines gemerkten Tresors festlegen (nach «Gruppe nicht eindeutig»)
 //   node tresor-dienst.js zweifel-bestaetigen       in authentik fehlende gemerkte Personen als ausgetreten bestätigen
 //   node tresor-dienst.js ersatz-quittieren         ersetzte Schlüssel (Konto zurückgesetzt) nach Prüfung quittieren
+//   node tresor-dienst.js bindungen [--quittieren]  gemerkte Konten mit Bindungsstand; abweichende Bindungen quittieren
 //   node tresor-dienst.js gesund                    für den Healthcheck
 //   node tresor-dienst.js                           laufen (Standard)
 //
@@ -274,6 +275,37 @@ async function ersatzQuittieren() {
   console.log(`Quittiert: ${r.quittiert}.`);
 }
 
+async function bindungen(quittieren) {
+  const { d } = dienstBauen();
+  const liste = await d.bindungenListe();
+  if (!liste.length) return console.log('Keine Konten gemerkt.');
+  let ohne = 0;
+  for (const x of liste) {
+    const rolle = [x.admin ? 'Admin-Anker' : '', x.pin ? 'Pin' : '', x.tresore ? `${x.tresore} Tresore` : ''].filter(Boolean).join(', ') || '–';
+    const stand = x.abweichend ? `ABWEICHEND: Token nennt sub ${x.abweichend.laut} (${x.abweichend.benutzername ?? x.abweichend.name ?? '?'}) seit ${x.abweichend.zeit}`
+      : x.bestaetigt ? `Bindung bestätigt seit ${x.seit}`
+        : !x.server ? 'Konto beim Server nicht mehr vorhanden'
+          : x.bindungBeimServer ? 'Bindung nachgereicht, wird beim nächsten Lauf geprüft' : 'ohne Bindung (App 0.8.6 fragt nach)';
+    if (x.server && !x.bestaetigt && !x.abweichend) ohne++;
+    console.log(`${x.sub ?? '(widersprüchlich)'}  Konto ${x.kontoId}  ${x.name ?? ''}  [${rolle}]  ${stand}`);
+  }
+  console.log(`\n${ohne} gemerkte Konten beim Server noch ohne Bindung.`);
+  const offen = liste.filter((x) => x.abweichend);
+  if (!quittieren) {
+    if (offen.length) console.log(`${offen.length} ABWEICHEND (ALARM sub_abweichend) – prüfen, dann «bindungen --quittieren».`);
+    return;
+  }
+  if (!offen.length) return console.log('Keine abweichenden Bindungen offen.');
+  console.log('\nAbweichend heisst: Für dieses Konto hat sich bei authentik eine andere Person angemeldet (nonce über die');
+  console.log('öffentlichen Schlüssel des Kontos). Das kann ein Angriffsversuch sein (jemand kennt die öffentlichen Schlüssel)');
+  console.log('oder die Zuordnung von vor 0.8.5 war falsch (sie kam damals vom Server).');
+  console.log('Mit der gemerkten Person klären: Ist es ihr Konto (Prüfcode vergleichen)? Ja: quittieren – das Konto bleibt bei');
+  console.log('ihr. Nein: Konto in der App widerrufen und die Person aus dem Tresor nehmen (AD-Gruppe), Server prüfen.');
+  if ((await frage('Alle abweichenden quittieren (Konto bleibt bei der gemerkten Person)? (ja/nein) ')) !== 'ja') return console.log('Nichts geändert.');
+  const r = await d.bindungQuittieren(offen.map((x) => x.kontoId));
+  console.log(`Quittiert: ${r.quittiert}.`);
+}
+
 async function laufen() {
   const { d, a, kontoId } = dienstBauen();
   // Gehört der Schlüssel zum Dienst-Konto beim Server?
@@ -339,6 +371,7 @@ async function main() {
     case 'gruppe-bestaetigen': return gruppeBestaetigen(rest[0]);
     case 'zweifel-bestaetigen': return zweifelBestaetigen();
     case 'ersatz-quittieren': return ersatzQuittieren();
+    case 'bindungen': return bindungen(rest.includes('--quittieren'));
     case 'gesund': return gesund();
     case 'laufen': return laufen();
     default: throw new Error(`Unbekannter Befehl «${befehl}»`);
