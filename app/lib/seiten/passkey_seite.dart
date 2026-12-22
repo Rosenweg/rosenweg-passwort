@@ -130,11 +130,7 @@ class _PasskeySeiteState extends State<PasskeySeite> {
     PasskeyPhase.entsperren => _entsperren(),
     PasskeyPhase.auswahl => _auswahl(),
     PasskeyPhase.erstellen => _erstellen(),
-    PasskeyPhase.fehler => ListView(padding: const EdgeInsets.all(24), children: [
-        FehlerAnzeige(text: a.meldung ?? 'Unbekannter Fehler'),
-        const SizedBox(height: 16),
-        Center(child: FilledButton(key: const Key('passkey-fehler-schliessen'), onPressed: a.abbrechen, child: const Text('Schliessen'))),
-      ]),
+    PasskeyPhase.fehler => FehlerAnzeige(text: a.meldung ?? 'Unbekannter Fehler'),
   };
 
   Widget _hinweis(IconData symbol, String text) => ListView(padding: const EdgeInsets.all(24), children: [

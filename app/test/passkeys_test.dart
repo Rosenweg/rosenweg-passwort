@@ -180,17 +180,20 @@ void main() {
       });
       expect(r.fehler, isNull);
       final a = r.anfrage!;
-      expect((a.modus, a.rpId, a.benutzerName, a.ausgeschlossen, a.wo), (PasskeyModus.erstellen, 'webauthn.io', 'anna', ['AQID'], 'webauthn.io (Chrome)'));
+      expect((a.modus, a.rpId, a.benutzerName, a.wo), (PasskeyModus.erstellen, 'webauthn.io', 'anna', 'webauthn.io (Chrome)'));
+      expect(a.ausgeschlossen, ['AQID']);
       expect(PasskeyAnfrage.ausKanal({'fehler': 'nein'}).fehler, 'nein');
       expect(PasskeyAnfrage.ausKanal({'art': 'web', 'domain': 'a.ch'}).anfrage, isNull, reason: 'ohne rpId');
       final app = PasskeyAnfrage.ausKanal({'modus': 'anmelden', 'art': 'app', 'paket': 'ch.bank.app', 'appName': 'Bank', 'rpId': 'bank.ch', 'erlaubt': ['AQID']});
-      expect((app.anfrage!.modus, app.anfrage!.erlaubt, app.anfrage!.wo), (PasskeyModus.anmelden, ['AQID'], 'Bank'));
+      expect((app.anfrage!.modus, app.anfrage!.wo), (PasskeyModus.anmelden, 'Bank'));
+      expect(app.anfrage!.erlaubt, ['AQID']);
     });
 
     test('neuer Eintrag aus einer App vermerkt das Paket', () {
       final a = PasskeyAnfrage(modus: PasskeyModus.erstellen, rpId: 'bank.ch', herkunft: const AutofillHerkunft.app('ch.bank.app'), benutzerName: 'anna');
       final e = neuerPasskeyEintrag(a);
-      expect((e.titel, e.benutzer, e.urls), ('bank.ch', 'anna', ['https://bank.ch', 'androidapp://ch.bank.app']));
+      expect((e.titel, e.benutzer), ('bank.ch', 'anna'));
+      expect(e.urls, ['https://bank.ch', 'androidapp://ch.bank.app']);
     });
   });
 
@@ -251,7 +254,8 @@ void main() {
       expect(a.dienst.phase, AppPhase.gesperrt);
 
       final e = (await alle()).single.zustand.eintrag!;
-      expect((e.titel, e.benutzer, e.urls, e.passwort), ('WebAuthn.io', 'anna', ['https://webauthn.io'], ''));
+      expect((e.titel, e.benutzer, e.passwort), ('WebAuthn.io', 'anna', ''));
+      expect(e.urls, ['https://webauthn.io']);
       final p = passkeysVon(e).single;
       expect((p.rpId, p.credentialId, p.benutzerId, p.schluessel, p.alg, p.signCount), ('webauthn.io', 'bmV1LXBhc3NrZXktJGVyemV1Z3Q', 'YW5uYQ', 'cHJpdmF0LXBrY3M4', -7, 0));
       expect(p.erstellt, DateTime.utc(2026, 12, 22, 12));
@@ -299,7 +303,8 @@ void main() {
       final c = FakePasskeyBruecke(PasskeyAnfrage(modus: PasskeyModus.anmelden, rpId: 'webauthn.io', herkunft: const AutofillHerkunft.web('webauthn.io'), erlaubt: ['ZZZZ']));
       final a2 = ablauf(c);
       await a2.starten();
-      expect((a2.phase, a2.treffer), (PasskeyPhase.auswahl, isEmpty));
+      expect(a2.phase, PasskeyPhase.auswahl);
+      expect(a2.treffer, isEmpty);
       await a2.abbrechen();
       expect(c.geschlossen, 1);
       expect(c.angemeldet, isNull);
