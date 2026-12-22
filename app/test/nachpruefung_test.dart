@@ -170,6 +170,14 @@ void main() {
     expect(bert.tresore.firstWhere((t) => t.persoenlich).problem, isNull, reason: 'der persönliche Tresor bleibt nutzbar');
     await bert.gruppenPflegen();
     expect(server.ablage[bert.kontoId!], isNull, reason: 'die App legt die Ablage nicht still neu an');
+    // Bewusst angenommen: kein Alarm mehr, auch nicht nach dem nächsten Entsperren; der
+    // zurückgespielte Schlüssel öffnet aber erst nach dem Prüfcode-Vergleich mit anna.
+    await bert.ablageAnnehmen();
+    expect(bert.ablageAlarm, isNull);
+    bert.sperren();
+    await bert.mitCodeEntsperren(bertCode);
+    expect(bert.ablageAlarm, isNull);
+    expect(bert.tresore.firstWhere((t) => t.id == tId).aussteller?.schluessel.kontoId, anna.kontoId);
   });
 
   test('N3: ältere Ablage-Fassung → Alarm; bewusst annehmen hebt ihn auf', () async {

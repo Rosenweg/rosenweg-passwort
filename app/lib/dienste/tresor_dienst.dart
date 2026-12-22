@@ -1611,7 +1611,7 @@ class TresorDienst extends ChangeNotifier {
     }
     if (lokal != null && !annehmen) {
       final grund = roh == null
-          ? 'ist leer'
+          ? (lokal.hash.isEmpty ? null : 'ist leer')
           : version < lokal.version
           ? 'ist älter (Version $version statt ${lokal.version})'
           : version == lokal.version && AblageStand.hashVon(roh) != lokal.hash
@@ -1619,7 +1619,11 @@ class TresorDienst extends ChangeNotifier {
           : null;
       if (grund != null) return _ablageSperren('Die Liste deiner geprüften Schlüssel beim Server $grund. ');
     }
-    if (roh == null) return;
+    if (roh == null) {
+      // Bewusst angenommen: den leeren Stand merken, sonst gäbe es beim nächsten Mal wieder Alarm.
+      if (annehmen) await _ablageStandMerken(version, null, erzwingen: true);
+      return;
+    }
     try {
       bekannte = BekannteSchluessel.ausJson(krypto.ablageEntschluesseln(_konto!, kontoId!, version, roh));
     } on Exception {
@@ -1628,7 +1632,7 @@ class TresorDienst extends ChangeNotifier {
       }
       bekannte = BekannteSchluessel();
     }
-    await _ablageStandMerken(version, roh);
+    await _ablageStandMerken(version, roh, erzwingen: annehmen);
   }
 
   void _ablageSperren(String warum) {
@@ -1638,12 +1642,14 @@ class TresorDienst extends ChangeNotifier {
         'kannst du den Stand des Servers annehmen; danach fragt die App bei allen wieder nach dem Prüfcode.';
   }
 
-  Future<void> _ablageStandMerken(int version, Uint8List umschlag) async {
+  /// Stand merken; nie zurück, ausser beim bewussten Annehmen ([erzwingen]). Ohne
+  /// [umschlag] (leer angenommen) mit leerem Hash.
+  Future<void> _ablageStandMerken(int version, Uint8List? umschlag, {bool erzwingen = false}) async {
     if (_konto == null) return;
     try {
       final alt = await ablageStand.lesen(kontoId!);
-      if (alt != null && alt.version > version) return;
-      await ablageStand.schreiben(kontoId!, AblageStand(version, AblageStand.hashVon(umschlag)));
+      if (!erzwingen && alt != null && alt.version > version) return;
+      await ablageStand.schreiben(kontoId!, AblageStand(version, umschlag == null ? '' : AblageStand.hashVon(umschlag)));
     } catch (_) {
       // Speicher nicht verfügbar: dann schützt nur der Rest (Restrisiko, docs/sicherheit.md)
     }
