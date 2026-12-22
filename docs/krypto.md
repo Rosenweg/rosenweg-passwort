@@ -276,7 +276,8 @@ desselben Kontos. Der Server leitet nur weiter (Tabelle `freigabe`, läuft nach
 | 3 | neues Gerät | sobald `zufall` da ist: schickt `pk`; zeigt den Prüfcode |
 | 4 | offenes Gerät | prüft `kommitment` gegen `pk` (sonst Ablehnen) und zeigt den Prüfcode |
 | 5 | offenes Gerät | Person vergleicht beide Codes und bestätigt: `crypto_box_seal(1 ‖ freigabeId (16) ‖ kontoId (16) ‖ G, pk)` |
-| 6 | neues Gerät | öffnet, prüft Freigabe-ID und Konto-ID, leitet die Schlüssel ab und vergleicht sie mit den öffentlichen Schlüsseln des Kontos (wie nach dem Code); löscht die Anfrage und legt danach die eigene Konto-Hülle an |
+| 6 | neues Gerät | öffnet, prüft Freigabe-ID und Konto-ID, leitet die Schlüssel ab und vergleicht sie mit den öffentlichen Schlüsseln des Kontos (wie nach dem Code); löscht die Anfrage |
+| 7 | beide Geräte | (seit App 0.9.0, achte Prüfung F1) das offene Gerät zeigt nach dem Freigeben den Prüfcode des eigenen Kontos (Sicherheitsnummer, 30 Ziffern), das neue Gerät den Prüfcode des erhaltenen Kontos. Die Person vergleicht; erst nach «stimmt überein» entsperrt das neue Gerät, legt Geräteschlüssel bzw. Konto-Hülle an und schreibt etwas. «Stimmt nicht» verwirft das Kontogeheimnis |
 
 ```
 prüfcode = 6 Ziffern «ddd ddd»: (erste 5 Byte von BLAKE2b-128('rwpw1|freigabe-code|<freigabeId>' ‖ pk ‖ zufall)) mod 10⁶
@@ -331,9 +332,28 @@ Neu sind nur die Ablage, das Umschlüsseln und die Regeln, wann die App wem vert
   einen Tresorzugang wie oben: `crypto_box_seal(1 ‖ tresorId ‖ version ‖ kontoId ‖ T, boxPk)` plus
   Ed25519-Signatur des Freischaltenden über `tresorzugang|<tresorId>|<version>|<kontoId>` ‖ versiegelt.
 - Vorher prüft die App die Selbstsignatur der Wartenden und sucht den Schlüssel in der Ablage:
-  geprüft → ohne Rückfrage; unbekannt oder nur gesehen → Prüfcode bestätigen; das Konto ersetzt
-  ein bekanntes (zurückgesetzt) → Prüfcode mit Warnung; gleiche Konto-ID mit anderem Schlüssel →
-  nie (ein Konto behält seine Schlüssel für immer, das kann nur der Server sein).
+  geprüft **und** gültige Einladung (unten) → ohne Rückfrage; geprüft ohne Einladung, unbekannt
+  oder nur gesehen → Prüfcode bestätigen (ohne Einladung mit Warnung); das Konto ersetzt ein
+  bekanntes (zurückgesetzt) → Prüfcode mit Warnung; gleiche Konto-ID mit anderem Schlüssel → nie
+  (ein Konto behält seine Schlüssel für immer, das kann nur der Server sein); selbst entfernt und
+  keine spätere Einladung → nie (unten).
+- **Einladung (seit App 0.9.0, achte Prüfung G1, Migration 014).** Wer ein Mitglied hinzufügt
+  (Rolle Verwalten), signiert mit seinem Kontoschlüssel
+
+  `rwpw1|einladung|<tresorId>|<kontoId>|<rolle>|<zeit>` ‖ boxPk ‖ signPk
+
+  (Schlüssel der eingeladenen Person, wie der Server sie meldet; `zeit` in Unix-Sekunden). Der
+  Server prüft die Signatur gegen das hinzufügende Konto und speichert `{von, rolle, zeit,
+  signatur}` in `mitglied.einladung`; `GET /tresore/<id>/mitglieder` liefert sie mit. Gültig ist
+  eine Einladung für eine App nur, wenn der Aussteller ihr **in diesem Tresor** vertraut: das eigene
+  Konto, der gemerkte Aussteller des Tresors (Marke) oder – schrittweise – ein Mitglied, dessen
+  aktueller Zugang eine Empfängerbindung von einem schon vertrauten trägt; zusätzlich muss er
+  (ausser dem eigenen Konto) laut Server Verwalter sein. «Geprüft» allein reicht nicht: ein
+  geprüfter Schlüssel sagt, wem er gehört, nicht, dass diese Person im Tresor ist. Der signierte
+  Text nennt den Tresor, eine Einladung lässt sich also nicht in einen anderen Tresor kopieren.
+  Freischalten von Hand (Prüfcode) gilt nur für den Tresor, in dem verglichen wurde, und für
+  andere Tresore nur dort, wo dieselbe Person mit gültiger Einladung wartet.
+  Testvektor: `einladung` (Dart und Node).
 - Der Server prüft die Signatur mit dem Schlüssel des hochladenden Kontos (Plausibilität) und die
   Rolle. Der Empfänger prüft beim Öffnen Signatur, Tresor-ID, Version und eigene Konto-ID.
 - Aussteller fremder Zugänge: Die App holt deren öffentliche Schlüssel und prüft die
@@ -346,6 +366,23 @@ Neu sind nur die Ablage, das Umschlüsseln und die Regeln, wann die App wem vert
   dessen Signaturschlüssel hex, höchste geöffnete Version). Eine kleinere Version oder bei gleicher
   Version ein anderer Aussteller/Schlüssel hält den Tresor zu; die Version sinkt nie (auch nicht
   beim Zusammenführen zweier Geräte).
+- **Neue Version von einem anderen Aussteller (seit App 0.9.0, achte Prüfung G2).** Eine höhere
+  Version nimmt die App ohne Rückfrage nur an, wenn sie vom selben Aussteller (gleicher Schlüssel)
+  wie die Marke kommt, oder wenn der neue Aussteller einen Zugang zur gemerkten Version mit
+  Empfängerbindung hatte, ausgestellt von einem Aussteller, dem sie in dieser Version vertraute
+  (eigenes Konto, Marke, schrittweise über Empfängerbindungen; selbst Entfernte nie). Dafür
+  behält der Server beim Schlüsselwechsel den bisherigen Zugang jedes Mitglieds als
+  `mitglied.vorher_*` (Version, Aussteller, versiegelt, Signatur, Bindung; Migration 014) und
+  liefert ihn als `zugangVorher`. Sonst «wartet auf Prüfung»: Nach dem Prüfcode-Vergleich nimmt
+  die App genau diesen Aussteller für genau diesen Tresor und diese Version an. Vorher genügte ein
+  geprüfter Aussteller – auch ein entferntes Mitglied, das mit dem Server eine eigene Version
+  unterschob.
+- **Selbst Entfernte (seit App 0.9.0, G1).** Wer ein Mitglied entfernt, merkt sich in der Ablage
+  `entfernt: {<tresorId>: [{k: kontoId, fp: SHA-256(boxPk ‖ signPk) hex, z: Unix-Sekunden}]}`.
+  Ein Konto mit dieser ID **oder** diesem Schlüssel nimmt die App in diesem Tresor nie wieder auf
+  (kein Freischalten, auch nicht von Hand; kein Zugang beim Schlüsselwechsel; nie als Aussteller),
+  ausser mit einer gültigen Einladung, deren `zeit` nach dem Entfernen liegt. Nach einem solchen
+  Freischalten vergisst sie den Eintrag. Beim Zusammenführen zweier Geräte: Vereinigung.
 
 ### Ablage der bekannten Schlüssel
 
@@ -373,9 +410,10 @@ Neu sind nur die Ablage, das Umschlüsseln und die Regeln, wann die App wem vert
   bleiben so erhalten).
 - Neuer Tresorname mit `T'`, neue Zugänge (Format 2) mit Version `v + 1` für die aktiven
   Mitglieder, denen die App vertraut: geprüft, oder ihr bisheriger Zugang (Version `v`) trägt eine
-  Empfängerbindung über genau die Schlüssel, die der Server jetzt meldet, vom eigenen oder einem
-  geprüften Schlüssel (seit 0.7.1, N1; vorher genügte die v1-Signatur eines auch nur «gesehenen»
-  Mitglieds). Zugänge im alten Format zählen also nur bei geprüftem Schlüssel; diese Mitglieder
+  Empfängerbindung über genau die Schlüssel, die der Server jetzt meldet, von einem Aussteller, dem
+  die App in diesem Tresor vertraut (seit 0.9.0; 0.7.1 bis 0.8.7: vom eigenen oder einem geprüften
+  Schlüssel, N1; vorher genügte die v1-Signatur eines auch nur «gesehenen» Mitglieds). Selbst
+  Entfernte nie, ausser mit späterer Einladung (G1). Zugänge im alten Format zählen also nur bei geprüftem Schlüssel; diese Mitglieder
   stehen in `ausgelassen` (Konto-IDs), der Server setzt sie auf «ausstehend» ohne Zugang, und
   beim Freischalten bekommen sie einen Zugang im neuen Format.
 - Der Server übernimmt alles in einer Transaktion, nur wenn `basisVersion = v`, Zugänge und

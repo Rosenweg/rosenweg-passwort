@@ -169,8 +169,41 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
     ];
   }
 
+  /// F1: Freigabe erhalten – erst den eigenen Prüfcode mit dem anderen Gerät vergleichen.
+  List<Widget> _freigabeVergleich(String code) => [
+    const Text('Die Freigabe ist angekommen. Vergleiche jetzt noch deinen Prüfcode: Das andere Gerät zeigt nach dem '
+        'Freigeben denselben Code (sonst dort unter «Einstellungen» → «Mein Prüfcode»).'),
+    const SizedBox(height: 16),
+    Semantics(
+      label: 'Prüfcode: $code',
+      child: ExcludeSemantics(
+        child: SelectableText(code, key: const Key('freigabe-kontocode'), textAlign: TextAlign.center,
+            style: const TextStyle(fontFamily: 'monospace', fontSize: 20, fontWeight: FontWeight.bold, letterSpacing: 1)),
+      ),
+    ),
+    const SizedBox(height: 16),
+    const Hinweis('Stimmen die Codes nicht überein, nicht bestätigen: Dann wäre das nicht dein Konto. Bis du bestätigst, '
+        'speichert dieses Gerät nichts.', art: HinweisArt.warnung),
+    if (_fehler != null) ...[const SizedBox(height: 16), Hinweis(_fehler!, art: HinweisArt.fehler)],
+    const SizedBox(height: 24),
+    FilledButton(
+      key: const Key('freigabe-kontocode-stimmt'),
+      onPressed: _arbeitet ? null : () => _los(d.freigabeKontoBestaetigen),
+      child: const Text('Prüfcode stimmt überein'),
+    ),
+    const SizedBox(height: 8),
+    TextButton(
+      key: const Key('freigabe-kontocode-anders'),
+      onPressed: _arbeitet ? null : () => setState(d.freigabeKontoVerwerfen),
+      child: const Text('Stimmt nicht überein'),
+    ),
+  ];
+
   @override
   Widget build(BuildContext context) {
+    if (d.freigabeVergleich case final code?) {
+      return Karte(titel: 'Prüfcode vergleichen', kinder: _freigabeVergleich(code));
+    }
     if (d.neueFreigabe != null) {
       return Karte(titel: 'Neues Gerät freigeben', kinder: _freigabe());
     }

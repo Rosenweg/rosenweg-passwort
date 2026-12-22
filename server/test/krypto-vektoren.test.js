@@ -206,3 +206,17 @@ test('lib/krypto.js: Zugang, Name, Umschlüsseln, Ablage, Dienst-Bestätigung', 
   assert.ok(!KR.kontoBestaetigungPruefen(o, dOeff, '', h(ks.bestaetigung)), 'ohne sub');
   assert.ok(!KR.bestaetigungPruefen(o, dOeff, h(ks.bestaetigung), KR.ZWECK_KONTO), 'neue Form gilt nicht als alte');
 });
+
+test('Einladung in einen Gruppentresor (achte Prüfung, G1)', async () => {
+  await KR.laden();
+  const k = KR.kontoschluesselAus(h(v.konto.geheimnis));
+  const o = KR.oeffentlich(k, v.konto.kontoId);
+  const e = v.einladung;
+  const dOeff = KR.oeffentlich(KR.kontoschluesselAus(h(v.dienst.geheimnis)), v.dienst.kontoId);
+  assert.equal(hex(KR.einladungText(e.tresorId, dOeff.kontoId, e.rolle, e.zeit, dOeff.box, dOeff.sign)), e.signText);
+  assert.equal(hex(KR.einladungSignieren(k, e.tresorId, dOeff, e.rolle, e.zeit)), e.signatur);
+  assert.ok(KR.einladungPruefen(o, e.tresorId, dOeff, e.rolle, e.zeit, h(e.signatur)));
+  assert.ok(!KR.einladungPruefen(o, e.tresorId, dOeff, 'verwalten', e.zeit, h(e.signatur)), 'andere Rolle');
+  assert.ok(!KR.einladungPruefen(o, e.tresorId, dOeff, e.rolle, e.zeit + 1, h(e.signatur)), 'andere Zeit');
+  assert.ok(!KR.einladungPruefen(dOeff, e.tresorId, dOeff, e.rolle, e.zeit, h(e.signatur)), 'anderer Aussteller');
+});

@@ -1374,6 +1374,41 @@ beide neu laufen, schlagen Mails fehl (Server versucht es nach 15 min nochmals).
 
 **Zurückrollen:** `PASSWORT_MAIL_TOKEN` in CT 152 leeren → aus. Image 0.8.7 läuft mit Migration 013
 weiter (neue Spalte und Tabelle stören nicht).
+## 27. Achte Prüfung 12/2026 (App 0.9.0+25, Migration 014)
+
+Fixes der achten Prüfung (`docs/sicherheit.md`, «Achte Prüfung 12/2026»). Voraussetzung:
+Abschnitte 25 und 26 (Mail-Hinweis, Migration 013) sind ausgerollt.
+
+Reihenfolge: **Dump → Server (Migration 014) → App 0.9.0.**
+
+1. **Dump** ziehen (neue Migration, siehe «Update / Zurückrollen»).
+2. **Server** wie unter «Update» ausrollen. Migration 014 legt `mitglied.einladung` (jsonb) und
+   `mitglied.vorher_*` (Zugang zur Vorversion) an; bestehende Zeilen bleiben leer. Prüfen:
+   ```bash
+   pct exec $CT -- sh -c 'cd /opt/rosenweg-passwort && docker compose logs --since 10m passwort | grep -i migration'
+   ```
+3. **App 0.9.0** verteilen. Was die Leute merken:
+   - **Gruppentresore ohne Dienst:** Automatisch freigeschaltet wird nur noch, wer einen schon
+     geprüften Schlüssel **und** eine Einladung hat (ab jetzt beim Hinzufügen automatisch). Wer
+     vor dem Update hinzugefügt wurde und noch wartet, braucht einmal den Prüfcode-Vergleich mit
+     dem Hinweis «niemand hat eingeladen» – das ist erwartet. Alte AD-Tresore (Etappe 2): neu
+     eingetragene AD-Mitglieder ebenso.
+   - Wer ein Mitglied entfernt hat, sieht es nicht mehr als «freischalten?», falls der Server es
+     wieder als wartend meldet («Von dir entfernt»). Soll es zurück: entfernen und neu hinzufügen.
+   - Wechselt ein **anderer** Verwalter den Tresorschlüssel, öffnet sich der Tresor bei den
+     anderen ohne Rückfrage, sobald dieser Wechsel mit dem neuen Server gemacht wurde (Zugang zur
+     Vorversion gespeichert). Ein Wechsel, der vor dem Update lief und noch nicht gesehen wurde,
+     fragt einmal nach dem Prüfcode des Wechselnden.
+   - **Neues Gerät per Freigabe:** Nach «Stimmt überein – freigeben» zeigt das offene Gerät den
+     Prüfcode des Kontos (30 Ziffern), das neue Gerät ebenso; erst nach «Prüfcode stimmt
+     überein» auf dem neuen Gerät ist es entsperrt.
+   Ältere Apps laufen weiter (sie schicken keine Einladung und prüfen keine; Mitglieder, die eine
+   alte App hinzufügt, brauchen bei neuen Apps den Prüfcode-Vergleich).
+
+**Zurückrollen (0.9.0):** Server-Image zurück; Migration 014 bleibt (nur zusätzliche Spalten, das
+alte Image ignoriert sie). Apps 0.9.0 laufen auch gegen den alten Server – dann ohne Einladungen
+(alle Wartenden mit Prüfcode-Frage) und ohne Zugang zur Vorversion (jeder Wechsel eines anderen
+Verwalters fragt nach dem Prüfcode).
 
 ## Update / Zurückrollen
 

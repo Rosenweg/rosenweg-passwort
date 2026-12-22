@@ -101,9 +101,11 @@ class _TresorSeiteState extends State<TresorSeite> {
         content: SizedBox(
           width: 440,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text('${a.name} hat dir Zugang zu diesem Tresor gegeben. Die App kennt den Schlüssel von ${a.name} noch nicht. '
+            if (t.problem != null) ...[Text(t.problem!), const SizedBox(height: 12)],
+            Text('${a.name} hat dir Zugang zu diesem Tresor gegeben. '
                 'Vergleiche den Prüfcode mit ${a.name} – persönlich oder am Telefon, nicht per Mail. '
-                'In der App von ${a.name} steht er unter Einstellungen, «Mein Prüfcode».'),
+                'In der App von ${a.name} steht er unter Einstellungen, «Mein Prüfcode». Frag dabei auch, ob '
+                '${a.name} wirklich zu diesem Tresor gehört.'),
             const SizedBox(height: 12),
             PruefcodeAnzeige(d.pruefcodeVonSchluessel(a.schluessel)),
             const SizedBox(height: 12),

@@ -1361,9 +1361,42 @@ class TresorDienst extends ChangeNotifier {
     }
     unawaited(api.freigabeLoeschen(f.id).catchError((_) {}));
     _freigabeBeenden(null);
+    // Achte Prüfung (F1): Noch nicht entsperren. Ein Server, der dem neuen Gerät ein
+    // eigenes Konto unterschiebt (und selbst «freigibt»), fiele sonst erst auf, wenn
+    // schon Passwörter darin gelandet sind. Erst nach dem Vergleich des eigenen
+    // Prüfcodes mit dem des anderen Geräts geht es weiter; bis dahin schreibt das neue
+    // Gerät nichts (kein Geräteschlüssel, keine Einträge, keine Ablage).
+    _freigabeKonto?.vernichten();
+    _freigabeKonto = k;
+    notifyListeners();
+    return false;
+  }
+
+  Kontoschluessel? _freigabeKonto;
+
+  /// Nach einer Freigabe (F1): Prüfcode des erhaltenen Kontos, den die Person mit dem
+  /// Prüfcode auf dem freigebenden Gerät vergleicht. null = nichts zu vergleichen.
+  String? get freigabeVergleich {
+    final k = _freigabeKonto;
+    return k == null ? null : krypto.pruefcodeVon(krypto.oeffentlich(k, kontoId!));
+  }
+
+  /// Prüfcodes stimmen überein: entsperren (und erst jetzt Geräteschlüssel anlegen).
+  Future<void> freigabeKontoBestaetigen() async {
+    final k = _freigabeKonto;
+    if (k == null) return;
+    _freigabeKonto = null;
     _konto = k;
     await _nachEntsperren();
-    return true;
+  }
+
+  /// Prüfcodes stimmen nicht: alles verwerfen, nichts gespeichert.
+  void freigabeKontoVerwerfen() {
+    _freigabeKonto?.vernichten();
+    _freigabeKonto = null;
+    freigabeMeldung = 'Die Prüfcodes stimmten nicht überein. Dieses Gerät hat nichts übernommen. '
+        'Bitte die Technik informieren – jemand könnte versucht haben, dir ein fremdes Konto unterzuschieben.';
+    notifyListeners();
   }
 
   Future<void> freigabeAbbrechen() async {
@@ -1513,6 +1546,8 @@ class TresorDienst extends ChangeNotifier {
   void sperren() {
     _konto?.vernichten();
     _konto = null;
+    _freigabeKonto?.vernichten();
+    _freigabeKonto = null;
     for (final t in _schluessel.values) {
       t.vernichten();
     }
@@ -1698,7 +1733,7 @@ class TresorDienst extends ChangeNotifier {
             throw KryptoFehler('Der Zugang zu diesem Tresor kommt plötzlich von jemand anderem (gleiche Schlüsselversion). '
                 'Der Tresor bleibt zu.');
           }
-          final signierer = von == kontoId ? _meineOeffentlichen : await _ausstellerPruefen(t, von, marke);
+          final signierer = von == kontoId ? _meineOeffentlichen : await _ausstellerPruefen(t, von, marke, version);
           if (marke != null && marke.version == version && marke.sign != hex(signierer.sign)) {
             throw KryptoFehler('Der Schlüssel des Ausstellers dieses Tresors hat sich geändert. Der Tresor bleibt zu.');
           }
@@ -1723,8 +1758,13 @@ class TresorDienst extends ChangeNotifier {
         }
       } on _WartetAufPruefung catch (w) {
         t.aussteller = w.aussteller;
-        t.problem = 'Diesen Tresor hat dir ${w.aussteller.name.isEmpty ? 'jemand' : w.aussteller.name} freigegeben, dessen Schlüssel '
-            'die App noch nicht kennt. Vergleiche den Prüfcode mit dieser Person, dann öffnet er sich.';
+        final wer = w.aussteller.name.isEmpty ? 'jemand' : w.aussteller.name;
+        t.problem = w.neueVersion
+            ? 'Eine neue Schlüsselversion dieses Tresors kommt von $wer. Die App kann nicht nachweisen, dass diese Person '
+                'zum Tresor gehört (ihr bisheriger Zugang ist nicht von jemandem ausgestellt, dem die App hier vertraut). '
+                'Frag sie persönlich oder am Telefon, ob sie den Schlüssel gewechselt hat, und vergleiche den Prüfcode.'
+            : 'Diesen Tresor hat dir $wer freigegeben, dessen Schlüssel '
+                'die App noch nicht kennt. Vergleiche den Prüfcode mit dieser Person, dann öffnet er sich.';
       } on KryptoFehler catch (f) {
         if (t.persoenlich) rethrow;
         t.problem = f.meldung;
@@ -1745,12 +1785,18 @@ class TresorDienst extends ChangeNotifier {
 
   /// Aussteller eines fremden Zugangs zu Tresor [t] prüfen: Selbstsignatur,
   /// gleicher Schlüssel wie bekannt, und je nach Tresor (siehe [tresoreLaden]):
-  /// verwaltet → nur der eingebaute Dienstschlüssel ([DienstPin], N2); sonst nur
-  /// Aussteller, deren Prüfcode verglichen ist, oder derselbe Aussteller, von dem
-  /// dieser Tresor schon einmal geöffnet wurde ([marke]). «Gesehen» allein (etwa
-  /// als Aussteller eines Zugangs) reicht nicht (N2); ein solcher wartet auf
-  /// Prüfung ([_WartetAufPruefung]).
-  Future<OeffentlicheSchluessel> _ausstellerPruefen(TresorInfo t, String id, [TresorMarke? marke]) async {
+  /// verwaltet → nur der eingebaute Dienstschlüssel ([DienstPin], N2); sonst:
+  /// - derselbe Aussteller (gleicher Schlüssel), von dem dieser Tresor schon einmal
+  ///   geöffnet wurde ([marke]);
+  /// - ohne Marke (erstes Öffnen): ein Aussteller, dessen Prüfcode verglichen ist;
+  /// - eine höhere Version von einem anderen Aussteller (achte Prüfung, G2) nur, wenn
+  ///   dieser einen Zugang zur Vorversion ([marke].version) mit Empfängerbindung hatte,
+  ///   ausgestellt von einem für diesen Tresor vertrauten Aussteller ([tresorVertraute]).
+  ///   «Geprüft» reicht hier nicht: Auch ein entferntes Mitglied ist geprüft.
+  /// Wen diese Person selbst aus dem Tresor entfernt hat, nie. Alles andere wartet
+  /// auf Prüfung ([_WartetAufPruefung]); [ausstellerBestaetigen] nimmt ihn dann für
+  /// genau diesen Tresor und diese Version an.
+  Future<OeffentlicheSchluessel> _ausstellerPruefen(TresorInfo t, String id, TresorMarke? marke, int version) async {
     final j = await api.kontoSchluessel(id);
     final o = OeffentlicheSchluessel(
       kontoId: id,
@@ -1772,19 +1818,58 @@ class TresorDienst extends ChangeNotifier {
       return o;
     }
     if (j['art'] == 'dienst') throw KryptoFehler('Der Tresor-Dienst stellt nur in verwalteten Tresoren Zugänge aus. Der Tresor bleibt zu.');
-    if (stand == SchluesselStand.geprueft) return o;
+    if (bekannte.entferntSeit(t.id, o) != null) {
+      throw KryptoFehler('Der Zugang zu diesem Tresor kommt von ${name.isEmpty ? 'einem Konto' : name}, das du selbst aus dem Tresor '
+          'entfernt hast. Der Tresor bleibt zu – bitte den Betrieb informieren.');
+    }
     if (marke != null && marke.von == id && marke.sign == hex(o.sign)) return o;
-    throw _WartetAufPruefung(Aussteller(schluessel: o, name: name));
+    final a = _angenommen[t.id];
+    if (a != null && a.von == id && a.sign == hex(o.sign) && a.version == version) return o;
+    if (marke == null) {
+      if (stand == SchluesselStand.geprueft) return o;
+      throw _WartetAufPruefung(Aussteller(schluessel: o, name: name));
+    }
+    if (version > marke.version && await _vorversionVertraut(t, o, marke)) return o;
+    throw _WartetAufPruefung(Aussteller(schluessel: o, name: name), neueVersion: true);
+  }
+
+  /// Von Hand angenommene Aussteller (Prüfcode verglichen) je Tresor, mit Version (G2).
+  final Map<String, TresorMarke> _angenommen = {};
+
+  /// G2: Hatte [o] einen Zugang zur Vorversion [marke].version von Tresor [t] mit
+  /// Empfängerbindung, ausgestellt von einem Aussteller, dem die App dort vertraute?
+  Future<bool> _vorversionVertraut(TresorInfo t, OeffentlicheSchluessel o, TresorMarke marke) async {
+    final List<Mitglied> alle;
+    try {
+      alle = (((await api.mitglieder(t.id))['mitglieder'] as List).cast<Map<String, dynamic>>()).map(Mitglied.ausJson).toList();
+    } on AntwortFehler {
+      return false;
+    }
+    final m = alle.where((m) => m.kontoId == o.kontoId).firstOrNull;
+    if (m == null || !m.aktiv || !krypto.gleicheSchluessel(m.schluessel, o.box, o.sign)) return false;
+    final v = tresorVertraute(krypto,
+        tresorId: t.id,
+        version: marke.version,
+        ich: kontoId!,
+        meine: _meineOeffentlichen,
+        marke: marke,
+        mitglieder: alle,
+        bekannt: bekannte,
+        vorher: true);
+    return v.containsKey(o.kontoId) && krypto.gleicheSchluessel(v[o.kontoId]!, o.box, o.sign);
   }
 
   /// Der Prüfcode des Ausstellers stimmt (mit der Person verglichen): Schlüssel als
-  /// geprüft merken und die Tresore neu öffnen.
+  /// geprüft merken und den Tresor mit genau diesem Aussteller und dieser Version
+  /// öffnen. Wen diese Person selbst aus dem Tresor entfernt hat, nicht.
   Future<void> ausstellerBestaetigen(TresorInfo t) async {
     final a = t.aussteller;
     if (a == null) return;
-    if (bekannte.stand(krypto, a.schluessel) == SchluesselStand.geaendert) {
+    if (bekannte.stand(krypto, a.schluessel) == SchluesselStand.geaendert || bekannte.entferntSeit(t.id, a.schluessel) != null) {
       throw KryptoFehler('Dieser Schlüssel darf nicht bestätigt werden.');
     }
+    final version = t.zugang?['version'];
+    if (version is int) _angenommen[t.id] = TresorMarke(von: a.schluessel.kontoId, sign: hex(a.schluessel.sign), version: version);
     if (bekannte.merken(krypto, a.schluessel, geprueft: true, name: a.name)) await _ablageSpeichern();
     await tresoreLaden();
   }
@@ -1946,29 +2031,53 @@ class TresorDienst extends ChangeNotifier {
     }
   }
 
-  /// Wer wartet auf Freischaltung? Bekannte, geprüfte Schlüssel werden gleich
-  /// freigeschaltet; für die anderen braucht es eine Bestätigung des Prüfcodes.
+  /// Wer wartet auf Freischaltung? Automatisch freigeschaltet wird nur, wer einen
+  /// geprüften Schlüssel **und** eine gültige Einladung eines für diesen Tresor
+  /// vertrauten Ausstellers hat (achte Prüfung, G1) – wen der Server als wartend
+  /// meldet, entscheidet sonst er. Ohne Einladung: Prüfcode bestätigen. Wen diese
+  /// Person selbst entfernt hat: nie, ausser mit einer späteren Einladung.
   Future<void> wartendePruefen() async {
     if (_konto == null) return;
     final offen = <Wartend>[];
     for (final t in tresore.where((t) => t.gruppe && t.aktiv && t.wartend > 0 && t.rolle.darfFreischalten && _schluessel.containsKey(t.id))) {
       final info = await api.mitglieder(t.id);
+      final alle = (info['mitglieder'] as List).cast<Map<String, dynamic>>().map(Mitglied.ausJson).toList();
       final auto = <Mitglied>[];
-      for (final m in (info['mitglieder'] as List).cast<Map<String, dynamic>>().map(Mitglied.ausJson).where((m) => !m.aktiv)) {
+      final vertraute = t.verwaltet
+          ? const <String, OeffentlicheSchluessel>{}
+          : tresorVertraute(krypto,
+              tresorId: t.id,
+              version: _schluessel[t.id]!.version,
+              ich: kontoId!,
+              meine: _meineOeffentlichen,
+              marke: bekannte.marke(t.id),
+              mitglieder: alle,
+              bekannt: bekannte);
+      for (final m in alle.where((m) => !m.aktiv)) {
         if (t.verwaltet) {
           // Personen gibt hier der Dienst Zugang; Mitglieder schalten nur einen
           // neuen, von einem Admin bestätigten Dienstschlüssel frei.
           if (m.istDienst && await _dienstGueltig(m)) auto.add(m);
           continue;
         }
-        final e = freischaltungFuer(krypto, bekannte, m);
+        final ein = einladungGueltig(krypto, tresorId: t.id, m: m, vertraute: vertraute, ich: kontoId!, mitglieder: alle);
+        final e = freischaltungFuer(krypto, bekannte, m,
+            eingeladen: ein != null, entferntSeit: bekannte.entferntSeit(t.id, m.schluessel), einladungZeit: ein?.zeit);
         if (e == Freischaltung.automatisch) {
           auto.add(m);
         } else if (!_spaeter.contains('${t.id}|${m.kontoId}')) {
-          offen.add(Wartend(tresor: t, mitglied: m, entscheid: e, pruefcode: krypto.pruefcodeVon(m.schluessel)));
+          final einName = ein == null ? null : (ein.von == kontoId ? 'dir' : alle.where((x) => x.kontoId == ein.von).firstOrNull?.name ?? '');
+          offen.add(Wartend(tresor: t, mitglied: m, entscheid: e, pruefcode: krypto.pruefcodeVon(m.schluessel), eingeladen: einName));
         }
       }
-      if (auto.isNotEmpty) await _freischaltenAn(t, auto);
+      if (auto.isNotEmpty) {
+        await _freischaltenAn(t, auto);
+        var geaendert = false;
+        for (final m in auto) {
+          if (bekannte.entferntVergessen(t.id, m.schluessel, vor: m.einladung?.zeit ?? 0)) geaendert = true;
+        }
+        if (geaendert) await _ablageSpeichern();
+      }
     }
     wartende = offen;
     if (_konto != null) await tresoreLaden();
@@ -2008,14 +2117,23 @@ class TresorDienst extends ChangeNotifier {
 
   /// Nach Vergleich des Prüfcodes freischalten (auch in allen anderen
   /// Tresoren, in denen dieselbe Person wartet).
+  /// Nach Vergleich des Prüfcodes freischalten – in diesem Tresor und in anderen
+  /// Tresoren nur dort, wo dieselbe Person mit gültiger Einladung wartet (G1: sonst
+  /// schaltete ein Vergleich für «Allgemein» sie still auch in «Vorstand» frei).
   Future<void> freischalten(Wartend w) async {
-    if (w.entscheid == Freischaltung.sperren) throw KryptoFehler('Dieser Schlüssel darf nicht freigeschaltet werden.');
+    if (w.entscheid == Freischaltung.sperren || w.entscheid == Freischaltung.entfernt) {
+      throw KryptoFehler('Dieser Schlüssel darf nicht freigeschaltet werden.');
+    }
     final m = w.mitglied;
-    if (bekannte.merken(krypto, m.schluessel, geprueft: true, name: m.name)) await _ablageSpeichern();
-    for (final x in wartende.where((x) => x.mitglied.kontoId == m.kontoId).toList()) {
+    var ablage = bekannte.merken(krypto, m.schluessel, geprueft: true, name: m.name);
+    for (final x in wartende
+        .where((x) => identical(x, w) || (x.mitglied.kontoId == m.kontoId && x.eingeladen != null && x.entscheid != Freischaltung.entfernt &&
+            x.entscheid != Freischaltung.sperren && krypto.gleicheSchluessel(x.mitglied.schluessel, m.schluessel.box, m.schluessel.sign)))
+        .toList()) {
       await _freischaltenAn(x.tresor, [x.mitglied]);
       wartende.remove(x);
     }
+    if (ablage) await _ablageSpeichern();
     await tresoreLaden();
   }
 
@@ -2066,12 +2184,20 @@ class TresorDienst extends ChangeNotifier {
         throw StateError('Der Server führt ${nochDa.map((m) => m.name).join(', ')} nach dem Entfernen weiter als Mitglied. '
             'Der Schlüssel wurde nicht gewechselt – bitte den Betrieb informieren.');
       }
+      final vertraute = tresorVertraute(krypto,
+          tresorId: tId,
+          version: alt.version,
+          ich: kontoId!,
+          meine: _meineOeffentlichen,
+          marke: bekannte.marke(tId),
+          mitglieder: alle,
+          bekannt: bekannte);
       for (final m in alle) {
         if (m.kontoId == kontoId) {
           aktive.add(_meineOeffentlichen);
           continue;
         }
-        if (_wechselVertraut(t, alt, m, alle)) {
+        if (_wechselVertraut(t, alt, m, alle, vertraute)) {
           aktive.add(m.schluessel);
         } else {
           ausgelassen.add(m);
@@ -2157,13 +2283,15 @@ class TresorDienst extends ChangeNotifier {
   /// Prüfung 12/2026):
   /// - geprüft (Prüfcode verglichen), oder
   /// - sein bisheriger Zugang (Version [alt]) trägt eine Empfängerbindung
-  ///   (Format 2) über genau diese Schlüssel, signiert vom eigenen oder einem
-  ///   geprüften Schlüssel (dazu zählt der eingebaute Tresor-Dienst).
+  ///   (Format 2) über genau diese Schlüssel, ausgestellt von einem Aussteller, dem
+  ///   die App in diesem Tresor vertraut ([vertraute], achte Prüfung: nicht mehr
+  ///   jeder geprüfte Schlüssel – auch ein entferntes Mitglied ist geprüft).
+  /// Wen diese Person selbst aus dem Tresor entfernt hat, nie – ausser mit einer
+  /// gültigen Einladung, die nach dem Entfernen ausgestellt wurde (G1).
   /// Die alte v1-Signatur deckt den Empfängerschlüssel nicht ab (N1: der Server
-  /// kann ihn tauschen) und zählt hier nicht mehr; ebenso wenig ein nur
-  /// «gesehener» Aussteller. Alle anderen lässt die App aus; sie warten danach
-  /// wieder auf Freischaltung mit Prüfcode.
-  bool _wechselVertraut(TresorInfo t, Tresorschluessel alt, Mitglied m, List<Mitglied> alle) {
+  /// kann ihn tauschen) und zählt hier nicht. Alle anderen lässt die App aus; sie
+  /// warten danach wieder auf Freischaltung mit Prüfcode.
+  bool _wechselVertraut(TresorInfo t, Tresorschluessel alt, Mitglied m, List<Mitglied> alle, Map<String, OeffentlicheSchluessel> vertraute) {
     try {
       krypto.oeffentlichePruefen(m.schluessel);
     } on KryptoFehler {
@@ -2172,18 +2300,17 @@ class TresorDienst extends ChangeNotifier {
     final st = bekannte.stand(krypto, m.schluessel);
     // Gleiche Konto-ID mit anderem Schlüssel: nie (auslassen; Freischalten lehnt sie danach ab).
     if (st == SchluesselStand.geaendert) return false;
+    final entferntSeit = bekannte.entferntSeit(t.id, m.schluessel);
+    if (entferntSeit != null) {
+      final ein = einladungGueltig(krypto, tresorId: t.id, m: m, vertraute: vertraute, ich: kontoId!, mitglieder: alle);
+      if (ein == null || ein.zeit <= entferntSeit) return false;
+    }
     if (st == SchluesselStand.geprueft) return true;
     final von = m.zugangVon;
     final versiegelt = m.zugangVersiegelt;
     if (von == null || versiegelt == null || m.zugangBindung == null || von == m.kontoId) return false;
-    final OeffentlicheSchluessel signierer;
-    if (von == kontoId) {
-      signierer = _meineOeffentlichen;
-    } else {
-      final b = bekannte.schluesselVon(von);
-      if (b == null || bekannte.stand(krypto, b) != SchluesselStand.geprueft) return false;
-      signierer = b;
-    }
+    final signierer = vertraute[von];
+    if (signierer == null) return false;
     if (!zugangGebundenVon(krypto,
         tresorId: t.id,
         version: alt.version,
@@ -2266,11 +2393,34 @@ class TresorDienst extends ChangeNotifier {
   Future<List<Map<String, dynamic>>> kontenSuchen(String suche) => api.kontenSuchen(suche);
 
   /// Person hinzufügen; sie wartet dann auf Freischaltung (gleich danach geprüft).
+  /// Mit signierter Einladung (achte Prüfung, G1) über die Schlüssel, die der Server
+  /// für [kontoId] meldet; freigeschaltet wird trotzdem erst nach dem Prüfcode-Vergleich
+  /// (oder automatisch, wenn der Schlüssel schon geprüft ist).
   Future<void> mitgliedHinzufuegen(String tId, String kontoId, Rolle rolle) async {
-    await api.mitgliedHinzufuegen(tId, kontoId, rolle.name);
+    final j = await api.kontoSchluessel(kontoId);
+    final o = OeffentlicheSchluessel(
+      kontoId: kontoId,
+      box: ausB64(j['boxPublic'] as String),
+      sign: ausB64(j['signPublic'] as String),
+      signatur: ausB64(j['signatur'] as String),
+    );
+    krypto.oeffentlichePruefen(o);
+    final zeit = _jetzt();
+    await api.mitgliedHinzufuegen(tId, kontoId, rolle.name,
+        einladung: {'zeit': zeit, 'signatur': b64(krypto.einladungSignieren(_konto!, tId, o, rolle.name, zeit))});
     await tresoreLaden();
     await wartendePruefen();
   }
+
+  /// Unix-Sekunden. Eine Einladung nach dem Entfernen muss später sein als das Entfernen:
+  /// in derselben Sekunde zählt sie nicht – darum nie kleiner als die letzte gemerkte Zeit + 1.
+  int _jetzt() {
+    final t = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    _letzteZeit = t > _letzteZeit ? t : _letzteZeit + 1;
+    return _letzteZeit;
+  }
+
+  int _letzteZeit = 0;
 
   Future<void> rolleAendern(String tId, String kontoId, Rolle rolle) async {
     await api.rolleAendern(tId, kontoId, rolle.name);
@@ -2281,7 +2431,19 @@ class TresorDienst extends ChangeNotifier {
   /// Person den Schlüssel kannte, weiss nur der Server (Mitgliederliste, «wechselNoetig»),
   /// und dem vertraut die App nicht. Auch wenn nur noch die entfernende Person übrig ist.
   /// Meint der Server, es sei kein Wechsel nötig, steht das sichtbar im Ergebnis.
+  ///
+  /// Achte Prüfung (G1): Konto-ID und Schlüssel der entfernten Person merkt sich die App je
+  /// Tresor in der Ablage und nimmt sie nie wieder auf (weder Freischalten noch Wechsel),
+  /// ausser mit einer Einladung, die nach dem Entfernen ausgestellt wurde.
   Future<WechselErgebnis?> mitgliedEntfernen(String tId, String wer) async {
+    if (wer != kontoId) {
+      final info = await api.mitglieder(tId);
+      final m = (info['mitglieder'] as List).cast<Map<String, dynamic>>().where((m) => m['kontoId'] == wer).map(Mitglied.ausJson).firstOrNull;
+      if (m != null) {
+        bekannte.entferntMerken(tId, m.schluessel, _jetzt());
+        await _ablageSpeichern();
+      }
+    }
     final r = await api.mitgliedEntfernen(tId, wer);
     await tresoreLaden();
     return schluesselWechseln(tId,
@@ -3079,6 +3241,9 @@ class PinGesperrt implements Exception {
 
 /// Zugang von einem Aussteller, dessen Schlüssel die App noch nicht kennt.
 class _WartetAufPruefung implements Exception {
-  _WartetAufPruefung(this.aussteller);
+  _WartetAufPruefung(this.aussteller, {this.neueVersion = false});
   final Aussteller aussteller;
+
+  /// Höhere Schlüsselversion von einem anderen Aussteller als bisher (G2).
+  final bool neueVersion;
 }

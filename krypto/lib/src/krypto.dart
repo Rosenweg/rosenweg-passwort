@@ -521,6 +521,45 @@ class Krypto {
     }
   }
 
+  // ───────────────────────── Einladung (achte Prüfung, G1) ─────────────────────────
+  //
+  // Wer eine Person in einen Gruppentresor aufnimmt, signiert mit seinem
+  // Kontoschlüssel: 'rwpw1|einladung|<tresor>|<konto>|<rolle>|<zeit>' ‖ box ‖ sign
+  // der eingeladenen Person (zeit = Unix-Sekunden). Ohne gültige Einladung eines
+  // Ausstellers, dem die App für diesen Tresor vertraut, schaltet sie niemanden
+  // automatisch frei.
+
+  static Uint8List einladungText(String tresorId, String kontoId, String rolle, int zeit, Uint8List box, Uint8List sign) {
+    if (rolle.isEmpty || rolle.contains('|')) throw KryptoFehler('Ungültige Rolle');
+    if (zeit < 0) throw KryptoFehler('Ungültige Zeit');
+    return signText('einladung', [tresorId, kontoId, rolle, zeit], [box, sign]);
+  }
+
+  /// Einladung für die Schlüssel [o] in Tresor [tresorId] signieren.
+  Uint8List einladungSignieren(Kontoschluessel k, String tresorId, OeffentlicheSchluessel o, String rolle, int zeit) {
+    oeffentlichePruefen(o);
+    return sodium.crypto.sign.detached(
+      message: einladungText(tresorId, o.kontoId, rolle, zeit, o.box, o.sign),
+      secretKey: k.sign.secretKey,
+    );
+  }
+
+  /// Hat [aussteller] genau diese Schlüssel [o] in Tresor [tresorId] eingeladen?
+  bool einladungPruefen(OeffentlicheSchluessel aussteller, String tresorId, OeffentlicheSchluessel o, String rolle, int zeit, Uint8List signatur) {
+    if (signatur.length != 64 || aussteller.sign.length != 32 || o.box.length != 32 || o.sign.length != 32) return false;
+    try {
+      return sodium.crypto.sign.verifyDetached(
+        message: einladungText(tresorId, o.kontoId, rolle, zeit, o.box, o.sign),
+        signature: signatur,
+        publicKey: aussteller.sign,
+      );
+    } on SodiumException {
+      return false;
+    } on KryptoFehler {
+      return false;
+    }
+  }
+
   TresorZugang zugangErstellen({
     required Tresorschluessel tresor,
     required OeffentlicheSchluessel fuer,

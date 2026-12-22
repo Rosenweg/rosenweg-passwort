@@ -149,12 +149,16 @@ class Mitglied {
     this.zugangVersiegelt,
     this.zugangSignatur,
     this.zugangBindung,
+    this.einladung,
+    this.zugangVorher,
   });
 
   factory Mitglied.ausJson(Map<String, dynamic> j) {
     final s = j['schluessel'] as Map<String, dynamic>;
     final id = j['kontoId'] as String;
     return Mitglied(
+      einladung: Einladung.ausJson(j['einladung']),
+      zugangVorher: ZugangVorher.ausJson(j['zugangVorher']),
       kontoId: id,
       name: j['name'] as String? ?? '',
       rolle: Rolle.aus(j['rolle'] as String?),
@@ -197,8 +201,72 @@ class Mitglied {
   /// öffentlichen Schlüssel des Empfängers. Fehlt bei alten Zugängen.
   final Uint8List? zugangBindung;
 
+  /// Signierte Einladung (achte Prüfung, G1); null = keine (alte App, AD-Abgleich, Server).
+  final Einladung? einladung;
+
+  /// Zugang zur Vorversion (vor dem letzten Schlüsselwechsel, G2); null = keiner bekannt.
+  final ZugangVorher? zugangVorher;
+
   bool get ausAd => quelle == 'ad';
   bool get istDienst => quelle == 'dienst';
+}
+
+/// Einladung in einen Gruppentresor (achte Prüfung, G1): Wer das Mitglied hinzufügte
+/// ([von]), signierte `einladung|<tresor>|<konto>|<rolle>|<zeit>` ‖ box ‖ sign mit seinem
+/// Kontoschlüssel. Der Server speichert sie nur; die App prüft sie selbst.
+class Einladung {
+  Einladung({required this.von, required this.rolle, required this.zeit, required this.signatur});
+  final String von;
+  final String rolle;
+
+  /// Unix-Sekunden (Uhr des Ausstellers).
+  final int zeit;
+  final Uint8List signatur;
+
+  static Einladung? ausJson(Object? j) {
+    if (j is! Map) return null;
+    final von = j['von'], rolle = j['rolle'], zeit = j['zeit'], sig = j['signatur'];
+    if (von is! String || rolle is! String || zeit is! int || sig is! String) return null;
+    try {
+      return Einladung(von: von, rolle: rolle, zeit: zeit, signatur: ausB64(sig));
+    } on FormatException {
+      return null;
+    }
+  }
+}
+
+/// Zugang eines Mitglieds zur Vorversion (G2), wie ihn der Server beim
+/// Schlüsselwechsel behält. Nur mit Empfängerbindung brauchbar.
+class ZugangVorher {
+  ZugangVorher({required this.version, required this.von, required this.versiegelt, required this.bindung});
+  final int version;
+  final String von;
+  final Uint8List versiegelt;
+  final Uint8List bindung;
+
+  static ZugangVorher? ausJson(Object? j) {
+    if (j is! Map) return null;
+    final v = j['version'], von = j['von'], vs = j['versiegelt'], b = j['bindung'];
+    if (v is! int || von is! String || vs is! String || b is! String) return null;
+    try {
+      return ZugangVorher(version: v, von: von, versiegelt: ausB64(vs), bindung: ausB64(b));
+    } on FormatException {
+      return null;
+    }
+  }
+}
+
+/// Fingerabdruck öffentlicher Schlüssel für die Liste der Entfernten (hex, SHA-256 über box ‖ sign).
+String schluesselFingerabdruck(OeffentlicheSchluessel o) => sha256.convert([...o.box, ...o.sign]).toString();
+
+/// Ein Konto, das diese Person selbst aus einem Tresor entfernt hat (G1).
+class Entfernt {
+  const Entfernt({required this.konto, required this.fp, required this.zeit});
+  final String konto;
+  final String fp;
+
+  /// Unix-Sekunden (eigene Uhr).
+  final int zeit;
 }
 
 /// Was die App über einen öffentlichen Schlüssel weiss.
@@ -219,8 +287,8 @@ enum SchluesselStand {
 /// Liste der bekannten öffentlichen Schlüssel anderer Personen. Liegt
 /// verschlüsselt beim Server (Ablage, nur mit dem Kontogeheimnis lesbar).
 class BekannteSchluessel {
-  BekannteSchluessel() : _e = {}, _t = {};
-  BekannteSchluessel._(this._e, this._t);
+  BekannteSchluessel() : _e = {}, _t = {}, _entf = {};
+  BekannteSchluessel._(this._e, this._t, this._entf);
 
   factory BekannteSchluessel.ausJson(Map<String, Object?> j) {
     final s = (j['schluessel'] as Map?)?.cast<String, Object?>() ?? const {};
@@ -238,11 +306,22 @@ class BekannteSchluessel {
       for (final MapEntry(:key, :value) in t.entries)
         if (value is Map && value['von'] is String && value['sign'] is String && value['v'] is int)
           key: TresorMarke(von: value['von'] as String, sign: value['sign'] as String, version: value['v'] as int),
+    }, {
+      for (final MapEntry(:key, :value) in ((j['entfernt'] as Map?)?.cast<String, Object?>() ?? const <String, Object?>{}).entries)
+        if (value is List)
+          key: [
+            for (final x in value)
+              if (x is Map && x['k'] is String && x['fp'] is String && x['z'] is int)
+                Entfernt(konto: x['k'] as String, fp: x['fp'] as String, zeit: x['z'] as int),
+          ],
     });
   }
 
   final Map<String, _Bekannt> _e;
   final Map<String, TresorMarke> _t;
+
+  /// Je Tresor die Konten, die diese Person selbst entfernt hat (achte Prüfung, G1).
+  final Map<String, List<Entfernt>> _entf;
 
   Map<String, Object?> toJson() => {
     'v': 1,
@@ -253,7 +332,41 @@ class BekannteSchluessel {
     'tresore': {
       for (final MapEntry(:key, :value) in _t.entries) key: {'von': value.von, 'sign': value.sign, 'v': value.version},
     },
+    if (_entf.isNotEmpty)
+      'entfernt': {
+        for (final MapEntry(:key, :value) in _entf.entries)
+          if (value.isNotEmpty) key: [for (final x in value) {'k': x.konto, 'fp': x.fp, 'z': x.zeit}],
+      },
   };
+
+  /// Konto [o] wurde von dieser Person aus Tresor [tresorId] entfernt (Zeit in Unix-Sekunden).
+  void entferntMerken(String tresorId, OeffentlicheSchluessel o, int zeit) {
+    final l = _entf.putIfAbsent(tresorId, () => []);
+    final fp = schluesselFingerabdruck(o);
+    l.removeWhere((x) => x.konto == o.kontoId && x.fp == fp && x.zeit <= zeit);
+    l.add(Entfernt(konto: o.kontoId, fp: fp, zeit: zeit));
+  }
+
+  /// Wann diese Person Konto-ID oder Schlüssel [o] zuletzt aus Tresor [tresorId]
+  /// entfernt hat (Unix-Sekunden); null = nie.
+  int? entferntSeit(String tresorId, OeffentlicheSchluessel o) {
+    final fp = schluesselFingerabdruck(o);
+    int? z;
+    for (final x in _entf[tresorId] ?? const <Entfernt>[]) {
+      if ((x.konto == o.kontoId || x.fp == fp) && (z == null || x.zeit > z)) z = x.zeit;
+    }
+    return z;
+  }
+
+  /// Nach dem Freischalten mit neuerer Einladung: Konto [o] ist wieder rechtmässig drin.
+  bool entferntVergessen(String tresorId, OeffentlicheSchluessel o, {required int vor}) {
+    final l = _entf[tresorId];
+    if (l == null) return false;
+    final fp = schluesselFingerabdruck(o);
+    final n = l.length;
+    l.removeWhere((x) => (x.konto == o.kontoId || x.fp == fp) && x.zeit < vor);
+    return l.length != n;
+  }
 
   /// Gemerkter Aussteller und höchste gesehene Schlüsselversion eines Tresors.
   TresorMarke? marke(String tresorId) => _t[tresorId];
@@ -301,6 +414,13 @@ class BekannteSchluessel {
   /// Zwei Stände zusammenführen (zwei Geräte haben gleichzeitig gespeichert).
   /// Bei Widerspruch gewinnt der bisherige Schlüssel.
   void zusammenfuehren(Krypto k, BekannteSchluessel andere) {
+    // Entfernte: Vereinigung (nie etwas vergessen, was ein anderes Gerät gemerkt hat).
+    for (final MapEntry(:key, :value) in andere._entf.entries) {
+      final l = _entf.putIfAbsent(key, () => []);
+      for (final x in value) {
+        if (!l.any((y) => y.konto == x.konto && y.fp == x.fp && y.zeit == x.zeit)) l.add(x);
+      }
+    }
     // Tresor-Marken: die höhere Version gewinnt (bei gleicher die eigene).
     for (final MapEntry(:key, :value) in andere._t.entries) {
       final b = _t[key];
@@ -362,6 +482,80 @@ bool zugangGebundenVon(Krypto k,
   }
 }
 
+/// Aussteller, denen die App in Tresor [tresorId] für Schlüsselversion [version]
+/// vertraut (achte Prüfung, G1/G2): das eigene Konto ([ich]/[meine]), der gemerkte
+/// Aussteller ([marke], mit genau dem gemerkten Signaturschlüssel) und – schrittweise –
+/// jedes Mitglied, dessen Zugang zu genau dieser Version eine Empfängerbindung über
+/// seine Schlüssel trägt, ausgestellt von einem schon vertrauten. Mit [vorher] zählen
+/// die Zugänge zur Vorversion ([Mitglied.zugangVorher]) statt der aktuellen. Konten
+/// oder Schlüssel, die diese Person selbst aus dem Tresor entfernt hat, nie.
+///
+/// «Geprüft» allein reicht hier nicht: Ein geprüfter Schlüssel sagt, wem er gehört,
+/// nicht, dass diese Person in diesem Tresor ist.
+Map<String, OeffentlicheSchluessel> tresorVertraute(Krypto k,
+    {required String tresorId,
+    required int version,
+    required String ich,
+    required OeffentlicheSchluessel meine,
+    required TresorMarke? marke,
+    required List<Mitglied> mitglieder,
+    required BekannteSchluessel bekannt,
+    bool vorher = false}) {
+  final v = <String, OeffentlicheSchluessel>{ich: meine};
+  bool entfernt(OeffentlicheSchluessel o) => bekannt.entferntSeit(tresorId, o) != null;
+  if (marke != null && marke.von != ich) {
+    OeffentlicheSchluessel? o;
+    for (final m in mitglieder) {
+      if (m.kontoId == marke.von && hex(m.schluessel.sign) == marke.sign) o = m.schluessel;
+    }
+    o ??= bekannt.schluesselVon(marke.von);
+    if (o != null && hex(o.sign) == marke.sign && !entfernt(o)) v[marke.von] = o;
+  }
+  for (var weiter = true; weiter;) {
+    weiter = false;
+    for (final m in mitglieder) {
+      if (v.containsKey(m.kontoId) || entfernt(m.schluessel)) continue;
+      if (bekannt.stand(k, m.schluessel) == SchluesselStand.geaendert) continue;
+      String? von;
+      Uint8List? versiegelt;
+      Uint8List? bindung;
+      if (vorher) {
+        final z = m.zugangVorher;
+        if (z == null || z.version != version) continue;
+        von = z.von;
+        versiegelt = z.versiegelt;
+        bindung = z.bindung;
+      } else {
+        if (!m.aktiv) continue;
+        von = m.zugangVon;
+        versiegelt = m.zugangVersiegelt;
+        bindung = m.zugangBindung;
+      }
+      final signierer = von == null || von == m.kontoId ? null : v[von];
+      if (signierer == null || versiegelt == null) continue;
+      if (zugangGebundenVon(k,
+          tresorId: tresorId, version: version, empfaenger: m.schluessel, versiegelt: versiegelt, bindung: bindung, signierer: signierer)) {
+        v[m.kontoId] = m.schluessel;
+        weiter = true;
+      }
+    }
+  }
+  return v;
+}
+
+/// Gültige Einladung für Mitglied [m] in Tresor [tresorId] von einem Aussteller aus
+/// [vertraute] (G1)? Der Aussteller muss das eigene Konto sein oder laut Server die
+/// Rolle Verwalten haben (nur Verwalter dürfen hinzufügen). null = keine gültige.
+Einladung? einladungGueltig(Krypto k,
+    {required String tresorId, required Mitglied m, required Map<String, OeffentlicheSchluessel> vertraute, required String ich, required List<Mitglied> mitglieder}) {
+  final e = m.einladung;
+  if (e == null || e.von == m.kontoId) return null;
+  final aussteller = vertraute[e.von];
+  if (aussteller == null) return null;
+  if (e.von != ich && !mitglieder.any((x) => x.kontoId == e.von && x.aktiv && x.rolle == Rolle.verwalten)) return null;
+  return k.einladungPruefen(aussteller, tresorId, m.schluessel, e.rolle, e.zeit, e.signatur) ? e : null;
+}
+
 class _Bekannt {
   _Bekannt({required this.box, required this.sign, required this.geprueft, required this.name});
   final Uint8List box;
@@ -384,26 +578,38 @@ enum Freischaltung {
 
   /// gleiche Konto-ID, anderer Schlüssel oder Selbstsignatur falsch → nie
   sperren,
+
+  /// Diese Person (Konto oder Schlüssel) hat das eigene Konto aus diesem Tresor
+  /// entfernt, und es gibt keine spätere Einladung (achte Prüfung, G1) → nie
+  entfernt,
 }
 
 /// Eine Person, die auf Freischaltung wartet, mit Entscheid.
 class Wartend {
-  Wartend({required this.tresor, required this.mitglied, required this.entscheid, required this.pruefcode});
+  Wartend({required this.tresor, required this.mitglied, required this.entscheid, required this.pruefcode, this.eingeladen});
   final TresorInfo tresor;
   final Mitglied mitglied;
   final Freischaltung entscheid;
   final String pruefcode;
+
+  /// Gültige Einladung eines für diesen Tresor vertrauten Ausstellers (Name), null = keine.
+  final String? eingeladen;
 }
 
-/// Entscheid für eine wartende Person.
-Freischaltung freischaltungFuer(Krypto k, BekannteSchluessel bekannt, Mitglied m) {
+/// Entscheid für eine wartende Person. Automatisch nur, wenn der Schlüssel geprüft
+/// ist **und** eine gültige Einladung eines für diesen Tresor vertrauten Ausstellers
+/// vorliegt ([eingeladen], achte Prüfung G1) – sonst entscheidet der Server, wer
+/// wartet. [entferntSeit]/[einladungZeit]: selbst entfernt und keine spätere Einladung → nie.
+Freischaltung freischaltungFuer(Krypto k, BekannteSchluessel bekannt, Mitglied m,
+    {bool eingeladen = false, int? entferntSeit, int? einladungZeit}) {
   try {
     k.oeffentlichePruefen(m.schluessel);
   } on KryptoFehler {
     return Freischaltung.sperren;
   }
+  if (entferntSeit != null && (!eingeladen || einladungZeit == null || einladungZeit <= entferntSeit)) return Freischaltung.entfernt;
   return switch (bekannt.stand(k, m.schluessel)) {
-    SchluesselStand.geprueft => Freischaltung.automatisch,
+    SchluesselStand.geprueft => eingeladen ? Freischaltung.automatisch : Freischaltung.bestaetigen,
     SchluesselStand.geaendert => Freischaltung.sperren,
     SchluesselStand.gesehen => Freischaltung.bestaetigen,
     SchluesselStand.unbekannt =>

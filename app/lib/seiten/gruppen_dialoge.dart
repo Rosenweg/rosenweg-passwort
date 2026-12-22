@@ -38,20 +38,37 @@ class PruefcodeAnzeige extends StatelessWidget {
 Future<void> wartendeFreischalten(BuildContext context, TresorDienst d) async {
   for (final w in [...d.wartende]) {
     if (!context.mounted) return;
-    final gesperrt = w.entscheid == Freischaltung.sperren;
+    final entfernt = w.entscheid == Freischaltung.entfernt;
+    final gesperrt = w.entscheid == Freischaltung.sperren || entfernt;
     final warnung = w.entscheid == Freischaltung.warnungNeuerSchluessel;
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text(gesperrt ? 'Schlüssel stimmt nicht' : '${w.mitglied.name} freischalten?'),
+        title: Text(entfernt
+            ? 'Von dir entfernt'
+            : gesperrt
+            ? 'Schlüssel stimmt nicht'
+            : '${w.mitglied.name} freischalten?'),
         content: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text('${w.mitglied.name} wartet auf Zugriff zum Tresor «${w.tresor.anzeigeName}».'),
             const SizedBox(height: 12),
-            if (gesperrt)
+            if (entfernt)
+              const Hinweis('Du hast diese Person (oder diesen Schlüssel) selbst aus dem Tresor entfernt. Der Server meldet sie '
+                  'trotzdem wieder als wartend – das kann ein Angriff sein. Nicht freischalten. Soll sie wirklich wieder hinein: '
+                  'in der Mitgliederliste entfernen und neu hinzufügen (das stellt eine neue Einladung aus).', art: HinweisArt.fehler)
+            else if (gesperrt)
               const Hinweis('Der Schlüssel dieser Person passt nicht zu dem, den die App schon kennt, oder ist ungültig. '
                   'Das darf nicht vorkommen – bitte Technik melden. Nicht freischalten.', art: HinweisArt.fehler)
             else ...[
+              if (w.eingeladen == null) ...[
+                const Hinweis('Niemand, dem die App in diesem Tresor vertraut, hat diese Person eingeladen. Frag bei den '
+                    'Verwaltern nach, ob sie wirklich in diesen Tresor gehört, bevor du freischaltest.', art: HinweisArt.warnung),
+                const SizedBox(height: 12),
+              ] else ...[
+                Text('Eingeladen von ${w.eingeladen!.isEmpty ? 'einem Verwalter' : w.eingeladen}.'),
+                const SizedBox(height: 12),
+              ],
               if (warnung) ...[
                 const Hinweis('Achtung: Diese Person hat einen neuen Schlüssel (Konto zurückgesetzt). Frage sie persönlich '
                     'oder am Telefon, ob das stimmt, bevor du freischaltest.', art: HinweisArt.warnung),

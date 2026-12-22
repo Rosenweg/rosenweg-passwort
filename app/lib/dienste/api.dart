@@ -191,8 +191,9 @@ class PasswortApi {
 
   Future<void> tresorAnlegen(Map<String, Object?> daten) => _anfrage('POST', '/tresore', daten);
   Future<Map<String, dynamic>> mitglieder(String tresor) => _anfrage('GET', '/tresore/$tresor/mitglieder');
-  Future<void> mitgliedHinzufuegen(String tresor, String kontoId, String rolle) =>
-      _anfrage('POST', '/tresore/$tresor/mitglieder', {'kontoId': kontoId, 'rolle': rolle});
+  /// [einladung]: {zeit, signatur} – signierte Einladung (achte Prüfung, G1).
+  Future<void> mitgliedHinzufuegen(String tresor, String kontoId, String rolle, {Map<String, Object?>? einladung}) =>
+      _anfrage('POST', '/tresore/$tresor/mitglieder', {'kontoId': kontoId, 'rolle': rolle, 'einladung': ?einladung});
   Future<void> rolleAendern(String tresor, String kontoId, String rolle) =>
       _anfrage('PUT', '/tresore/$tresor/mitglieder/$kontoId', {'rolle': rolle});
   Future<Map<String, dynamic>> mitgliedEntfernen(String tresor, String kontoId) => _anfrage('DELETE', '/tresore/$tresor/mitglieder/$kontoId');
