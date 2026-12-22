@@ -34,6 +34,9 @@ class FakeServer {
   var _aenderung = 0;
   final admins = <String>{};
 
+  /// Vom Tresor-Dienst signierte Admin-Liste ({dienstKonto, version, zeit, admins, signatur}); null = keine.
+  Map<String, dynamic>? adminListe;
+
   /// Bestätigungen durch Admins: kontoId → {zweck, vonKonto, signatur, bestaetigt, widerrufen, angefragt}
   final bestaetigungen = <String, Map<String, dynamic>>{};
 
@@ -605,6 +608,20 @@ class FakeApi implements PasswortApi {
     if (e == null) return null;
     final b = s.bestaetigungen[e.key] ?? const {};
     return {...e.value, 'kontoId': e.key, 'bestaetigt': b['bestaetigt'], 'widerrufen': b['widerrufen'], 'vonKonto': b['vonKonto']};
+  }
+
+  @override
+  Future<Map<String, dynamic>?> dienstAdminListe() async {
+    if (!s.admins.contains(sub)) throw _fehler(403, 'nur_admin');
+    final l = s.adminListe;
+    if (l == null) return null;
+    final admins = (l['admins'] as List).cast<Map<String, dynamic>>();
+    return {
+      'liste': l,
+      'angaben': [
+        for (final a in admins) {'kontoId': a['kontoId'], 'name': s.konten[a['kontoId']]?['name'], 'ich': a['sub'] == sub},
+      ],
+    };
   }
 
   @override

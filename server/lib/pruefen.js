@@ -71,4 +71,27 @@ function signText(zweck, teile, ...anhang) {
   return Buffer.concat([zusatzdaten(zweck, teile), ...anhang.map((b) => Buffer.from(b))]);
 }
 
-module.exports = { EingabeFehler, uuid, bytes, ganzzahl, text, umschlag, zusatzdaten, signaturOk, signText };
+/**
+ * Signierter Text der Admin-Liste des Tresor-Dienstes (docs/krypto.md, «Admin-Liste»):
+ *   'rwpw1|dienst-admins|<dienstKonto>|<version>|<zeit>|<anzahl>'
+ *   ‖ je Admin (in der Reihenfolge der Liste): u32 Länge(sub) ‖ sub (UTF-8) ‖ Konto-ID (16 Byte) ‖ box (32) ‖ sign (32)
+ * [admins]: {sub, kontoId, box, sign} mit box/sign als Buffer. Gleich in Dart (app/lib/dienste/admin_liste.dart).
+ */
+function adminListeText({ dienstKonto, version, zeit, admins }) {
+  uuid(dienstKonto, 'dienstKonto');
+  ganzzahl(version, 'version', { min: 1 });
+  if (typeof zeit !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/.test(zeit)) throw new EingabeFehler('zeit', 'keine_zeit');
+  const teile = [];
+  for (const a of admins) {
+    const sub = Buffer.from(String(a.sub), 'utf8');
+    const laenge = Buffer.alloc(4);
+    laenge.writeUInt32BE(sub.length);
+    const box = Buffer.from(a.box);
+    const sign = Buffer.from(a.sign);
+    if (box.length !== 32 || sign.length !== 32) throw new EingabeFehler('admins', 'schluessel');
+    teile.push(laenge, sub, Buffer.from(uuid(a.kontoId, 'admins.kontoId').replace(/-/g, ''), 'hex'), box, sign);
+  }
+  return signText('dienst-admins', [dienstKonto, version, zeit, admins.length], ...teile);
+}
+
+module.exports = { EingabeFehler, uuid, bytes, ganzzahl, text, umschlag, zusatzdaten, signaturOk, signText, adminListeText };

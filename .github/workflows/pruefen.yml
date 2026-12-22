@@ -1,7 +1,7 @@
 # Prüft nur die Teile, die sich geändert haben (CI-Minuten sparen):
 #   krypto/**        → dart analyze + dart test (Testvektoren)
 #   server/**, krypto/test/testvektoren.json → npm test (API gegen PostgreSQL, Vektoren mit libsodium.js)
-#   app/**, krypto/** → Krypto-Revision in app/pubspec.yaml, flutter analyze + flutter test (Dienst-Logik) + Web-Build
+#   app/**, krypto/**, server/test/admin-liste-vektor.json → Krypto-Revision in app/pubspec.yaml, flutter analyze + flutter test (Dienst-Logik) + Web-Build
 #   app/android/autofill-logik/** → Kotlin-Logik des Autofill-Dienstes (JUnit, JDK 25)
 # Runner: nur von GitHub gehostete.
 name: Prüfen
@@ -43,6 +43,7 @@ jobs:
             app:
               - 'app/**'
               - 'krypto/**'
+              - 'server/test/admin-liste-vektor.json'
               - '.github/workflows/pruefen.yml'
             autofill:
               - 'app/android/autofill-logik/**'

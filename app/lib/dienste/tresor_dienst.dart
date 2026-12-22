@@ -12,6 +12,7 @@ import 'package:passwort_krypto/passwort_krypto.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart' show groesseText;
 import 'package:sodium/sodium_sumo.dart';
 
+import 'admin_liste.dart';
 import 'ablage_stand.dart';
 import 'anhaenge.dart';
 import 'anhang_dateien.dart';
@@ -2093,6 +2094,47 @@ class TresorDienst extends ChangeNotifier {
       signatur: ausB64(d['signatur'] as String),
     );
     return (daten: d, fingerabdruck: krypto.pruefcodeVon(o));
+  }
+
+  /// Ist der eigene Admin-Schlüssel beim Tresor-Dienst richtig verankert? Prüft die vom
+  /// Dienst signierte Admin-Liste gegen den eingebauten Dienstschlüssel und vergleicht den
+  /// eigenen Schlüssel selbst (kein Ablesen von Prüfcodes). [dienst]: GET /dienst/status.
+  Future<AdminPruefung> adminPruefungLaden(Map<String, dynamic>? dienst) async {
+    final antwort = await api.dienstAdminListe();
+    final k = _konto;
+    final id = kontoId;
+    return adminListePruefen(
+      krypto,
+      dienst: dienst,
+      antwort: antwort,
+      pin: dienstPin,
+      meinKonto: id,
+      meine: k == null || id == null ? null : krypto.oeffentlich(k, id),
+    );
+  }
+
+  /// Passt der Dienst beim Server zum in die App eingebauten Schlüssel (N2)?
+  bool dienstPasst(Map<String, dynamic> d) {
+    try {
+      return dienstPasstSchluessel(OeffentlicheSchluessel(
+        kontoId: d['kontoId'] as String,
+        box: ausB64(d['boxPublic'] as String),
+        sign: ausB64(d['signPublic'] as String),
+        signatur: ausB64(d['signatur'] as String),
+      ));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Sind [o] die Schlüssel des in die App eingebauten Tresor-Dienstes?
+  bool dienstPasstSchluessel(OeffentlicheSchluessel o) {
+    try {
+      krypto.oeffentlichePruefen(o);
+      return dienstPin.passt(krypto, o);
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<List<Bestaetigung>> bestaetigungenLaden() async {

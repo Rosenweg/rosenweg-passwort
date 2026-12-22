@@ -346,6 +346,22 @@ function schluesselBestaetigen(admin, adminKonto, o, zweck = ZWECK_DIENST) {
   return signieren(admin, bestaetigungText(zweck, o.kontoId, adminKonto, o.box, o.sign));
 }
 
+// ───── Admin-Liste (verankerte Admin-Schlüssel, für die Apps) ─────
+// Text wie lib/pruefen.js adminListeText (der Server prüft dieselbe Signatur).
+const { adminListeText } = require('./pruefen');
+
+/** Liste {dienstKonto, version, zeit, admins: [{sub, kontoId, box, sign}]} mit dem Dienstschlüssel signieren. */
+const adminListeSignieren = (k, liste) => signieren(k, adminListeText(liste));
+
+/** Stimmt die Signatur der Liste mit [signPublic] (Dienst)? Ungültige Liste = false. */
+function adminListePruefen(signPublic, liste, signatur) {
+  try {
+    return signaturOk(buf(signPublic), adminListeText(liste), buf(signatur));
+  } catch {
+    return false;
+  }
+}
+
 module.exports = {
   laden, KryptoFehler, ZWECK_DIENST, ZWECK_KONTO,
   verbinden, u32, uuidBytes, zusatzdaten, signText, neueId,
@@ -356,4 +372,5 @@ module.exports = {
   anhangErstellen, anhangKopfOeffnen, anhangInhaltOeffnen, anhangKopfUmschluesseln,
   ablageSchluessel, ablageVerschluesseln, ablageEntschluesseln,
   bestaetigungPruefen, schluesselBestaetigen,
+  adminListeText, adminListeSignieren, adminListePruefen,
 };

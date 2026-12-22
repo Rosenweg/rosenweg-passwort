@@ -5,7 +5,7 @@
 //   node tresor-dienst.js einrichten [--ersetzen]   neues Dienst-Konto, zeigt den Wiederherstellungscode
 //   node tresor-dienst.js wiederherstellen          Schlüssel mit dem Code vom Papier zurückholen
 //   node tresor-dienst.js pruefcode                 Prüfcode, öffentlicher Schlüssel (für den Pin in der App) und Stand
-//   node tresor-dienst.js admins                    verankerte Admin-Schlüssel zeigen
+//   node tresor-dienst.js admins                    verankerte Admin-Schlüssel zeigen (die App prüft das selbst, Seite Tresor-Dienst)
 //   node tresor-dienst.js admin-verankern <konto-id|sub> [--ersetzen]
 //                                                   Admin-Schlüssel nach Vergleich des Prüfcodes verankern
 //   node tresor-dienst.js ablage-annehmen           nach einem Ablage-Alarm den Stand des Servers bewusst annehmen
@@ -90,10 +90,10 @@ async function einrichten(ersetzen) {
     '',
     `      ${K.codeAus(codeBytes)}`,
     '',
-    `  Prüfcode des Dienstes: ${K.pruefcode(o.box, o.sign)}`,
+    `  Prüfcode des Tresor-Dienstes: ${K.pruefcode(o.box, o.sign)}`,
     '',
     'Jetzt in Rosenweg Passwort als Admin (technik/Präsident): Menü → Tresor-Dienst → Bestätigen,',
-    'und dort denselben Prüfcode vergleichen.',
+    'und dort den Prüfcode des Tresor-Dienstes mit diesem hier vergleichen (nicht deinen eigenen Prüfcode).',
     '',
   ].join('\n'));
 }
@@ -110,13 +110,13 @@ async function wiederherstellen() {
   const o = K.oeffentlich(konto, d.kontoId);
   if (b64(o.box) !== d.boxPublic || b64(o.sign) !== d.signPublic) throw new Error('Die Schlüssel passen nicht zum Dienst-Konto beim Server.');
   schluesselSchreiben(d.kontoId, konto.geheimnis);
-  console.log(`Schlüssel wiederhergestellt. Prüfcode: ${K.pruefcode(o.box, o.sign)}`);
+  console.log(`Schlüssel wiederhergestellt. Prüfcode des Tresor-Dienstes: ${K.pruefcode(o.box, o.sign)}`);
 }
 
 async function pruefcode() {
   const { kontoId, konto } = schluesselLesen();
   const o = K.oeffentlich(konto, kontoId);
-  console.log(`Konto: ${kontoId}\nPrüfcode: ${K.pruefcode(o.box, o.sign)}`);
+  console.log(`Konto: ${kontoId}\nPrüfcode des Tresor-Dienstes: ${K.pruefcode(o.box, o.sign)}`);
   // Öffentlich, kein Geheimnis: fest in der App (app/lib/dienste/dienst_pin.dart, DIENST_SCHLUESSEL).
   console.log(`Öffentlicher Schlüssel (box ‖ sign, hex): ${Buffer.concat([o.box, o.sign]).toString('hex')}`);
   try {
@@ -160,15 +160,19 @@ async function admins() {
   const { d } = dienstBauen();
   const liste = await d.admins();
   if (!liste.length) console.log('Noch kein Admin verankert (beim ersten Lauf nach der Bestätigung: der bestätigende Admin).');
-  for (const x of liste) console.log(`${x.sub}  Konto ${x.kontoId}  Prüfcode ${x.pruefcode}  seit ${x.seit} (${x.quelle})`);
+  for (const x of liste) console.log(`${x.sub}  Konto ${x.kontoId}  eigener Prüfcode des Admins ${x.pruefcode}  seit ${x.seit} (${x.quelle})`);
+  console.log('\nPrüfen geht einfacher in der App: Jeder Admin sieht auf der Seite «Tresor-Dienst» unter «Dein Admin-Schlüssel»');
+  console.log('ein grünes Häkchen, wenn sein Schlüssel hier richtig hinterlegt ist. Von Hand: jeden Code oben mit dem eigenen');
+  console.log('Prüfcode dieses Admins vergleichen (seine App: Einstellungen → Mein Prüfcode) – nicht mit dem Prüfcode des Tresor-Dienstes.');
 }
 
 async function adminVerankern(wer, ersetzen) {
   if (!wer) throw new Error('admin-verankern <konto-id|sub> [--ersetzen]');
   const { d } = dienstBauen();
   const r = await d.adminManuellVerankern(wer, async (a) => {
-    console.log(`\n${a.ersetzt ? 'ERSETZEN – ' : ''}Admin ${a.name} (${a.sub}, Konto ${a.kontoId})\n  Prüfcode laut Server: ${a.pruefcode}\n`);
-    console.log('Vergleiche ihn mit «Mein Prüfcode» in der App dieser Person (persönlich oder am Telefon).');
+    console.log(`\n${a.ersetzt ? 'ERSETZEN – ' : ''}Admin ${a.name} (${a.sub}, Konto ${a.kontoId})\n  eigener Prüfcode des Admins laut Server: ${a.pruefcode}\n`);
+    console.log('Vergleiche ihn mit dem eigenen Prüfcode dieser Person: in ihrer App unter Einstellungen → «Mein Prüfcode»');
+    console.log('(persönlich oder am Telefon). NICHT mit dem Prüfcode des Tresor-Dienstes (39069 …) vergleichen.');
     return (await frage('Stimmt er genau überein? (ja/nein) ')) === 'ja';
   }, { ersetzen });
   console.log(r.schon ? 'Schon verankert.' : r.verankert ? 'Verankert.' : 'Nichts geändert.');
@@ -191,7 +195,7 @@ async function laufen() {
   if (server.kontoId !== kontoId || server.boxPublic !== b64(d.ich.box)) {
     throw new Error('Der Schlüssel in /daten gehört nicht zum Dienst-Konto beim Server. Nichts tun.');
   }
-  console.log(`Tresor-Dienst läuft (bei Signalen, sonst alle ${SEKUNDEN} s). Prüfcode: ${d.pruefcode()}`);
+  console.log(`Tresor-Dienst läuft (bei Signalen, sonst alle ${SEKUNDEN} s). Prüfcode des Tresor-Dienstes: ${d.pruefcode()}`);
   let weiter = true;
   let geweckt = false;
   let aufwecken = null;

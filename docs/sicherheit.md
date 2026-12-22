@@ -239,8 +239,10 @@ Freigabe steht im Tresorprotokoll (`automatisch_freigegeben`, für alle Mitglied
 - **Erste Verankerung beim Dienst:** Beim allerersten Lauf ohne Anker übernimmt der Dienst den
   Admin, der ihn bestätigt hat (Prüfcode steht im Log und ist mit dessen App zu vergleichen).
   Admin-Schlüssel, die eine ältere Dienst-Version schon gemerkt hatte, gelten als verankert – auch
-  wenn sie damals vom Server stammten (vor N4 überschrieb der Dienst sie). Nach dem Ausrollen die
-  Liste mit `tresor-dienst.js admins` prüfen.
+  wenn sie damals vom Server stammten (vor N4 überschrieb der Dienst sie). Seit App 0.7.2 prüft
+  das jede Admin-App selbst: Der Dienst veröffentlicht die verankerten Admin-Schlüssel signiert
+  (Admin-Liste, `docs/krypto.md`), die App vergleicht sie mit dem eigenen Schlüssel und zeigt auf
+  der Seite «Tresor-Dienst» ein grünes Häkchen oder eine rote Meldung.
 - **Widerruf und Zeitpunkte liefert der Server:** Ein böswilliger Server könnte einen Widerruf
   verschweigen. Den Zeitpunkt einer Anfrage merkt sich der Dienst seit N4 selbst.
 - **Rollback der Ablage des Dienstes:** seit N5 erkannt, solange das Volume mit dem lokalen
@@ -396,13 +398,22 @@ Admin bestätigten Tresor-Dienst». Die Angriffe sind als Regressionstests im Re
 | N1 | hoch | K1-Umgehung: Die Zugangssignatur band den Empfängerschlüssel nicht. Tauschte der Server den Schlüssel eines Mitglieds, bevor der Wechselnde ihn je gesehen hatte, galt der alte, echte Zugang als «vertraut signiert» und der Server bekam den neuen Tresorschlüssel | **behoben**: Zugang Format 2 mit Empfängerbindung (`docs/krypto.md`), App und Dienst; beim Wechsel zählen nur geprüfte Schlüssel oder eine gültige Bindung von einem geprüften oder dem eigenen Schlüssel | Zugänge im alten Format: Diese Mitglieder werden beim ersten Wechsel ausgelassen (Prüfcode nötig), bis sie neu freigeschaltet sind. Ein Server kann die Bindung weglassen und so nur Auslassungen erzwingen |
 | N2 | hoch | H1-Umgehung: Den Admin der Kette Admin → Dienst übernahm die App beim ersten Mal vom Server (TOFU). Ein Server mit gefälschtem Admin und Dienst öffnete einen verwalteten Tresor still und las neue Einträge; der Admin galt danach als «gesehen» und öffnete auch Gruppentresore | **behoben**: Dienstschlüssel fest in der App (Prüfcode, per `--dart-define` überschreibbar), kein TOFU mehr; «gesehen» zählt nie als Aussteller-Vertrauen | Pin über den Prüfcode (~100 Bit) statt den vollen Schlüssel. Neuer Dienstschlüssel = neue App-Version. Widerruf meldet der Server (kann ihn verschweigen) |
 | N3 | hoch | H1-Rollback über die Ablage: Server liefert eine leere Ablage; danach fragte die App nach dem Prüfcode eines echten Ausstellers, und mit der Bestätigung ging auch ein zurückgespielter, älterer Tresorschlüssel durch | **behoben** für Geräte mit lokalem Stand: Version und Hash der Ablage im sicheren Speicher; leer/älter/verändert/unlesbar → Gruppentresore zu, Warnung, keine stille Neuanlage, Annehmen nur ausdrücklich | **Restrisiko:** Erstes Gerät, neu installierte App, gelöschte Browserdaten, geteilte Telefone (Stand nur im Arbeitsspeicher) und Computer ohne Schlüsselbund erkennen es nicht |
-| N4 | kritisch | Der Tresor-Dienst überschrieb gemerkte Admin-Schlüssel mit dem, was der Server lieferte, und nahm den Zeitpunkt «angefragt» vom Server. Ein Server konnte so einen eigenen Admin-Schlüssel unterschieben und damit beliebige Konten bestätigen | **behoben**: Admin-Anker werden nie überschrieben; neue/geänderte nur mit Bestätigung eines verankerten anderen Admins oder `admin-verankern` am Dienst; der Dienst merkt sich seine Anfragen selbst | Erste Verankerung (ohne jeden Anker) übernimmt den Admin, der den Dienst bestätigt hat. Anker aus älteren Dienst-Ablagen werden übernommen, auch wenn sie damals vom Server stammten – nach dem Ausrollen mit `admins` prüfen |
+| N4 | kritisch | Der Tresor-Dienst überschrieb gemerkte Admin-Schlüssel mit dem, was der Server lieferte, und nahm den Zeitpunkt «angefragt» vom Server. Ein Server konnte so einen eigenen Admin-Schlüssel unterschieben und damit beliebige Konten bestätigen | **behoben**: Admin-Anker werden nie überschrieben; neue/geänderte nur mit Bestätigung eines verankerten anderen Admins oder `admin-verankern` am Dienst; der Dienst merkt sich seine Anfragen selbst | Erste Verankerung (ohne jeden Anker) übernimmt den Admin, der den Dienst bestätigt hat. Anker aus älteren Dienst-Ablagen werden übernommen, auch wenn sie damals vom Server stammten – seit App 0.7.2 prüft das jede Admin-App selbst (signierte Admin-Liste, grünes Häkchen auf der Seite «Tresor-Dienst») |
 | N5 | hoch | Leere oder alte Ablage des Dienstes: er vergass Anker und Freigaben und fragte neu an | **behoben**: lokaler Stand im Volume, Alarm und Stopp der Zugangsvergabe | Ohne Volume (neu aufgesetzt) kein Vergleich |
 | N6 | mittel | (a) Verlauf nur fünf Fassungen: wer schreiben darf (auch die Anlage mit einem Token), verdrängte die gute Fassung. (b) Mit einem Token der Anlage ging Schreiben ohne PIN | **behoben**: (a) 30 Tage alles plus jüngste je Schreiber, höchstens 200; (b) Schreiben mit Anlage-Token nur in einer PIN-Sitzung, auch für Anhänge und Papierkorb | (a) Ein Schreiber mit Recht kann weiterhin überschreiben; nach 30 Tagen bleibt von ihm nur die jüngste Fassung je Schreiber. Nach einem Schlüsselwechsel ist der Verlauf leer. (b) Die Anlage kennt die PIN (Rosenweg Gerät legt sie dort ab): Mit PIN **und** Telefon bleibt Schreiben möglich |
 | N7 | mittel | Der Dienst nahm fremde Zugänge zu verwalteten Tresoren von jedem Mitglied an | **behoben**: nur von Konten, denen er mit genau diesem Schlüssel Zugang gab, oder deren Schlüssel ein verankerter Admin auf seine Anfrage bestätigt hat (nach einem neuen Dienstschlüssel) | – |
 | T4 | Hinweis | Per CSS versteckte Felder (1 px, ausserhalb, durchsichtig) füllte Autofill trotz `sichtbar` | **teilweise**: Heuristik über ViewStructure: Grösse ≤ 1 px, ganz links ausserhalb, Deckkraft 0 (auch geerbt), HTML `hidden`, `aria-hidden="true"`, `style` mit `display:none`/`visibility:hidden`/`opacity:0` | CSS aus Stylesheets (Klassen) und Überdecken durch andere Elemente sieht der Autofill-Dienst nicht; Chrome reicht nicht alle Attribute weiter. Gegen eine gezielt gebaute Seite ist das keine Garantie |
 | T5 | Hinweis | Token der Anlage wurden über die E-Mail einer Person zugeordnet (`anlage.js`), und Nutzer können die E-Mail in authentik selbst ändern | **teilweise**: Schickt die Anlage den Claim `sub`, muss die Person zu `sub` **und** E-Mail passen | Ohne `sub`-Claim (heutige Anlage) gilt weiter die E-Mail. Empfehlung: Anlage um `sub` ergänzen und in authentik das Ändern der E-Mail durch Nutzer abschalten (betrieb/AUSROLLEN.md) |
 | T6 | Hinweis | Der App-Link hing an der Server-Konfiguration (`appRuecksprung`) | **behoben**: fest in der App | Das eigene Schema bleibt im Manifest registriert (ältere Anmeldungen, die noch darauf zurückkehren). **Nächster Schritt:** in einer späteren Version entfernen |
+
+**Nachtrag App 0.7.2 (Migration 010):** Den Rest von N4 («Anker aus älteren Ablagen prüfen») musste
+ein Admin bisher von Hand prüfen: `tresor-dienst.js admins` zeigt die eigenen Prüfcodes der
+verankerten Admins, die mit «Mein Prüfcode» in deren App zu vergleichen waren – leicht zu
+verwechseln mit dem Prüfcode des Tresor-Dienstes (ist passiert). Jetzt veröffentlicht der Dienst
+die Anker signiert (Admin-Liste, `docs/krypto.md`), und die App jedes Admins prüft Signatur
+(gegen den eingebauten Dienstschlüssel) und eigenen Schlüssel selbst: grün «richtig hinterlegt»,
+rot bei anderem Schlüssel, fehlendem Anker, fehlender oder falscher Signatur. Tests:
+`app/test/admin_liste_test.dart`, `server/test/admin-liste.test.js` (gemeinsamer Testvektor).
 
 Zusätzlich: Ein Anhang mit unlesbarem Kopf zählt beim Neu-Verschlüsseln nicht mehr als offen,
 sondern erscheint als «unlesbar» mit Löschknopf (er wird nicht automatisch gelöscht).
@@ -468,8 +479,13 @@ man selbst und sieht ihn nicht.
 - Schutz vor Rollback einzelner Einträge und der Mitgliederliste (signierter Stand je Tresor);
   Schlüsselversion und Aussteller je Tresor sind seit 12/2026 geschützt.
 - Admin-Schlüssel beim Tresor-Dienst: Die erste Verankerung (und alte Anker aus der Zeit vor N4)
-  beruht auf Vertrauen beim ersten Mal; nach dem Ausrollen mit `tresor-dienst.js admins` prüfen.
-  Die Apps brauchen seit 0.7.1 keine Admin-Schlüssel mehr (eingebauter Dienstschlüssel).
+  beruht auf Vertrauen beim ersten Mal. Seit App 0.7.2 prüft jede Admin-App selbst, ob ihr
+  Schlüssel verankert ist (signierte Admin-Liste); jeder Admin muss die Seite «Tresor-Dienst»
+  dafür einmal öffnen. Ein böswilliger Server kann eine ältere, echt signierte Liste ausliefern
+  (Rollback; die App zeigt Version und Stand, merkt sich aber keinen). Da Anker nie überschrieben
+  werden, ändert das nur etwas für Admins, die seither neu verankert oder mit `--ersetzen` ersetzt
+  wurden. Die Apps brauchen seit 0.7.1 keine Admin-Schlüssel mehr
+  (eingebauter Dienstschlüssel).
 - Ablage-Rollback auf Geräten ohne lokalen Stand (erstes Gerät, neu installiert, geteilte
   Telefone): denkbar wäre ein vom Konto signierter Stand, den auch ein neues Gerät prüfen kann.
 - Android-App-Link (T6): ob Chrome Custom Tabs die Weiterleitung von authentik direkt an die App

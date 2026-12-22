@@ -32,6 +32,11 @@
 // die Dienstschlüssel; Prüfcode steht im Log). Wann er um eine Bestätigung
 // gebeten hat, merkt er sich selbst (Ablage), nicht der Server.
 //
+// Admin-Liste (App 0.7.2): Nach jedem Lauf veröffentlicht der Dienst die
+// verankerten Admin-Schlüssel, signiert mit seinem Dienstschlüssel (nur wenn sich
+// etwas geändert hat). Die App eines Admins prüft damit selbst, ob ihr Schlüssel
+// richtig verankert ist – statt Prüfcodes abzulesen.
+//
 // Rollback der Ablage (N5): Version und Hash der zuletzt gesehenen Ablage
 // liegen zusätzlich lokal im Volume (lokalerStand). Liefert der Server eine
 // leere, ältere oder andere Ablage, schlägt der Dienst Alarm und gibt keine
@@ -141,6 +146,8 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
   let letzterStatus = '';
   /** Grund, warum der Dienst angehalten hat (Ablage leer/zurückgerollt), sonst null. */
   let alarm = null;
+  /** Fehler beim Veröffentlichen der Admin-Liste schon gemeldet (Log nicht fluten). */
+  let adminListeFehler = false;
   /** Admins, deren abweichenden Schlüssel der Dienst schon gemeldet hat (Log nicht fluten). */
   const gemeldet = new Set();
   const selbstAngefragt = (k, o) => {
@@ -263,8 +270,8 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
       if (!p && ohneAnker && ctx.dienstAdminKandidat === k.id) {
         ablage.admins[k.sub] = { ...pin(o), seit: new Date().toISOString(), quelle: 'dienst_bestaetigt' };
         ctx.ablageGeaendert = true;
-        log.warn(`Tresor-Dienst: erster Admin verankert: ${k.name} (${k.id}), Prüfcode ${K.pruefcode(o.box, o.sign)}. `
-          + 'Bitte mit «Mein Prüfcode» in seiner App vergleichen; stimmt er nicht: Dienst anhalten (betrieb/AUSROLLEN.md).');
+        log.warn(`Tresor-Dienst: erster Admin verankert: ${k.name} (${k.id}), eigener Prüfcode des Admins ${K.pruefcode(o.box, o.sign)}. `
+          + 'Seine App zeigt auf der Seite «Tresor-Dienst» ein grünes Häkchen, wenn das stimmt; sonst: Dienst anhalten (betrieb/AUSROLLEN.md).');
         continue;
       }
       const b = ctx.bestaetigungen.find((x) => x.kontoId === k.id);
@@ -574,9 +581,9 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
     e.status = status;
     if (status !== letzterStatus) {
       letzterStatus = status;
-      if (status === 'wartet') log.warn(`Tresor-Dienst: wartet auf die Bestätigung eines Admins. Prüfcode: ${K.pruefcode(ich.box, ich.sign)}`);
+      if (status === 'wartet') log.warn(`Tresor-Dienst: wartet auf die Bestätigung eines Admins. Prüfcode des Tresor-Dienstes: ${K.pruefcode(ich.box, ich.sign)}`);
       if (status === 'widerrufen') log.error('Tresor-Dienst: Ein Admin hat den Dienst widerrufen – es wird nichts mehr freigegeben.');
-      if (status === 'bestaetigt') log.log(`Tresor-Dienst: bestätigt. Prüfcode: ${K.pruefcode(ich.box, ich.sign)}`);
+      if (status === 'bestaetigt') log.log(`Tresor-Dienst: bestätigt. Prüfcode des Tresor-Dienstes: ${K.pruefcode(ich.box, ich.sign)}`);
     }
     if (status !== 'bestaetigt') return e;
     if (!authentik) throw new Error('authentik-API fehlt (AUTHENTIK_API_URL/AUTHENTIK_API_TOKEN)');
@@ -610,7 +617,49 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
       }
     }
     if (ctx.ablageGeaendert) await ablageSpeichern();
+    // Erst nach dem Speichern: die Liste zeigt nur, was in der Ablage steht.
+    try {
+      e.adminListe = await adminListeVeroeffentlichen();
+    } catch (f) {
+      if (!adminListeFehler) log.error(`Tresor-Dienst: Admin-Liste nicht veröffentlicht: ${f.message}`);
+      adminListeFehler = true;
+    }
     return e;
+  }
+
+  /** Die verankerten Admins, wie sie signiert werden (sortiert nach sub, box/sign base64). */
+  const adminListeSoll = () => Object.entries(ablage.admins)
+    .map(([sub, p]) => ({ sub, kontoId: p.kontoId, box: b64(Buffer.from(p.box, 'hex')), sign: b64(Buffer.from(p.sign, 'hex')) }))
+    .sort((a, b) => (a.sub < b.sub ? -1 : a.sub > b.sub ? 1 : 0));
+  const listeText = (l) => JSON.stringify(l.map((a) => [a.sub, a.kontoId, a.box, a.sign]));
+  const roh = (l) => ({ ...l, admins: l.admins.map((a) => ({ ...a, box: B(a.box), sign: B(a.sign) })) });
+
+  /**
+   * Admin-Liste für die Apps veröffentlichen (App 0.7.2): verankerte Admins mit sub,
+   * Konto-ID und Schlüsseln, signiert mit dem Dienstschlüssel. Nur wenn sich etwas
+   * geändert hat (oder die Liste beim Server fehlt, falsch signiert ist oder von einem
+   * anderen Stand stammt). Liefert true, wenn veröffentlicht.
+   */
+  async function adminListeVeroeffentlichen() {
+    const admins = adminListeSoll();
+    let alt = null;
+    try {
+      alt = (await api.get('/dienst/admin-liste')).liste;
+    } catch (f) {
+      if (!(f instanceof ApiFehler && f.status === 404 && f.body?.fehler === 'keine_liste')) throw f;
+    }
+    const altGut = alt && alt.dienstKonto === kontoId && Array.isArray(alt.admins)
+      && K.adminListePruefen(ich.sign, roh(alt), B(alt.signatur || ''));
+    if (altGut && listeText(alt.admins) === listeText(admins)) {
+      adminListeFehler = false;
+      return false;
+    }
+    const liste = { dienstKonto: kontoId, version: (Number.isInteger(alt?.version) ? alt.version : 0) + 1, zeit: new Date().toISOString(), admins };
+    const signatur = K.adminListeSignieren(konto, roh(liste));
+    await api.put('/dienst/admin-liste', { ...liste, signatur: b64(signatur) });
+    adminListeFehler = false;
+    log.log(`Tresor-Dienst: Admin-Liste veröffentlicht (Version ${liste.version}, ${admins.length} Admins)`);
+    return true;
   }
 
   /**
@@ -649,7 +698,7 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console, l
 
   return {
     lauf, ich, pruefcode: () => K.pruefcode(ich.box, ich.sign), ablage: () => ablage, alarm: () => alarm,
-    ablageAnnehmen, adminManuellVerankern, admins,
+    ablageAnnehmen, adminManuellVerankern, admins, adminListeVeroeffentlichen,
   };
 }
 
