@@ -335,6 +335,8 @@ schreibt seine «lebt»-Datei nicht). Nach jedem Lauf mit ALARM steht eine Samme
 | Status `ablage_alarm` – «der Server liefert eine leere/ältere/veränderte Ablage» | Server oder DB-Rücksicherung spielt eine andere Ablage ein | Klären (Rücksicherung? Angriff?). Nur wenn erklärt: `ablage-annehmen`, danach `gruppen` und `admins` prüfen (Abschnitt 18) |
 | Status `authentik_zweifel` – «n von m gemerkten Personen fehlen in authentik» | authentik liefert die gemerkten Personen grossteils nicht | authentik-Token, sub-Modus prüfen. Sind die Personen **wirklich** weg (Massenaustritt): `zweifel-bestaetigen` |
 | `dienst_wartet` / `dienst_widerrufen` – «der Server meldet den Dienst als nicht bestätigt/widerrufen» | Der Dienst hat Tresore, darf laut Server aber nichts tun; Austritte bleiben liegen | In der App (Admin, Seite Tresor-Dienst) nachsehen. Bewusst widerrufen: Dienst ersetzen (Abschnitt 9, «Schlüssel verloren»). Sonst: Server/DB prüfen (`bestaetigung` des Dienstkontos) |
+| `widerruf_ungueltig` – «der Server meldet einen Widerruf ohne gültige Admin-Signatur» | (0.9.0) Widerruf in der DB, aber nicht von einem verankerten Admin signiert (SQL, Angriff oder Altlast vor 0.9.0). Der Dienst tut dann nichts | DB `bestaetigung` prüfen. Altlast: in der Admin-App neu widerrufen (signiert) oder den Eintrag zurücksetzen und den Dienst neu bestätigen |
+| `widerruf_unterdrueckt` – «ein gültiger Widerruf ist beim Server verschwunden» | (0.9.0) Der Dienst kennt einen signierten Widerruf, der Server meldet ihn nicht mehr und keine signierte Rücknahme | Angriff oder Rücksicherung. Klären; zurücknehmen nur über «Widerruf zurücknehmen» in der Admin-App |
 | `gruppe_abweichend` – «der Server meldet Tresor … mit AD-Gruppe …, gemerkt ist …» | Server meldet eine andere AD-Gruppe als die gemerkte | DB `tresor.ad_gruppe` prüfen und zurückstellen. Wurde die Gruppe in authentik **bewusst** umbenannt: `gruppe-bestaetigen <tresor-id>` mit dem neuen Namen |
 | `gruppe_unklar` – «AD-Gruppe von Tresor … nicht eindeutig» | Beim Übergang (Ablage ohne Gruppe) passt der verschlüsselte Name nicht zur Gruppe beim Server, ist unlesbar, oder (seit 0.8.5) nicht alle gemerkten Personen des Tresors sind laut authentik in genau dieser Gruppe | Mit den Mitgliedern abklären, welche Gruppe es ist: `gruppe-bestaetigen <tresor-id>` |
 | `gruppe_fehlt` – «die gemerkte AD-Gruppe … gibt es in authentik nicht» | Gruppe in authentik gelöscht/umbenannt, oder authentik liefert falsch | authentik prüfen. Umbenannt: `gruppe-bestaetigen <tresor-id>` |
@@ -397,7 +399,7 @@ authentik-Anwendung. **Ausgerollt am 20.12.2026** (Dump `sicherung/vor-004-2026-
    dann prüfen:
    ```bash
    curl -fsS https://passwort.rosenweg4303.ch/api/v1/konfiguration   # "konto":{"frischSekunden":600,"freigabeSekunden":600}
-   pct exec 152 -- sh -c 'cd /opt/rosenweg-passwort && docker compose exec -T db psql -U passwort -c "SELECT max(nummer) FROM schema_version"'   # 4
+   pct exec 152 -- sh -c 'cd /opt/rosenweg-passwort && docker compose exec -T db psql -U passwort passwort -c "SELECT max(nummer) FROM schema_version"'   # 4
    ```
 5. **Im Browser:** mit Code oder PRF-Passkey entsperren → Frage «Ist das dein
    persönliches Gerät?» → *Ja, einrichten*; Einstellungen → *Geräte und
@@ -1374,20 +1376,43 @@ beide neu laufen, schlagen Mails fehl (Server versucht es nach 15 min nochmals).
 
 **Zurückrollen:** `PASSWORT_MAIL_TOKEN` in CT 152 leeren → aus. Image 0.8.7 läuft mit Migration 013
 weiter (neue Spalte und Tabelle stören nicht).
-## 27. Achte Prüfung 12/2026 (App 0.9.0+25, Migration 014)
+## 27. Achte Prüfung 12/2026 (App 0.9.0+25, Migrationen 014 und 015)
 
 Fixes der achten Prüfung (`docs/sicherheit.md`, «Achte Prüfung 12/2026»). Voraussetzung:
 Abschnitte 25 und 26 (Mail-Hinweis, Migration 013) sind ausgerollt.
 
-Reihenfolge: **Dump → Server (Migration 014) → App 0.9.0.**
+Reihenfolge: **.env → Dump → Server (Migrationen 014, 015) → Tresor-Dienst → App 0.9.0.**
+
+0. **.env zuerst** (P8-H2): `OIDC_ISSUER`, `OIDC_ISSUER_INTERN` und `AUTHENTIK_API_URL` müssen
+   `https:` sein, sonst startet der neue Server nicht (`http://100.64.2.37:9000` → auf
+   `https://authentik.rosenweg4303.ch/…` umstellen, wie beim Dienst in Abschnitt 25). Nur zur Not
+   vorübergehend `AUTHENTIK_UNSICHER=1` (stündliche WARNUNG im Log). Vorher prüfen:
+   ```bash
+   pct exec $CT -- grep -E '^(OIDC_ISSUER|OIDC_ISSUER_INTERN|AUTHENTIK_API_URL|AUTHENTIK_UNSICHER|NODE_TLS)' /opt/rosenweg-passwort/.env
+   ```
+   Ausserdem prüfen, ob in der DB ein **unsignierter Widerruf** des Dienstes liegt (nach dem
+   Update des Dienstes wäre das ALARM `widerruf_ungueltig`):
+   ```bash
+   pct exec $CT -- sh -c "cd /opt/rosenweg-passwort && docker compose exec -T db psql -U passwort passwort -c \"select konto_id, zweck, widerrufen from bestaetigung where widerrufen is not null\""
+   ```
 
 1. **Dump** ziehen (neue Migration, siehe «Update / Zurückrollen»).
 2. **Server** wie unter «Update» ausrollen. Migration 014 legt `mitglied.einladung` (jsonb) und
-   `mitglied.vorher_*` (Zugang zur Vorversion) an; bestehende Zeilen bleiben leer. Prüfen:
+   `mitglied.vorher_*` (Zugang zur Vorversion) an; bestehende Zeilen bleiben leer. Migration 015
+   ergänzt `bestaetigung` um Zeit und Signatur von Widerruf und Rücknahme (die einmaligen
+   Bestätigungs-nonces nutzen die bestehende Tabelle `konto_nonce`). Ab jetzt
+   bekommen Admin-Apps vor 0.9.0 beim Bestätigen und Widerrufen 409 `app_zu_alt` – Admins zuerst
+   aktualisieren. Prüfen:
    ```bash
    pct exec $CT -- sh -c 'cd /opt/rosenweg-passwort && docker compose logs --since 10m passwort | grep -i migration'
    ```
-3. **App 0.9.0** verteilen. Was die Leute merken:
+3. **Tresor-Dienst** (Abschnitt 9) auf das neue Image: Er prüft Widerrufe selbst gegen die
+   verankerten Admins (A1) und verlangt Argon2 mindestens ops 3 / 64 MiB in seinem
+   Wiederherstellungsumschlag (P1; mit den Standardwerten angelegte sind nicht betroffen).
+   Neue ALARM-Kürzel siehe Tabelle in Abschnitt 9: `widerruf_ungueltig`, `widerruf_unterdrueckt`.
+   Einen Widerruf zurücknehmen geht nur noch in der Admin-App (Tresor-Dienst → «Widerruf
+   zurücknehmen», frische Anmeldung).
+4. **App 0.9.0** verteilen. Was die Leute merken:
    - **Gruppentresore ohne Dienst:** Automatisch freigeschaltet wird nur noch, wer einen schon
      geprüften Schlüssel **und** eine Einladung hat (ab jetzt beim Hinzufügen automatisch). Wer
      vor dem Update hinzugefügt wurde und noch wartet, braucht einmal den Prüfcode-Vergleich mit
@@ -1402,11 +1427,18 @@ Reihenfolge: **Dump → Server (Migration 014) → App 0.9.0.**
    - **Neues Gerät per Freigabe:** Nach «Stimmt überein – freigeben» zeigt das offene Gerät den
      Prüfcode des Kontos (30 Ziffern), das neue Gerät ebenso; erst nach «Prüfcode stimmt
      überein» auf dem neuen Gerät ist es entsperrt.
+   - **Geteilte Telefone:** Die App erkennt Rosenweg Gerät nur noch, wenn es mit demselben
+     Schlüssel signiert ist (Release: so). Geräte entfernen geht nur mit PIN-Sitzung. Vor dem
+     breiten Ausrollen auf einem geteilten Telefon testen.
+   - **Passkeys:** aus Gruppen- und verwalteten Tresoren immer mit Auswahl; Gerätetest mit Passkey
+     aus einem Browser, aus einer App und mit einer Overlay-App über der App.
+   - «Konto zurücksetzen» zeigt einen Hinweis zu verwalteten Tresoren.
    Ältere Apps laufen weiter (sie schicken keine Einladung und prüfen keine; Mitglieder, die eine
    alte App hinzufügt, brauchen bei neuen Apps den Prüfcode-Vergleich).
 
-**Zurückrollen (0.9.0):** Server-Image zurück; Migration 014 bleibt (nur zusätzliche Spalten, das
-alte Image ignoriert sie). Apps 0.9.0 laufen auch gegen den alten Server – dann ohne Einladungen
+**Zurückrollen (0.9.0):** Server-Image zurück; Migrationen 014/015 bleiben (nur zusätzliche Spalten
+und Tabellen, das alte Image ignoriert sie). Ein mit dem neuen Server signierter Widerruf bleibt für
+den alten Dienst ein gewöhnlicher Widerruf. Apps 0.9.0 laufen auch gegen den alten Server – dann ohne Einladungen
 (alle Wartenden mit Prüfcode-Frage) und ohne Zugang zur Vorversion (jeder Wechsel eines anderen
 Verwalters fragt nach dem Prüfcode).
 
