@@ -3,6 +3,9 @@
 // Kleiner Server im Speicher für die Tests der Dienst-Logik. Verhält sich bei
 // den benutzten Endpunkten wie server/lib (Rollen, Versionen, Zugänge), prüft
 // aber keine Signaturen – das machen die Server-Tests.
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:rosenweg_passwort/dienste/api.dart';
 import 'package:rosenweg_passwort/dienste/geteilt.dart';
 import 'package:rosenweg_passwort/dienste/konto.dart';
@@ -16,6 +19,12 @@ class FakeServer {
   final entfernt = <String, List<String>>{}; // tresor → Konto-IDs
   final eintraege = <String, Map<String, Map<String, dynamic>>>{}; // tresor → id → Eintrag
   final verlauf = <String, List<Map<String, dynamic>>>{}; // Eintrag-ID → frühere Fassungen (neueste zuerst)
+  final anhaenge = <String, Map<String, Map<String, dynamic>>>{}; // tresor → id → Anhang (mit Inhalt)
+  var anhangQuote = 100 * 1024 * 1024;
+  var anhangMax = 10 * 1024 * 1024;
+
+  /// Kennt der Server Anhänge? (Ältere Server: 404.)
+  var anhaengeAn = true;
   final ablage = <String, (int, String?)>{};
   var _aenderung = 0;
   final admins = <String>{};
@@ -401,6 +410,53 @@ class FakeApi implements PasswortApi {
     return e;
   }
 
+  // ───── Anhänge (Etappe 4b) ─────
+
+  int _belegt(String t) => (s.anhaenge[t] ?? {}).values.fold(0, (n, a) => n + (a['groesse'] as int));
+
+  Map<String, dynamic> _anhangJson(Map<String, dynamic> a) => {...a}..remove('inhalt');
+
+  @override
+  Future<Map<String, dynamic>> anhaenge(String t, {String? eintrag}) async {
+    if (!s.anhaengeAn) throw _fehler(404, 'unbekannt');
+    _mitglied(t);
+    return {
+      'anhaenge': [for (final a in (s.anhaenge[t] ?? {}).values) if (eintrag == null || a['eintragId'] == eintrag) _anhangJson(a)],
+      'belegt': _belegt(t), 'quote': s.anhangQuote, 'max': s.anhangMax,
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> anhangHochladen(String t, String eintrag, String id, int sv, Uint8List kopf, Uint8List inhalt) async {
+    _mitglied(t, min: 'bearbeiten');
+    if (sv != s.tresore[t]!['version']) throw _fehler(409, 'schluessel_veraltet');
+    final e = (s.eintraege[t] ?? {})[eintrag];
+    if (e == null) throw _fehler(404, 'unbekannt');
+    if (e['geloescht'] != null) throw _fehler(409, 'geloescht');
+    if (inhalt.length > s.anhangMax + 4096 + 41) throw _fehler(400, 'eingabe');
+    if (_belegt(t) + inhalt.length > s.anhangQuote) throw _fehler(413, 'quote');
+    final a = <String, dynamic>{
+      'id': id, 'eintragId': eintrag, 'kopf': base64.encode(kopf), 'schluesselVersion': sv, 'groesse': inhalt.length,
+      'erstellt': DateTime.now().toUtc().toIso8601String(), 'erstelltVon': _ich, 'inhalt': Uint8List.fromList(inhalt),
+    };
+    (s.anhaenge[t] ??= {})[id] = a;
+    e['aenderung'] = ++s._aenderung;
+    return {..._anhangJson(a), 'belegt': _belegt(t), 'quote': s.anhangQuote, 'max': s.anhangMax};
+  }
+
+  @override
+  Future<Uint8List> anhangHerunterladen(String t, String id) async {
+    _mitglied(t);
+    return (s.anhaenge[t] ?? {})[id]?['inhalt'] as Uint8List? ?? (throw _fehler(404, 'unbekannt'));
+  }
+
+  @override
+  Future<void> anhangLoeschen(String t, String id) async {
+    _mitglied(t, min: 'bearbeiten');
+    final a = (s.anhaenge[t] ?? {}).remove(id) ?? (throw _fehler(404, 'unbekannt'));
+    s.eintraege[t]?[a['eintragId']]?['aenderung'] = ++s._aenderung;
+  }
+
   @override
   Future<Map<String, dynamic>> eintragVerlauf(String t, String id) async {
     _mitglied(t);
@@ -436,7 +492,13 @@ class FakeApi implements PasswortApi {
     if (neu.length != alle.length || !neu.every((e) => alle[e['id']]?['version'] == e['basisVersion'])) {
       throw _fehler(409, 'eintraege_geaendert');
     }
+    final anh = s.anhaenge[t] ?? {};
+    final koepfe = (d['anhaenge'] as List?)?.cast<Map<String, Object?>>() ?? const [];
+    if (koepfe.length != anh.length || !koepfe.every((a) => anh.containsKey(a['id']))) throw _fehler(409, 'anhaenge_geaendert');
     final v = (tr['version'] as int) + 1;
+    for (final a in koepfe) {
+      anh[a['id']]!.addAll({'kopf': a['kopf'], 'schluesselVersion': v});
+    }
     for (final e in neu) {
       alle[e['id']]!.addAll({'umschlag': e['umschlag'], 'schluesselVersion': v, 'version': (alle[e['id']]!['version'] as int) + 1, 'aenderung': ++s._aenderung});
     }

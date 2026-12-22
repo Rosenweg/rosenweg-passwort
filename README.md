@@ -9,7 +9,7 @@ Konzept: Claude-Doc [«Rosenweg-Passwortmanager – Konzept»](https://claude.ai
 
 - [Grundsätze](#grundsätze)
 - [Aufbau](#aufbau)
-- [Stand: Etappe 4a «Einmalcodes und Passwort-Gesundheit»](#stand-etappe-4a-einmalcodes-und-passwort-gesundheit)
+- [Stand: Etappe 4b «Anhänge und Einmalcode beim Ausfüllen»](#stand-etappe-4b-anhänge-und-einmalcode-beim-ausfüllen)
 - [Gruppentresore](#gruppentresore)
 - [Verwaltete AD-Tresore (Tresor-Dienst)](#verwaltete-ad-tresore-tresor-dienst)
 - [Entsperren mit dem Rosenweg-Konto](#entsperren-mit-dem-rosenweg-konto)
@@ -17,6 +17,7 @@ Konzept: Claude-Doc [«Rosenweg-Passwortmanager – Konzept»](https://claude.ai
 - [Ausfüllen in anderen Apps (Autofill)](#ausfüllen-in-anderen-apps-autofill)
 - [Desktop-App (Linux, Windows, macOS)](#desktop-app-linux-windows-macos)
 - [Einmalcodes (TOTP)](#einmalcodes-totp)
+- [Anhänge](#anhänge)
 - [Passwort-Gesundheit und Generator](#passwort-gesundheit-und-generator)
 - [Krypto in Kürze](#krypto-in-kürze)
 - [API](#api)
@@ -65,7 +66,7 @@ Desktop-App (Linux, Windows, macOS; Flutter, dieselbe Krypto-Schicht)
 
 **Warum Node.js für den Server?** Das bestehende Rosenweg-Backend (`website/api`) ist Node.js mit Express und `pg`; Betrieb, Backup und Know-how sind dafür schon da. Der Server rechnet keine Krypto (nur Plausibilitätsprüfung von Ed25519-Signaturen mit `node:crypto`), darum braucht es hier keine Dart- oder Go-Laufzeit.
 
-## Stand: Etappe 4a «Einmalcodes und Passwort-Gesundheit»
+## Stand: Etappe 4b «Anhänge und Einmalcode beim Ausfüllen»
 
 | Teil | Stand |
 |---|---|
@@ -88,8 +89,9 @@ Desktop-App (Linux, Windows, macOS; Flutter, dieselbe Krypto-Schicht)
 
 | Einmalcodes (TOTP, RFC 6238): Feld im Eintrag, Code mit Restzeit, QR-Code mit der Kamera (Android) bzw. aus Bild oder eingefügter Adresse (Computer, Web), Code beim Ausfüllen in die Zwischenablage; Passwort-Gesundheit (doppelt, schwach, alt) je Tresor oder für alle; Generator mit Passphrasen | fertig (Etappe 4a, App 0.6.0), Server unverändert |
 | Sicherheitsprüfung 12/2026: Schlüsselwechsel nur an vertraute Schlüssel, unbekannte Aussteller mit Prüfcode, Rollback-Schutz je Tresor, Tresor-Dienst nur mit Admin-Bestätigung, Allowlist für das Token der Anlage, frühere Fassungen (5) wiederherstellen, Zurücksetzen nur frisch, geprüfter App-Link, Autofill nur sichtbar und https | fertig (App 0.6.1), **noch nicht ausgerollt** (Migration 007, `betrieb/AUSROLLEN.md` Abschnitt 16; neue Redirect-URI in authentik); siehe `docs/sicherheit.md` |
+| Anhänge an Einträgen: Ende-zu-Ende verschlüsselt mit eigenem Dateischlüssel je Datei (Kopf mit dem Tresorschlüssel), höchstens 10 MB je Datei und 100 MB je Tresor, öffnen/speichern/löschen mit den Rechten des Eintrags, Signale wie bei Einträgen, beim Schlüsselwechsel nur die Köpfe neu; Autofill bietet bei einem erkannten Codefeld den Einmalcode als eigenen Vorschlag an; Hinweis «Code und Passwort im selben Tresor» für verwaltete AD-Tresore | fertig (Etappe 4b, App 0.7.0), **noch nicht ausgerollt** (Migration 008, `betrieb/AUSROLLEN.md` Abschnitt 17) |
 
-Noch nicht: Play Store; Anhänge, Passkeys speichern (Etappe 4). Das Datenmodell ist dafür vorbereitet (`anhang`).
+Noch nicht: Play Store; Passkeys speichern (Etappe 4).
 
 ## Gruppentresore
 
@@ -188,11 +190,44 @@ alle Felder; Format in [`docs/krypto.md`](docs/krypto.md#einträge)).
 - **Anzeige:** Code mit Restzeit unter dem Feld; Kopieren im Eintrag, in der Liste (Uhr-Symbol) und
   in der Schnellsuche (Strg+Enter bzw. ⌘+Enter). Die Zwischenablage wird nach 30 s geleert, wie
   beim Passwort.
-- **Autofill (Android):** Hat der gewählte Eintrag Einmalcodes, legt der Dienst nach dem Ausfüllen
-  den aktuellen Code in die Zwischenablage (als sensibel markiert, nach 30 s geleert) und zeigt den
-  Hinweis «Einmalcode kopiert». Einfügen, wenn die Seite danach fragt.
+- **Autofill (Android):** Erkennt der Dienst ein Feld für einen Einmalcode (HTML
+  `autocomplete="one-time-code"`, Android-Hinweise wie `smsOTPCode`/`2faAppOTPCode`, Feldnamen mit
+  `otp`, `totp`, `2fa`, `mfa`, `code`, «Bestätigungscode» …; nicht Postleitzahl, Gutschein,
+  Ländercode), erscheint dort ein eigener Vorschlag «Einmalcode – Rosenweg Passwort». Antippen →
+  Bildschirmsperre → Einträge der Seite bzw. App, die Einmalcodes haben → der aktuelle Code kommt
+  ins Feld (bei sechs Kästchen je eine Ziffer). Rückfall, wenn kein Codefeld erkannt wird: Hat der
+  beim Passwort gewählte Eintrag Einmalcodes, legt der Dienst nach dem Ausfüllen den aktuellen Code
+  in die Zwischenablage (als sensibel markiert, nach 30 s geleert) und zeigt den Hinweis
+  «Einmalcode kopiert».
 - **Umsetzung:** `app/lib/dienste/totp.dart` (HMAC aus `package:crypto`, Testvektoren aus RFC 6238
   Anhang B in `app/test/totp_test.dart`).
+
+## Anhänge
+
+Dateien wie Ausweis-Scans, Verträge oder Wiederherstellungscodes eines Dienstes lassen sich an einen
+Eintrag hängen (Eintrag öffnen → *Datei anhängen*; bei einem neuen Eintrag erst nach dem ersten
+Speichern).
+
+- **Verschlüsselt:** Jede Datei bekommt im Gerät einen eigenen zufälligen Dateischlüssel
+  (XChaCha20-Poly1305 aus libsodium). Name, Typ, Grösse und Dateischlüssel stehen im *Kopf*, der mit
+  dem Tresorschlüssel verschlüsselt ist. Der Server sieht nur IDs, Zeiten und die auf 4 KiB
+  aufgerundete Grösse. Format: [`docs/krypto.md`](docs/krypto.md#anhänge-etappe-4b).
+- **Grenzen:** höchstens 10 MB je Datei, 100 MB je Tresor (Papierkorb zählt mit), 20 Anhänge je
+  Eintrag; einstellbar beim Server (`ANHANG_MAX_MB`, `ANHANG_QUOTE_MB`).
+- **Rechte:** wie beim Eintrag. *Lesen* darf öffnen und speichern, *Bearbeiten*/*Verwalten* auch
+  anhängen und löschen. Gelöscht wird sofort und für alle (kein Papierkorb für Anhänge).
+- **Öffnen:** Bilder zeigt die App selbst an (nur im Speicher). Andere Dateien öffnet die passende
+  App: Dazu legt die App sie kurz unverschlüsselt in ihren Cache-Ordner `rosenweg-oeffnen/`; beim
+  Sperren räumt sie ihn weg. *Speichern* legt eine Kopie dort ab, wo du sie hinlegst (Android:
+  Teilen-Menü; Browser: Download) – diese Kopie ist nicht mehr geschützt.
+- **Signale:** Ein neuer oder gelöschter Anhang zählt den Eintrag beim Server hoch; die anderen
+  Geräte laden nach wie bei jeder Eintragsänderung (Strom, FCM, MQTT).
+- **Schlüsselwechsel:** Wird der Tresorschlüssel gewechselt (Mitglied entfernt), verschlüsselt die
+  App bzw. der Tresor-Dienst nur die Köpfe neu; die Dateien bleiben unverändert beim Server. Ohne
+  vollständige Köpfe lehnt der Server den Wechsel ab (409 `anhaenge_geaendert`).
+- **Umsetzung:** `app/lib/dienste/anhaenge.dart` (Krypto, in der App wie bei den geteilten
+  Telefonen), `app/lib/seiten/anhaenge_abschnitt.dart`, `server/lib/anhaenge.js`; Testvektor in
+  `app/test/anhaenge_test.dart` und `server/test/anhaenge.test.js`.
 
 ## Passwort-Gesundheit und Generator
 
@@ -210,6 +245,10 @@ alle Felder; Format in [`docs/krypto.md`](docs/krypto.md#einträge)).
   dem Passwortfeld.
 - **Alter:** Seit 0.6.0 merkt sich jeder Eintrag, seit wann das Passwort gilt (Feld `passwortSeit`).
   Ältere Einträge zählen ab ihrer letzten Änderung (kann jünger sein als das Passwort, nie älter).
+- **Hinweis «Code und Passwort im selben Tresor»** (seit 0.7.0): nur für Einträge in verwalteten
+  AD-Tresoren, die Passwort **und** Einmalcode haben. Kein Mangel und nicht in der Zählung, nur ein
+  Hinweis: Alle Mitglieder der AD-Gruppe sehen dort beide Faktoren. In persönlichen und eigenen
+  Gruppentresoren erscheint er nicht.
 - **Generator** (Würfel beim Passwort, in der Gesundheit und im Menü → *Passwort erzeugen*):
   Zufallspasswort mit Länge 8–64 und wählbaren Zeichenarten (ohne verwechselbare Zeichen wie `l`,
   `I`, `O`, `0`, `1`; jede gewählte Art kommt vor) oder Passphrase aus 3–10 Wörtern der deutschen
@@ -341,6 +380,10 @@ Alle Pfade unter `/api/v1`, JSON, Bytes als Base64. Ausser `gesundheit` und `kon
 | GET | `/tresore/:t/eintraege?seit=N` | Sync ab Änderungszähler, inkl. Gelöschte |
 | POST/PUT | `/tresore/:t/eintraege[/:id]` | anlegen / ändern mit `basisVersion` → 409 `konflikt` mit aktuellem Stand |
 | DELETE, POST …/wiederherstellen | `/tresore/:t/eintraege/:id` | Papierkorb hinein/heraus (mit `basisVersion`) |
+| GET | `/tresore/:t/anhaenge[?eintrag=]` | Anhänge des Tresors (verschlüsselte Köpfe, Grösse) mit `belegt`, `quote`, `max` (alle Mitglieder, auch der Tresor-Dienst) |
+| GET | `/tresore/:t/anhaenge/:id` | verschlüsselter Inhalt (`application/octet-stream`) |
+| POST | `/tresore/:t/eintraege/:e/anhaenge/:id?schluesselVersion=N` | hochladen (Bearbeiten/Verwalten): Rohdaten `u32 Kopflänge ‖ Kopf ‖ Inhalt` → 413 `zu_gross`/`quote`, 409 `schluessel_veraltet`, `zu_viele` (20 je Eintrag), `geloescht`, `id_vergeben` |
+| DELETE | `/tresore/:t/anhaenge/:id` | löschen (Bearbeiten/Verwalten); sofort, ohne Papierkorb |
 | GET | `/protokoll` | eigenes Protokoll (ohne Inhalte) |
 | POST | `/signale/karte` | Karte für den Strom (60 s, einmal gültig) → 409 ohne Konto; auch für den Tresor-Dienst |
 | GET | `/signale?karte=…` | Strom der Signale (Server-Sent Events, ohne `Authorization`, die Karte zählt) |
@@ -352,7 +395,7 @@ Alle Pfade unter `/api/v1`, JSON, Bytes als Base64. Ausser `gesundheit` und `kon
 | GET | `/tresore/:t/mitglieder` | Mitglieder mit Rolle, Status, Quelle, öffentlichen Schlüsseln; offene Entfernungen |
 | POST/PUT/DELETE | `/tresore/:t/mitglieder[/:konto]` | hinzufügen (wartet) / Rolle ändern / entfernen oder austreten (Verwalten; AD-Mitglieder nur über authentik) |
 | POST | `/tresore/:t/freischalten` | Zugänge für Wartende hochladen, signiert vom Freischaltenden (Bearbeiten/Verwalten) |
-| POST | `/tresore/:t/schluesselwechsel` | atomar: neue Zugänge für alle Aktiven + alle Einträge neu, mit `basisVersion` (Bearbeiten/Verwalten) |
+| POST | `/tresore/:t/schluesselwechsel` | atomar: neue Zugänge für alle Aktiven + alle Einträge neu + alle Anhang-Köpfe neu (`anhaenge`, sonst 409 `anhaenge_geaendert`), mit `basisVersion` (Bearbeiten/Verwalten) |
 | PUT | `/tresore/:t/name`, `/tresore/:t/ad-gruppe` | umbenennen (Verwalten); alte AD-Verknüpfung lösen (Admin + Verwalten; Verknüpfen → 409 `ad_nur_verwaltet`). Verwaltete Tresore: Mitglieder, Rollen, Name, Freischalten von Personen und Schlüsselwechsel → 409 `verwaltet` |
 | GET | `/tresore/:t/protokoll` | Protokoll des Tresors (alle aktiven Mitglieder) |
 | GET / POST | `/ad-gruppen`, `/abgleich` | Gruppen aus authentik / Abgleich sofort (Admin; 503 ohne Token) |
@@ -369,7 +412,7 @@ Alle Pfade unter `/api/v1`, JSON, Bytes als Base64. Ausser `gesundheit` und `kon
 
 ## Datenbank
 
-`server/migrationen/001_kern.sql`, `002_gruppen.sql`, `003_tresor_dienst.sql`, `004_konto_entsperren.sql`, `005_signale.sql` (Trigger für die Signale) und `006_geteilt.sql` (PIN geteilter Telefone), angewendet beim Start (`schema_version`, nur vorwärts).
+`server/migrationen/001_kern.sql`, `002_gruppen.sql`, `003_tresor_dienst.sql`, `004_konto_entsperren.sql`, `005_signale.sql` (Trigger für die Signale), `006_geteilt.sql` (PIN geteilter Telefone) und `008_anhaenge.sql` (Anhänge), angewendet beim Start (`schema_version`, nur vorwärts).
 
 | Tabelle | Inhalt | Klartext für den Server |
 |---|---|---|
@@ -379,7 +422,7 @@ Alle Pfade unter `/api/v1`, JSON, Bytes als Base64. Ausser `gesundheit` und `kon
 | `mitglied` | Rolle, Status (aktiv/ausstehend), Quelle (besitzer/ad/manuell), versiegelter Tresorschlüssel + Signatur + Aussteller | Rolle, Status, Quelle |
 | `tresor_entfernt` | entfernte Mitglieder bis zum Schlüsselwechsel (Grund, Zeit, Schlüsselversion) | ja |
 | `eintrag` | Umschlag, Version, Änderungszähler, geändert, Papierkorb | Zeiten, Grösse |
-| `anhang` | verschlüsselte Datei (ab Etappe 4) | Grösse |
+| `anhang` | Eintrag, Tresor, verschlüsselter Kopf (Name, Typ, Dateischlüssel) mit Schlüsselversion, verschlüsselter Inhalt, erstellt von/am | Grösse (auf 4 KiB gerundet), Zeiten, wer |
 | `protokoll` | wer (leer = AD-Abgleich), wann, was – ohne Inhalte | ja |
 | `bestaetigung` | Bestätigung eines Schlüssels (Dienst oder geänderter Personenschlüssel): angefragt, bestätigt von, Signatur, widerrufen | ja (Signatur prüfen die Clients) |
 | `hinweis` | Hinweise an ein Konto (Tresor, Art, Eintrags-IDs, Namen) bis gesehen | ja |
@@ -524,6 +567,14 @@ Im Rosenweg-Betrieb läuft der Dienst in einem eigenen LXC mit dem fertigen Imag
 - **Etappe 4a – Stärke-Schätzung selbst** statt des Pakets `zxcvbn` (Dart-Port von 2021, ohne Null-Safety): kleiner, mit deutscher Wortliste. Grenze «schwach» bei 36 Bit (≈ 7·10¹⁰ Versuche): gegen Online-Raten genug, für ein Passwort im Manager aber zu wenig, weil der Generator mühelos 100 Bit liefert.
 - **Etappe 4a – «alt» ab 365 Tagen**, ohne Einstellung. `passwortSeit` ist ein zusätzliches Feld im Sinn von Format 1 wie `apps`; ältere App-Versionen behalten es beim Speichern. Der Verlauf früherer Passwörter hält jetzt «gültig bis» = Zeitpunkt der Änderung (vorher fälschlich die letzte Änderung davor).
 - **Etappe 4a – Gesundheit für «alle offenen Tresore»** lädt die Einträge aller Tresore frisch (wie Schnellsuche und Autofill) und hält sie nur, solange die Seite offen ist.
+- **Etappe 4b – Anhänge: eigener Dateischlüssel im verschlüsselten Kopf.** Der Kopf (Name, Typ, Grösse, Dateischlüssel) ist mit dem Tresorschlüssel versiegelt, der Inhalt mit dem Dateischlüssel. Beim Schlüsselwechsel werden nur die Köpfe neu verschlüsselt (gleiche Transaktion wie die Einträge, der Server prüft die Vollständigkeit), die Dateien bleiben. Format in [docs/krypto.md](docs/krypto.md#anhänge-etappe-4b).
+- **Etappe 4b – Anhang-Krypto in der App** (`app/lib/dienste/anhaenge.dart`) statt in `passwort_krypto`, wie schon die Schicht der geteilten Telefone: das Paket ist per Git-Stand festgelegt. Den Zwilling für den Tresor-Dienst hat `server/lib/krypto.js`; ein gemeinsamer Testvektor hält beide gleich.
+- **Etappe 4b – Grenzen selbst gewählt:** 10 MiB je Datei (`ANHANG_MAX_MB`), 100 MiB je Tresor (`ANHANG_QUOTE_MB`, gezählt wird die verschlüsselte Grösse), höchstens 20 Anhänge je Eintrag. Inhalt auf 4 KiB, Kopf auf 256 B aufgefüllt, damit der Server die genaue Grösse und die Länge des Namens nicht sieht.
+- **Etappe 4b – Löschen ohne Papierkorb:** Ein gelöschter Anhang ist sofort weg (das Protokoll hält es fest). Liegt der Eintrag im Papierkorb, nimmt der Server keine neuen Anhänge an; endgültiges Löschen des Eintrags löscht seine Anhänge mit.
+- **Etappe 4b – Signale über den Eintrag:** Hochladen und Löschen erhöhen den Änderungszähler des Eintrags, damit der bestehende Trigger das Signal schickt und andere Geräte die Liste neu laden – ohne neuen Signaltyp.
+- **Etappe 4b – Öffnen über eine Kopie im Cache:** Bilder zeigt die App selbst an; andere Dateien öffnet das System aus `rosenweg-oeffnen/` im temporären Verzeichnis. Das Sperren räumt diesen Ordner auf. «Speichern unter» legt eine ungeschützte Kopie ab – das ist gewollt und steht im Dialog.
+- **Etappe 4b – Einmalcode als eigener Autofill-Vorschlag** (Entscheid 22.12.2026): Erkennt der Dienst ein Code-Feld (`autocomplete="one-time-code"`, Android-Hinweise, Feldnamen wie otp/totp/2fa/code), bietet er «Einmalcode» an und füllt den aktuellen Code ein (bei einzelnen Ziffernfeldern je eine Ziffer). Die Zwischenablage nach dem Passwort bleibt der Rückfall für Seiten, die ihr Code-Feld nicht erkennen lassen. Felder wie Postleitzahl, Gutschein oder Captcha schliesst die Erkennung aus.
+- **Etappe 4b – Hinweis «Code und Passwort im selben Tresor»** (Entscheid 22.12.2026) nur bei verwalteten AD-Tresoren, als Hinweis und nicht als Mangel.
 
 ## Lizenz
 

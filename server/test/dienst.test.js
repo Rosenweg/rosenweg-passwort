@@ -187,6 +187,15 @@ test('Verwalteter Tresor: Bestätigen, automatische Freigabe, Rechte, Austritt m
   const eId = uuid();
   r = await anna.api.post(`/tresore/${tId}/eintraege`, { id: eId, umschlag: anna.c.eintragMit(tId, a.schl, 1, eId, { titel: 'Kopierer' }), schluesselVersion: 1 });
   assert.equal(r.status, 201);
+  // Anhang (Etappe 4b): beim Schlüsselwechsel des Dienstes wird nur sein Kopf neu verschlüsselt
+  const aId = uuid();
+  const anh = KR.anhangErstellen({ schl: Buffer.from(a.schl), tresorId: tId, version: 1, eintragId: eId, anhangId: aId, name: 'plan.pdf', typ: 'application/pdf', datei: Buffer.from('Kopierer-Code') });
+  const kl = Buffer.alloc(4);
+  kl.writeUInt32BE(anh.kopf.length);
+  r = await fetch(`${u.basis}/tresore/${tId}/eintraege/${eId}/anhaenge/${aId}?schluesselVersion=1`, {
+    method: 'POST', headers: { authorization: `Bearer ${await u.token(anna.sub)}` }, body: Buffer.concat([kl, anh.kopf, anh.inhalt]),
+  });
+  assert.equal(r.status, 201);
   for (const [m, p, body] of [
     ['post', `/tresore/${tId}/mitglieder`, { kontoId: clara.id }],
     ['put', `/tresore/${tId}/mitglieder/${bert.id}`, { rolle: 'lesen' }],
@@ -212,6 +221,10 @@ test('Verwalteter Tresor: Bestätigen, automatische Freigabe, Rechte, Austritt m
   assert.equal(a2.version, 2);
   const { body: { eintraege } } = await anna.api.get(`/tresore/${tId}/eintraege`);
   assert.equal(anna.c.eintragLesenMit(tId, a2.schl, 2, eId, eintraege[0].umschlag).titel, 'Kopierer');
+  const { body: { anhaenge } } = await anna.api.get(`/tresore/${tId}/anhaenge`);
+  const kopf2 = KR.anhangKopfOeffnen({ schl: Buffer.from(a2.schl), tresorId: tId, version: 2, eintragId: eId, anhangId: aId, kopf: B(anhaenge[0].kopf) });
+  assert.deepEqual([anhaenge[0].schluesselVersion, kopf2.name], [2, 'plan.pdf']);
+  assert.ok(kopf2.schluessel.equals(anh.dateiSchluessel), 'Dateischlüssel bleibt, nur neu versiegelt');
   const h = (await anna.api.get('/hinweise')).body.hinweise;
   assert.equal(h.length, 1);
   assert.deepEqual([h[0].art, h[0].tresorId, h[0].details.eintraege, h[0].details.entfernt], ['passwoerter_aendern', tId, [eId], ['Person v-bert']]);

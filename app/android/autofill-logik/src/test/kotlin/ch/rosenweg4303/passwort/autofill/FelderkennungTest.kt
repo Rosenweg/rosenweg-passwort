@@ -109,15 +109,92 @@ class FelderkennungTest {
     }
 
     @Test
-    fun `Suchfelder, Einmalcodes, ausgeschlossene und nicht fuellbare Felder bleiben weg`() {
+    fun `Suchfelder, ausgeschlossene und nicht fuellbare Felder bleiben weg`() {
         val f = Felderkennung.erkennen(listOf(gruppe(
             K("q", hinweisText = "Suche"),
-            K("otp", hinweise = listOf("one-time-code")),
+            K("gutschein", idEintrag = "voucher_code"),
             K("aus", eingabeTyp = textPasswort, ausgeschlossen = true),
             K(null, eingabeTyp = textPasswort),
             K("bild", textFeld = false, eingabeTyp = textPasswort),
         )))
         assertTrue(f.leer)
+    }
+
+    // ───── Einmalcode als eigener Vorschlag (Etappe 4b) ─────
+
+    @Test
+    fun `Einmalcode allein auf der zweiten Seite - autocomplete one-time-code`() {
+        val f = Felderkennung.erkennen(listOf(gruppe(
+            html("code", "text", name = "verification", autocomplete = "one-time-code"),
+            html("weiter", "submit"),
+            domain = "login.example.com",
+        )))
+        assertEquals(listOf("code"), f.einmalcode.map { it.id })
+        assertTrue(f.benutzer.isEmpty() && f.passwort.isEmpty())
+        assertEquals("login.example.com", f.webDomain)
+        assertTrue(!f.leer)
+        assertEquals(listOf("code"), f.ids)
+    }
+
+    @Test
+    fun `Einmalcode ueber Android-Hinweise und Feldnamen`() {
+        val zahl = 0x2
+        for ((feld, warum) in listOf(
+            K("a", hinweise = listOf("smsOTPCode"), eingabeTyp = zahl) to "Hinweis smsOTPCode",
+            K("b", hinweise = listOf("2faAppOTPCode")) to "Hinweis 2faAppOTPCode",
+            K("c", idEintrag = "otp_input", eingabeTyp = zahl) to "Ressourcen-ID otp",
+            K("d", idEintrag = "edit_totp") to "Ressourcen-ID totp",
+            K("e", hinweisText = "Code eingeben", eingabeTyp = zahl) to "Hinweistext Code",
+            html("f", "tel", name = "mfa_code") to "HTML name mfa_code (auch type=tel)",
+            html("g", "text", name = "code") to "HTML name code",
+            K("h", hinweisText = "Bestätigungscode") to "Bestätigungscode",
+            K("i", idEintrag = "twoFactorCode", hinweise = listOf("one_time_code")) to "one_time_code",
+        )) {
+            val f = Felderkennung.erkennen(listOf(gruppe(feld)))
+            assertEquals(listOf(feld.id), f.einmalcode.map { it.id }, warum)
+            assertTrue(f.benutzer.isEmpty() && f.passwort.isEmpty(), warum)
+        }
+    }
+
+    @Test
+    fun `kein Einmalcode - Postleitzahl, Gutschein, Laendercode, Zugangscode als Passwort`() {
+        for (feld in listOf(
+            html("plz", "text", name = "postcode"),
+            html("zip", "text", name = "zip_code"),
+            html("land", "text", name = "country_code"),
+            html("promo", "text", name = "promo_code"),
+            K("qr", idEintrag = "qr_code_text"),
+        )) {
+            assertTrue(Felderkennung.erkennen(listOf(gruppe(feld))).einmalcode.isEmpty(), "${feld.id}")
+        }
+        // Passwortfeld «Zugangscode» bleibt ein Passwort
+        val f = Felderkennung.erkennen(listOf(gruppe(K("u", hinweise = listOf("username")), K("zc", hinweisText = "Zugangscode", eingabeTyp = textPasswort))))
+        assertEquals(listOf("zc"), f.passwort.map { it.id })
+        assertTrue(f.einmalcode.isEmpty())
+    }
+
+    @Test
+    fun `Anmeldung mit Passwort und Einmalcode auf einer Seite`() {
+        val f = Felderkennung.erkennen(listOf(gruppe(
+            html("u", "email", name = "login"),
+            html("p", "password", name = "pass"),
+            html("o", "text", name = "otp"),
+            domain = "example.com",
+        )))
+        assertEquals(listOf("u"), f.benutzer.map { it.id })
+        assertEquals(listOf("p"), f.passwort.map { it.id })
+        assertEquals(listOf("o"), f.einmalcode.map { it.id }, "das Codefeld ist nicht das Benutzerfeld")
+    }
+
+    @Test
+    fun `sechs Kaestchen fuer je eine Ziffer, fremder Rahmen zaehlt nicht`() {
+        val kaestchen = (1..6).map { html("z$it", "text", name = "otp-$it", autocomplete = "one-time-code") }
+        val f = Felderkennung.erkennen(listOf(gruppe(
+            gruppe(*kaestchen.toTypedArray(), domain = "bank.ch"),
+            gruppe(html("fremd", "text", name = "otp"), domain = "boese.example"),
+        )))
+        assertEquals((1..6).map { "z$it" }, f.einmalcode.map { it.id })
+        assertEquals("bank.ch", f.webDomain)
     }
 
     @Test

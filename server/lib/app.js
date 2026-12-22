@@ -14,6 +14,7 @@ const gruppen = require('./gruppen');
 const dienst = require('./dienst');
 const kontoEntsperren = require('./konto');
 const geteilt = require('./geteilt');
+const anhaenge = require('./anhaenge');
 const { erlaubtAmTelefon } = require('./anlage');
 const { signalZentrale } = require('./signale');
 
@@ -666,6 +667,7 @@ function erstellen({ pool, config, pruefen, anlage = null, abgleich = null, sign
   kontoEntsperren.einbinden(api, { pool, asynchron, mussKonto, protokoll, b64, config, pruefen });
   const geteiltApi = geteilt.einbinden(api, { pool, asynchron, mussKonto, protokoll, b64, config, pruefen });
   app.signale.einbinden(api, { asynchron, mussKonto });
+  anhaenge.einbinden(api, { pool, asynchron, mitglied, protokoll, b64, config });
 
   api.use((req, res) => res.status(404).json({ fehler: 'unbekannt' }));
 

@@ -226,6 +226,8 @@ void main() {
           [AutofillModus.speichern, 'ch.x', 'X', [_sig], 'b', 'p']);
       final w = AutofillAnfrage.ausKanal({'modus': 'fuellen', 'art': 'web', 'domain': 'bank.ch', 'browser': 'Chrome', 'benutzerFeld': false})!;
       expect([w.modus, w.herkunft.web, w.herkunft.domain, w.benutzerFeld], [AutofillModus.fuellen, true, 'bank.ch', false]);
+      final c = AutofillAnfrage.ausKanal({'modus': 'einmalcode', 'art': 'web', 'domain': 'bank.ch', 'einmalcodeFeld': true})!;
+      expect(c.modus, AutofillModus.einmalcode);
       expect(AutofillAnfrage.ausKanal(null), isNull);
       expect(AutofillAnfrage.ausKanal({'art': 'anders'}), isNull);
     });
@@ -321,6 +323,29 @@ void main() {
       await a.waehlen(a.treffer.single);
       expect(b.gefuellt?.passwort, 'bank-pw');
       expect(b.einmalcode, '94287082');
+    });
+
+    test('Vorschlag «Einmalcode»: nur Einträge mit TOTP, nur der Code wird gefüllt', () async {
+      final h = await handy('anna', admin: true);
+      await h.d.speichern(null, Eintrag(titel: 'Bank', benutzer: 'anna', passwort: 'bank-pw', urls: ['https://bank.ch'],
+          totp: 'otpauth://totp/Bank:anna?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8'));
+      await h.d.speichern(null, Eintrag(titel: 'Bank ohne Code', benutzer: 'bea', passwort: 'x', urls: ['https://bank.ch']));
+      await h.d.speichern(null, Eintrag(titel: 'Kaputter Code', benutzer: 'cleo', passwort: 'y', urls: ['https://bank.ch'], totp: 'kein base32 !'));
+      final b = FakeBruecke(AutofillAnfrage(modus: AutofillModus.einmalcode, herkunft: const AutofillHerkunft.web('login.bank.ch')));
+      final a = ablauf('anna', h.s, b, uhr: () => DateTime.fromMillisecondsSinceEpoch(59 * 1000, isUtc: true));
+      await a.starten();
+      expect(a.phase, AutofillPhase.auswahl);
+      expect([for (final t in a.treffer) t.eintrag.titel], ['Bank']);
+      await a.waehlen(a.treffer.single);
+      expect(b.gefuellt, (benutzer: '', passwort: '', titel: 'Bank'), reason: 'Benutzer und Passwort nicht nochmals');
+      expect(b.einmalcode, '94287082');
+      expect(a.dienst.phase, AppPhase.gesperrt);
+
+      // Phishing-Schutz gilt auch hier: fremde Domain bekommt keinen Code
+      final f = FakeBruecke(AutofillAnfrage(modus: AutofillModus.einmalcode, herkunft: const AutofillHerkunft.web('bank.ch.boese.example')));
+      final a2 = ablauf('anna', h.s, f);
+      await a2.starten();
+      expect(a2.treffer, isEmpty);
     });
 
     test('App: Signatur, Paketname mit Warnung, nachgebaute App, Digital Asset Links', () async {

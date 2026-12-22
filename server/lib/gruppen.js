@@ -11,6 +11,7 @@
 const P = require('./pruefen');
 const { transaktion } = require('./db');
 const { AuthentikFehler } = require('./authentik');
+const anhaenge = require('./anhaenge');
 
 const RANG = { lesen: 1, bearbeiten: 2, verwalten: 3 };
 const ROLLEN = Object.keys(RANG);
@@ -338,6 +339,8 @@ function einbinden(api, h) {
       basisVersion: P.ganzzahl(e?.basisVersion, `eintraege.${i}.basisVersion`, { min: 1 }),
       umschlag: P.umschlag(e?.umschlag, `eintraege.${i}.umschlag`, 64 * 1024),
     }));
+    // Anhänge (Etappe 4b): nur die Köpfe mit dem Dateischlüssel werden neu verschlüsselt.
+    const neueKoepfe = anhaenge.wechselLesen(b);
 
     // Alle aktiven Mitglieder brauchen einen neuen Zugang – nicht mehr, nicht weniger.
     const { rows: aktive } = await db.query("SELECT konto_id FROM mitglied WHERE tresor_id = $1 AND status = 'aktiv'", [t.id]);
@@ -353,6 +356,8 @@ function einbinden(api, h) {
         || new Set(eintraege.map((e) => e.id)).size !== eintraege.length) {
       return antwort(409, { fehler: 'eintraege_geaendert' });
     }
+    const anhangFehler = await anhaenge.wechselPruefen(db, t.id, neueKoepfe);
+    if (anhangFehler) return anhangFehler;
 
     for (const e of eintraege) {
       await db.query(
@@ -372,6 +377,7 @@ function einbinden(api, h) {
                 schluessel_version = NULL WHERE tresor_id = $1 AND konto_id = $2`, [t.id, id]);
       await protokoll(db, z.konto.id, 'zugang_ausgesetzt', { tresor: t.id }, { konto: id, version: neu, grund: 'nicht_geprueft' });
     }
+    await anhaenge.wechselSchreiben(db, t.id, neueKoepfe, neu);
     await db.query('UPDATE tresor SET schluessel_version = $2, name_umschlag = $3 WHERE id = $1', [t.id, neu, name]);
     // Frühere Fassungen sind mit dem alten Schlüssel verschlüsselt: weg damit.
     await db.query('DELETE FROM eintrag_verlauf WHERE tresor_id = $1', [t.id]);

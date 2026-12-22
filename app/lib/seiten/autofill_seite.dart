@@ -101,7 +101,11 @@ class _AutofillSeiteState extends State<AutofillSeite> {
     onPointerDown: (_) => a.bedient(),
     child: Scaffold(
       appBar: AppBar(
-        title: Text(a.anfrage?.modus == AutofillModus.speichern ? 'Login speichern' : 'Ausfüllen'),
+        title: Text(switch (a.anfrage?.modus) {
+          AutofillModus.speichern => 'Login speichern',
+          AutofillModus.einmalcode => 'Einmalcode ausfüllen',
+          _ => 'Ausfüllen',
+        }),
         leading: IconButton(key: const Key('autofill-schliessen'), tooltip: 'Schliessen', icon: const Icon(Icons.close), onPressed: a.abbrechen),
       ),
       body: SafeArea(child: _inhalt(context)),
@@ -200,12 +204,23 @@ class _AutofillSeiteState extends State<AutofillSeite> {
 
   Widget _auswahl() {
     final t = a.treffer;
+    final code = a.anfrage?.modus == AutofillModus.einmalcode;
     return ListView(children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-        child: Text(t.isEmpty ? 'Kein passender Eintrag für $_wo.' : 'Einträge für $_wo', style: Theme.of(context).textTheme.titleMedium),
+        child: Text(
+            t.isEmpty
+                ? (code ? 'Kein Eintrag mit Einmalcode für $_wo.' : 'Kein passender Eintrag für $_wo.')
+                : (code ? 'Einmalcode für $_wo' : 'Einträge für $_wo'),
+            style: Theme.of(context).textTheme.titleMedium),
       ),
-      if (t.isEmpty)
+      if (t.isEmpty && code)
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 16),
+          child: Text('Vorgeschlagen werden nur Einträge mit Einmalcodes (TOTP), die zur Adresse bzw. App passen. '
+              'Richte die Einmalcodes in der App Rosenweg Passwort beim Eintrag ein.'),
+        )
+      else if (t.isEmpty)
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: 16),
           child: Text('Vorgeschlagen wird nur, was zur Adresse bzw. App passt (Schutz vor Phishing). Trage die Adresse '

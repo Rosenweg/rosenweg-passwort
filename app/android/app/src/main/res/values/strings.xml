@@ -3,5 +3,6 @@
 <resources>
     <string name="autofill_dienst_name">Rosenweg Passwort</string>
     <string name="autofill_vorschlag">Rosenweg Passwort</string>
+    <string name="autofill_einmalcode">Einmalcode – Rosenweg Passwort</string>
     <string name="autofill_speichern_fehler">Rosenweg Passwort konnte den Login nicht übernehmen.</string>
 </resources>

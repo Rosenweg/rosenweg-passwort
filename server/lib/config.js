@@ -67,6 +67,9 @@ function lesen(env = process.env) {
     appRuecksprung: (env.OIDC_APP_RUECKSPRUNG || '').trim(),
     // Signierzertifikate der Android-App für /.well-known/assetlinks.json (SHA-256, kommagetrennt).
     androidZertifikate: (env.ANDROID_ZERTIFIKAT_SHA256 || ROSENWEG_ZERTIFIKAT).split(',').map((s) => s.trim().toUpperCase()).filter(Boolean),
+    // Anhänge (Etappe 4b): höchstens so gross je Datei und so viel je Tresor (MB, ganze Zahl).
+    anhangMaxBytes: (env.ANHANG_MAX_MB === undefined ? 10 : Number(env.ANHANG_MAX_MB)) * 1024 * 1024,
+    anhangQuoteBytes: (env.ANHANG_QUOTE_MB === undefined ? 100 : Number(env.ANHANG_QUOTE_MB)) * 1024 * 1024,
   };
 }
 

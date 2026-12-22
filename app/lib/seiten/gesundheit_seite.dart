@@ -135,6 +135,13 @@ class _GesundheitSeiteState extends State<GesundheitSeite> {
         for (final a in b.alt)
           _zeile(a.eintrag, zusatz: 'seit ${_datum(a.seit)} (${jetzt.difference(a.seit).inDays ~/ 365} J.)'),
       ],
+      if (b.codeMitPasswort.isNotEmpty) ...[
+        _kopf('Code und Passwort im selben Tresor', b.codeMitPasswort.length, Icons.info_outline,
+            'Nur ein Hinweis, kein Mangel: In verwalteten AD-Tresoren können alle Mitglieder der Gruppe beides sehen, '
+            'Passwort und Einmalcode. Die zweite Anmeldestufe schützt dann nicht gegen jemanden mit Zugang zum Tresor. '
+            'Wenn das stört: den Einmalcode in einem persönlichen Tresor aufbewahren.'),
+        for (final t in b.codeMitPasswort) _zeile(t, zusatz: 'Einmalcode im Eintrag'),
+      ],
       const SizedBox(height: 24),
     ];
   }

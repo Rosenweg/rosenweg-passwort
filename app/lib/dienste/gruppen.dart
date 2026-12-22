@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 
 import 'package:passwort_krypto/passwort_krypto.dart';
+import 'anhaenge.dart';
 
 enum Rolle {
   lesen('Lesen'),
@@ -422,6 +423,7 @@ Schluesselwechsel schluesselwechselVorbereiten({
   required Kontoschluessel ich,
   required String meinKonto,
   List<String> ausgelassen = const [],
+  List<AnhangRoh>? anhaenge,
 }) {
   final neu = k.neuerTresorschluessel(alt.tresorId, alt.version + 1);
   try {
@@ -442,12 +444,18 @@ Schluesselwechsel schluesselwechselVorbereiten({
           return {'kontoId': o.kontoId, 'versiegelt': b64(z.versiegelt), 'signatur': b64(z.signatur)};
         }(),
     ];
+    // Anhänge (Etappe 4b): nur der Kopf mit dem Dateischlüssel, die Dateien bleiben.
+    final ak = AnhangKrypto(k);
+    final koepfe = anhaenge == null
+        ? null
+        : [for (final a in anhaenge) {'id': a.id, 'kopf': b64(ak.kopfUmschluesseln(alt, neu, a))}];
     return Schluesselwechsel(neu, {
       'basisVersion': alt.version,
       'name': b64(k.tresornameVerschluesseln(neu, name)),
       'zugaenge': zugaenge,
       if (ausgelassen.isNotEmpty) 'ausgelassen': ausgelassen,
       'eintraege': umgeschluesselt,
+      'anhaenge': ?koepfe,
     });
   } catch (_) {
     neu.vernichten();

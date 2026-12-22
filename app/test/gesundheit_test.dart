@@ -22,10 +22,11 @@ import 'fake_server.dart';
 
 const schnell = Argon2Parameter(ops: 1, mem: 8 * 1024 * 1024);
 
-TresorEintrag te(String id, Eintrag? e, {DateTime? geaendert, DateTime? geloescht, String tresor = 'T'}) => TresorEintrag(
+TresorEintrag te(String id, Eintrag? e, {DateTime? geaendert, DateTime? geloescht, String tresor = 'T', bool verwaltet = false}) => TresorEintrag(
   tresorId: tresor,
   tresorName: tresor,
   schreibbar: true,
+  verwaltet: verwaltet,
   zustand: EintragZustand(
     id: id,
     eintrag: e,
@@ -148,6 +149,24 @@ void main() {
           reason: 'passwortSeit vor der letzten Änderung, sonst die Änderung des Eintrags');
       expect(g.allesGut, isFalse);
       expect(gesundheitPruefen([te('a', Eintrag(titel: 'A', passwort: 'Zq8#vT2!mK9x'))], jetzt: jetzt).allesGut, isTrue);
+      expect(g.codeMitPasswort, isEmpty);
+    });
+
+    test('Hinweis «Code und Passwort im selben Tresor» nur in verwalteten AD-Tresoren', () {
+      const totp = 'JBSWY3DPEHPK3PXP';
+      final g = gesundheitPruefen([
+        te('v1', Eintrag(titel: 'Kopierer', passwort: 'Zq8#vT2!mK9x', totp: totp), tresor: 'AD', verwaltet: true),
+        te('v2', Eintrag(titel: 'Drucker', passwort: 'Lq4!xW9#pR2z'), tresor: 'AD', verwaltet: true), // ohne Code
+        te('v3', Eintrag(titel: 'Nur Code', passwort: '', totp: totp), tresor: 'AD', verwaltet: true), // ohne Passwort
+        te('v4', Eintrag(titel: 'Alt', passwort: 'Mv7?kD3%sT8y', totp: totp), tresor: 'AD', verwaltet: true, geloescht: DateTime(2026, 12, 2)),
+        te('p1', Eintrag(titel: 'Bank', passwort: 'Hw3%nB7!qZ5c', totp: totp)), // persönlich
+        te('g1', Eintrag(titel: 'Team', passwort: 'Rt6&yU1#oP4a', totp: totp), tresor: 'Gruppe'), // eigene Gruppe
+      ], jetzt: jetzt);
+      expect([for (final t in g.codeMitPasswort) t.zustand.id], ['v1']);
+      expect(g.allesGut, isTrue, reason: 'nur Hinweis, kein Mangel');
+      // Schwellen unverändert: schwach < 36 Bit, alt ab 365 Tagen
+      expect(altNach, const Duration(days: 365));
+      expect(Staerke.grenzen[1], 36.0);
     });
   });
 

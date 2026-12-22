@@ -13,6 +13,7 @@ import android.view.autofill.AutofillManager
 import android.view.autofill.AutofillValue
 import android.widget.Toast
 import ch.rosenweg4303.passwort.GeraetKanalHandler
+import ch.rosenweg4303.passwort.R
 import ch.rosenweg4303.passwort.Zwischenablage
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -107,6 +108,7 @@ class AutofillActivity : FlutterFragmentActivity() {
         }
         m["benutzerFeld"] = a.benutzerIds.isNotEmpty()
         m["passwortFeld"] = a.passwortIds.isNotEmpty()
+        m["einmalcodeFeld"] = a.einmalcodeIds.isNotEmpty()
         return m
     }
 
@@ -117,7 +119,9 @@ class AutofillActivity : FlutterFragmentActivity() {
      */
     private fun fuellen(benutzer: String, passwort: String, titel: String, einmalcode: String) {
         val a = anfrage
-        if (a == null || modus != PasswortAutofillService.MODUS_FUELLEN) return finish()
+        if (a == null) return finish()
+        if (modus == PasswortAutofillService.MODUS_EINMALCODE) return einmalcodeFuellen(a, titel, einmalcode)
+        if (modus != PasswortAutofillService.MODUS_FUELLEN) return finish()
         @Suppress("DEPRECATION")
         val ds = Dataset.Builder(Darstellung.ansicht(this, titel, benutzer))
         var werte = 0
@@ -136,6 +140,8 @@ class AutofillActivity : FlutterFragmentActivity() {
             }
         }
         if (werte > 0) setResult(Activity.RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, ds.build()))
+        // Rueckfall aus 4a: Die meisten Anmeldungen fragen den Code erst auf der naechsten Seite ab. Dort
+        // bietet der Dienst den Vorschlag «Einmalcode» an; die Zwischenablage hilft, wo kein Feld erkannt wird.
         if (einmalcode.isNotEmpty()) {
             Zwischenablage.kopieren(applicationContext, einmalcode, 30)
             Toast.makeText(
@@ -143,6 +149,25 @@ class AutofillActivity : FlutterFragmentActivity() {
                 "Einmalcode kopiert – einfügen, wenn danach gefragt wird. Wird nach 30 Sekunden gelöscht.",
                 Toast.LENGTH_LONG,
             ).show()
+        }
+        finish()
+    }
+
+    /**
+     * Vorschlag «Einmalcode» (Etappe 4b): den aktuellen Code ins erkannte Codefeld. Hat die Seite je Ziffer
+     * ein Kaestchen (so viele Felder wie Ziffern), kommt in jedes eine Ziffer. Keine Zwischenablage.
+     */
+    private fun einmalcodeFuellen(a: Zwischenspeicher.Anfrage, titel: String, code: String) {
+        val ids = a.einmalcodeIds
+        if (code.isNotEmpty() && ids.isNotEmpty()) {
+            @Suppress("DEPRECATION")
+            val ds = Dataset.Builder(Darstellung.ansicht(this, titel, getString(R.string.autofill_einmalcode)))
+            val einzeln = ids.size > 1 && ids.size == code.length
+            ids.forEachIndexed { i, id ->
+                @Suppress("DEPRECATION")
+                ds.setValue(id, AutofillValue.forText(if (einzeln) code[i].toString() else code))
+            }
+            setResult(Activity.RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, ds.build()))
         }
         finish()
     }

@@ -46,8 +46,7 @@ function neueId() {
 }
 
 // ───── Umschlag: Version | Nonce (24) | Chiffrat mit Tag ─────
-function verschluesseln(schluessel, klartext, aad) {
-  const nonce = s().randombytes_buf(24);
+function verschluesseln(schluessel, klartext, aad, nonce = s().randombytes_buf(24)) {
   const c = s().crypto_aead_xchacha20poly1305_ietf_encrypt(klartext, aad, null, nonce, schluessel);
   return verbinden([FORMAT], nonce, c);
 }
@@ -255,6 +254,46 @@ function eintragUmschluesseln({ tresorId, eintragId, alt, altVersion, neu, neuVe
   }
 }
 
+// ───── Anhänge (Etappe 4b, docs/krypto.md «Anhänge») ─────
+// Kopf = Umschlag(T, pad(JSON {v, schluessel, name, typ, groesse}, 256), AAD anhang|tresor|eintrag|anhang|version)
+// Inhalt = Umschlag(F, pad(Datei, 4096), AAD anhang-datei|tresor|eintrag|anhang)
+const ANHANG_KOPF_BLOCK = 256;
+const ANHANG_BLOCK = 4096;
+const anhangKopfAad = (tresorId, eintragId, anhangId, version) => zusatzdaten('anhang', [tresorId, eintragId, anhangId, version]);
+const anhangInhaltAad = (tresorId, eintragId, anhangId) => zusatzdaten('anhang-datei', [tresorId, eintragId, anhangId]);
+
+/** Neuer Anhang: eigener Dateischlüssel F; [zufall] nur für Testvektoren ({schluessel, nonceKopf, nonceInhalt}). */
+function anhangErstellen({ schl, tresorId, version, eintragId, anhangId, name, typ, datei, zufall = {} }) {
+  const f = zufall.schluessel ? buf(zufall.schluessel) : buf(s().randombytes_buf(32));
+  const daten = { v: 1, schluessel: f.toString('base64'), name, typ, groesse: datei.length };
+  const kopf = verschluesseln(schl, s().pad(Buffer.from(JSON.stringify(daten), 'utf8'), ANHANG_KOPF_BLOCK),
+    anhangKopfAad(tresorId, eintragId, anhangId, version), zufall.nonceKopf);
+  const inhalt = verschluesseln(f, s().pad(buf(datei), ANHANG_BLOCK), anhangInhaltAad(tresorId, eintragId, anhangId), zufall.nonceInhalt);
+  return { kopf, inhalt, dateiSchluessel: f };
+}
+
+function anhangKopfOeffnen({ schl, tresorId, version, eintragId, anhangId, kopf }) {
+  const j = JSON.parse(ungepolstert(entschluesseln(schl, kopf, anhangKopfAad(tresorId, eintragId, anhangId, version)), ANHANG_KOPF_BLOCK).toString('utf8'));
+  const f = Buffer.from(String(j.schluessel || ''), 'base64');
+  if (f.length !== 32) throw new KryptoFehler('Dateischlüssel ungültig');
+  return { ...j, schluessel: f };
+}
+
+function anhangInhaltOeffnen({ dateiSchluessel, tresorId, eintragId, anhangId, inhalt }) {
+  return ungepolstert(entschluesseln(dateiSchluessel, inhalt, anhangInhaltAad(tresorId, eintragId, anhangId)), ANHANG_BLOCK);
+}
+
+/** Kopf auf die neue Schlüsselversion umschlüsseln (aufgefüllter Klartext Byte für Byte gleich; Inhalt bleibt). */
+function anhangKopfUmschluesseln({ tresorId, eintragId, anhangId, alt, altVersion, neu, neuVersion, kopf }) {
+  if (neuVersion <= altVersion) throw new KryptoFehler('Schlüsselwechsel nur vorwärts');
+  const roh = entschluesseln(alt, kopf, anhangKopfAad(tresorId, eintragId, anhangId, altVersion));
+  try {
+    return verschluesseln(neu, roh, anhangKopfAad(tresorId, eintragId, anhangId, neuVersion));
+  } finally {
+    s().memzero(roh);
+  }
+}
+
 // ───── Ablage (eigene kleine Datenablage beim Server, wie in der App) ─────
 const ablageSchluessel = (k) => buf(s().crypto_kdf_derive_from_key(32, 3, KDF_KONTO, k.geheimnis));
 
@@ -289,6 +328,7 @@ module.exports = {
   kontoschluesselAus, signieren, oeffentlich, oeffentlichePruefen, signaturOk, pruefcode, gleich,
   codeAus, codeLesen, codeSchluessel, wiederherstellungErstellen, wiederherstellen,
   zugangErstellen, zugangOeffnen, neuerSchluessel, tresornameVerschluesseln, tresornameEntschluesseln, eintragUmschluesseln,
+  anhangErstellen, anhangKopfOeffnen, anhangInhaltOeffnen, anhangKopfUmschluesseln,
   ablageSchluessel, ablageVerschluesseln, ablageEntschluesseln,
   bestaetigungPruefen, schluesselBestaetigen,
 };

@@ -48,15 +48,17 @@ interface Knoten<I> {
 /**
  * Was in einem Bildschirm zu fuellen ist. Alle Felder stammen aus derselben Domain ([webDomain]);
  * [webScheme] ist deren Schema (null = unbekannt oder native App).
+ * [einmalcode]: Felder fuer einen Einmalcode (TOTP), meist allein auf der zweiten Seite einer Anmeldung.
  */
 data class Formular<I>(
     val benutzer: List<Knoten<I>>,
     val passwort: List<Knoten<I>>,
     val webDomain: String?,
     val webScheme: String? = null,
+    val einmalcode: List<Knoten<I>> = emptyList(),
 ) {
-    val leer: Boolean get() = benutzer.isEmpty() && passwort.isEmpty()
-    val ids: List<I> get() = (benutzer + passwort).mapNotNull { it.id }
+    val leer: Boolean get() = benutzer.isEmpty() && passwort.isEmpty() && einmalcode.isEmpty()
+    val ids: List<I> get() = (benutzer + passwort + einmalcode).mapNotNull { it.id }
 }
 
 object Felderkennung {
@@ -76,9 +78,22 @@ object Felderkennung {
     private val benutzerHinweise = setOf("username", "emailaddress", "email", "newusername", "phone-or-email")
     private val benutzerWoerter = Regex("user|login|benutzer|anmelde|account|konto|e-?mail|identifier")
     private val passwortWoerter = Regex("passw|kennwort|pwd")
-    private val nie = Regex("search|suche|captcha|otp|totp|2fa|one.?time|coupon|gutschein|promo")
+    private val nie = Regex("search|suche|captcha|coupon|gutschein|promo|voucher|rabatt")
 
-    private enum class Art { PASSWORT, BENUTZER, TEXT }
+    // Einmalcode (Etappe 4b): autocomplete="one-time-code" (Chrome reicht es als Hinweis durch),
+    // Android-Hinweise (androidx HintConstants: smsOTPCode, 2faAppOTPCode, emailOTPCode …) und Feldnamen.
+    private val einmalcodeHinweise = Regex("^(one-time-code|otp|totp|2fa|mfa|smsotpcode|2faappotpcode|emailotpcode|smsotp|otpcode)$")
+    private val einmalcodeHinweisTeile = Regex("otp|one-?time")
+    private val einmalcodeWoerter = Regex(
+        "otp|totp|2fa|mfa|one.?time|einmal|verification.?code|verif.?code|auth.?code|security.?code|sicherheitscode|" +
+            "best(ae|ä)tigungscode|authenticator|token.?code",
+    )
+
+    /** «code» allein: nur als eigenes Wort und nicht Postleitzahl, Land, Gutschein, Vorwahl usw. */
+    private val codeWort = Regex("(^|[^a-z])code([^a-z]|$)|^code|code$")
+    private val keinEinmalcode = Regex("post|zip|plz|country|land|area|vorwahl|promo|coupon|gutschein|voucher|rabatt|gift|discount|qr|bar.?code|captcha|invite|einladung|referral|ref.?code")
+
+    private enum class Art { PASSWORT, BENUTZER, TEXT, EINMALCODE }
 
     private class Feld<I>(val knoten: Knoten<I>, val domain: String?, val art: Art, val ausdruecklich: Boolean, val schema: String? = null)
 
@@ -101,6 +116,7 @@ object Felderkennung {
         }
         wurzeln.forEach { gehen(it, null, null) }
 
+        val codes = felder.filter { it.art == Art.EINMALCODE }
         val passwoerter = felder.filter { it.art == Art.PASSWORT }
         if (passwoerter.isNotEmpty()) {
             // Domain des ersten Passwortfelds; Felder aus anderen Rahmen (fremde iframes) bleiben aussen vor.
@@ -112,13 +128,32 @@ object Felderkennung {
                 val vorher = felder.subList(0, felder.indexOf(pw.first()))
                 benutzer = listOfNotNull(vorher.lastOrNull { it.art == Art.TEXT && it.domain == domain && it.knoten.sichtbar })
             }
-            return Formular(benutzer.map { it.knoten }, pw.map { it.knoten }, domain, pw.first().schema)
+            return Formular(benutzer.map { it.knoten }, pw.map { it.knoten }, domain, pw.first().schema, codes.filter { it.domain == domain }.map { it.knoten })
+        }
+        // Nur Einmalcode (zweiter Schritt der Anmeldung): ein Feld oder je Ziffer eines (sechs Kaestchen).
+        if (codes.isNotEmpty()) {
+            val domain = codes.first().domain
+            return Formular(emptyList(), emptyList(), domain, codes.first().schema, codes.filter { it.domain == domain }.map { it.knoten })
         }
         // Nur Benutzername (erster Schritt einer Anmeldung in zwei Schritten): nur ausdrueckliche Felder.
         val ausdruecklich = felder.filter { it.art == Art.BENUTZER && it.ausdruecklich }
         if (ausdruecklich.isEmpty()) return Formular(emptyList(), emptyList(), null)
         val domain = ausdruecklich.first().domain
         return Formular(ausdruecklich.filter { it.domain == domain }.map { it.knoten }, emptyList(), domain, ausdruecklich.first().schema)
+    }
+
+    /**
+     * Ist das ein Feld fuer einen Einmalcode? Ausdrueckliche Hinweise zaehlen vor allem anderen; Feldnamen
+     * nur, wenn nichts dagegen spricht. Ein Passwortfeld, das nur «Code» heisst (Zugangscode), bleibt Passwort.
+     */
+    private fun einmalcode(hinweise: List<String>, namen: String, htmlTyp: String?, passwortTyp: Boolean): Boolean {
+        if (hinweise.any { einmalcodeHinweise.matches(it.replace("_", "")) || einmalcodeHinweisTeile.containsMatchIn(it) }) return true
+        if (hinweise.any { it in passwortHinweise || it in benutzerHinweise }) return false
+        if (htmlTyp == "email" || htmlTyp == "url") return false
+        if (keinEinmalcode.containsMatchIn(namen)) return false
+        if (einmalcodeWoerter.containsMatchIn(namen)) return true
+        if (passwortTyp || passwortWoerter.containsMatchIn(namen) || benutzerWoerter.containsMatchIn(namen)) return false
+        return codeWort.containsMatchIn(namen)
     }
 
     private fun <I> einordnen(k: Knoten<I>, domain: String?): Feld<I>? {
@@ -130,12 +165,13 @@ object Felderkennung {
         val hinweise = (k.hinweise + (html["autocomplete"]?.split(' ') ?: emptyList())).map { it.lowercase().trim() }
         val namen = listOfNotNull(k.idEintrag, k.hinweisText, html["name"], html["id"], html["placeholder"], html["aria-label"])
             .joinToString(" ").lowercase()
-        if (nie.containsMatchIn(namen) || "one-time-code" in hinweise) return null
+        if (nie.containsMatchIn(namen)) return null
 
         val klasse = k.eingabeTyp and KLASSE
         val variante = k.eingabeTyp and VARIANTE
         val passwortTyp = (klasse == KLASSE_TEXT && variante in setOf(TEXT_PASSWORT, TEXT_PASSWORT_SICHTBAR, TEXT_WEB_PASSWORT)) ||
             (klasse == KLASSE_ZAHL && variante == ZAHL_PASSWORT) || htmlTyp == "password"
+        if (einmalcode(hinweise, namen, htmlTyp, passwortTyp)) return Feld(k, domain, Art.EINMALCODE, ausdruecklich = true)
         if (passwortTyp || hinweise.any { it in passwortHinweise }) {
             return Feld(k, domain, Art.PASSWORT, ausdruecklich = true)
         }

@@ -41,7 +41,7 @@ class AltesPasswortBefund {
 }
 
 class Gesundheit {
-  const Gesundheit({required this.geprueft, required this.doppelt, required this.schwach, required this.alt});
+  const Gesundheit({required this.geprueft, required this.doppelt, required this.schwach, required this.alt, this.codeMitPasswort = const []});
 
   /// Einträge mit Passwort, die geprüft wurden.
   final int geprueft;
@@ -50,6 +50,12 @@ class Gesundheit {
   final List<List<TresorEintrag>> doppelt;
   final List<SchwachesPasswort> schwach;
   final List<AltesPasswortBefund> alt;
+
+  /// Nur Hinweis, kein Mangel (zählt nicht für [allesGut]): Einträge in
+  /// verwalteten AD-Tresoren mit Passwort UND Einmalcode. Wer den Tresor öffnen
+  /// kann (alle Mitglieder der AD-Gruppe und der Tresor-Dienst), hat dort beide
+  /// Faktoren zusammen. In persönlichen und eigenen Gruppentresoren nicht.
+  final List<TresorEintrag> codeMitPasswort;
 
   int get doppeltEintraege => doppelt.fold(0, (s, g) => s + g.length);
   bool get allesGut => doppelt.isEmpty && schwach.isEmpty && alt.isEmpty;
@@ -86,5 +92,10 @@ Gesundheit gesundheitPruefen(List<TresorEintrag> eintraege, {DateTime? jetzt}) {
       if (nun.difference(passwortSeit(t.zustand)) >= altNach) AltesPasswortBefund(t, passwortSeit(t.zustand)),
   ]..sort((a, b) => a.seit.compareTo(b.seit));
 
-  return Gesundheit(geprueft: mit.length, doppelt: doppelt, schwach: schwach, alt: alt);
+  final codeMitPasswort = [
+    for (final t in mit)
+      if (t.verwaltet && t.zustand.eintrag!.totp.trim().isNotEmpty) t,
+  ]..sort((a, b) => titel(a).compareTo(titel(b)));
+
+  return Gesundheit(geprueft: mit.length, doppelt: doppelt, schwach: schwach, alt: alt, codeMitPasswort: codeMitPasswort);
 }

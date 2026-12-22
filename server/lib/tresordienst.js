@@ -201,6 +201,17 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console })
         })),
       };
     });
+    // Anhänge (Etappe 4b): nur den Kopf mit dem Dateischlüssel neu verschlüsseln, die Dateien bleiben.
+    const { anhaenge } = await api.get(`/tresore/${t.id}/anhaenge`);
+    const koepfe = anhaenge.map((a) => {
+      if (a.schluesselVersion !== alt.version) throw new Error(`Anhang ${a.id} mit fremder Schlüsselversion`);
+      return {
+        id: a.id,
+        kopf: b64(K.anhangKopfUmschluesseln({
+          tresorId: t.id, eintragId: a.eintragId, anhangId: a.id, alt: alt.schluessel, altVersion: alt.version, neu, neuVersion: neuV, kopf: B(a.kopf),
+        })),
+      };
+    });
     // Den neuen Schlüssel bekommen nur der Dienst selbst und Konten aus seiner
     // Freigabeliste mit genau dem Schlüssel, dem er Zugang gab. Wen der Server
     // sonst als aktiv meldet, lässt er aus: Diese Mitglieder warten danach wieder
@@ -231,6 +242,7 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console })
       zugaenge,
       ausgelassen,
       eintraege: umgeschluesselt,
+      anhaenge: koepfe,
     });
     log.log(`Tresor-Dienst: Schlüssel von «${t.adGruppe}» gewechselt (Version ${neuV}, ${r.zuAendern.length} Passwörter zu ändern)`);
     // Die Ausgelassenen warten jetzt (für den Rest dieses Laufs).

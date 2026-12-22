@@ -25,6 +25,8 @@ const DIENST_PFADE = [
   ['GET', new RegExp('^/tresore$')],
   ['GET', new RegExp(`^/tresore/${UUID}/eintraege$`)],
   ['POST', new RegExp(`^/tresore/${UUID}/schluesselwechsel$`)],
+  // Anhänge (Etappe 4b): nur die Köpfe, für den Schlüsselwechsel
+  ['GET', new RegExp(`^/tresore/${UUID}/anhaenge$`)],
   ['GET', new RegExp('^/konto/ablage$')],
   ['PUT', new RegExp('^/konto/ablage$')],
   ['GET', new RegExp(`^/konten/${UUID}/schluessel$`)],

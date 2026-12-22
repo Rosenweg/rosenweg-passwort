@@ -1,7 +1,7 @@
 name: rosenweg_passwort
 description: "Rosenweg Passwort – Passwortmanager mit Tresoren, Zero-Knowledge, Anmeldung über authentik."
 publish_to: 'none'
-version: 0.6.1+11
+version: 0.7.0+12
 
 environment:
   sdk: ^3.14.3
@@ -32,6 +32,9 @@ dependencies:
   pdf: ^3.14.0
   flutter_secure_storage: ^11.2.0
   url_launcher: ^6.3.3
+  # Anhänge (Etappe 4b): Ordner, in den rosenweg_basis Dateien zum Öffnen legt, beim
+  # Sperren wegräumen. Kommt schon über rosenweg_basis mit (keine neue Abhängigkeit).
+  path_provider: ^2.1.6
   # Desktop (Etappe 3c): Schnellsuche per globalem Tastenkürzel, Fenster nach vorne holen,
   # Systemabfrage vor dem Geräteschlüssel (macOS: Touch ID/Passwort, Windows: Windows Hello).
   # local_auth nur mit den Desktop-Teilen, damit die Android-App unverändert bleibt.

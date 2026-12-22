@@ -7,6 +7,7 @@ import '../dienste/api.dart';
 import '../dienste/totp.dart';
 import '../dienste/tresor_dienst.dart';
 import '../werkzeuge.dart';
+import 'anhaenge_abschnitt.dart';
 import 'fassungen_dialog.dart';
 import 'generator_dialog.dart';
 import 'totp_anzeige.dart';
@@ -261,8 +262,12 @@ class _EintragSeiteState extends State<EintragSeite> {
               ),
             ),
             if (z != null) ...[
+              AnhaengeAbschnitt(dienst: widget.dienst, zustand: z, nurLesen: widget.nurLesen),
               const SizedBox(height: 20),
               Text('Geändert ${datumZeit(z.geaendert)} · Version ${z.version}', style: Theme.of(context).textTheme.bodySmall),
+            ] else if (!widget.nurLesen) ...[
+              const SizedBox(height: 16),
+              Text('Dateien anhängen kannst du nach dem ersten Speichern.', style: Theme.of(context).textTheme.bodySmall),
             ],
             if (_e.verlauf.isNotEmpty) ...[
               const SizedBox(height: 20),
