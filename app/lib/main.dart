@@ -21,6 +21,7 @@ import 'dienste/geraet_kanal.dart';
 import 'dienste/geteilt.dart';
 import 'dienste/passkey.dart';
 import 'dienste/passkey_anbieter.dart';
+import 'dienste/passkey_verzeichnis.dart';
 import 'dienste/push.dart';
 import 'dienste/signale.dart';
 import 'dienste/tresor_dienst.dart';
@@ -104,6 +105,8 @@ Future<void> main() async {
     await sperrEinstellungenLaden();
     if (kanal != null) AndroidPush.vorbereiten();
     final dienst = await _dienstBauen(kanal, desktop: desktop);
+    // Android 14+: lokales Passkey-Verzeichnis für den Passkey-Anbieter nachführen.
+    if (kanal != null && kanal.sdk >= 34) PasskeyVerzeichnisPflege(dienst: dienst, speicher: KanalVerzeichnisSpeicher(kanal)).anhaengen();
     // Computer: Updater aus rosenweg_basis (auf Stationen aus, dort aktualisiert os-stationen)
     final aktualisierung = desktop == null ? null : (RosenwegAktualisierung(passwortApp)..starten());
     runApp(PasswortApp(dienst: dienst, aktualisierung: aktualisierung));
@@ -146,7 +149,8 @@ Future<void> passkeyMain() async {
   try {
     final kanal = await GeraetKanal.laden();
     final dienst = await _dienstBauen(kanal, nurAutofill: true);
-    runApp(PasskeyApp(ablauf: PasskeyAblauf(dienst: dienst, bruecke: bruecke)));
+    final verzeichnis = kanal != null && kanal.sdk >= 34 ? PasskeyVerzeichnisPflege(dienst: dienst, speicher: KanalVerzeichnisSpeicher(kanal)) : null;
+    runApp(PasskeyApp(ablauf: PasskeyAblauf(dienst: dienst, bruecke: bruecke, verzeichnis: verzeichnis)));
   } catch (e) {
     runApp(PasskeyFehlerApp(fehler: e, schliessen: bruecke.schliessen));
   }

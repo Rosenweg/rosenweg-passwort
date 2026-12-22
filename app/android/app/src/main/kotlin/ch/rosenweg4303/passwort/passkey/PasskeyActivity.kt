@@ -182,6 +182,10 @@ class PasskeyActivity : FlutterFragmentActivity() {
                 anmeldeAnfrage = g
                 anmeldeOption = opt
                 m["erlaubt"] = g.erlaubt
+                // Im Auswahlblatt gewaehlt (lokales Verzeichnis): nur Vorauswahl, gesucht und
+                // geprueft wird trotzdem im Tresor (rpId, allowCredentials).
+                intent.getStringExtra(PasskeyAnbieter.EXTRA_CREDENTIAL_ID)?.let { B64.lesen(it) }?.takeIf { it.isNotEmpty() }
+                    ?.let { m["gewaehlt"] = B64.url(it) }
             }
             else -> return null
         }

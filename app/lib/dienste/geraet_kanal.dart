@@ -89,6 +89,11 @@ class GeraetKanal implements KanalFuerTelefon {
   /// Zur Systemeinstellung «Passwörter, Passkeys und Konten». false = gibt es nicht.
   Future<bool> passkeyEinrichten() async => await _kanal.invokeMethod<bool>('passkeyEinrichten') ?? false;
 
+  /// Lokales Passkey-Verzeichnis (lib/dienste/passkey_verzeichnis.dart): Android verschlüsselt
+  /// es mit einem Keystore-Schlüssel ohne Abfrage; unter Android 14 tut es nichts.
+  Future<void> passkeyVerzeichnisSchreiben(String json) => _kanal.invokeMethod<void>('passkeyVerzeichnisSchreiben', {'json': json});
+  Future<void> passkeyVerzeichnisLoeschen() => _kanal.invokeMethod<void>('passkeyVerzeichnisLoeschen');
+
   // ───── Geteiltes Rosenweg-Telefon (Etappe 3e): Keystore-Schlüssel der PIN-Hülle ─────
 
   /// Geteiltes Telefon: ist eine Bildschirmsperre gesetzt (= PIN der Person in Rosenweg Gerät)?

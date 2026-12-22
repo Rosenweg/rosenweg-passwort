@@ -93,7 +93,7 @@ Desktop-App (Linux, Windows, macOS; Flutter, dieselbe Krypto-Schicht)
 | Nachprüfung 12/2026: Zugänge mit Empfängerbindung (Format 2), Tresor-Dienst fest in der App (Prüfcode), lokaler Ablage-Stand gegen Rollback (App und Tresor-Dienst), Admin-Anker beim Dienst nie überschrieben, Schreiben am geteilten Telefon nur mit PIN-Sitzung, Verlauf 30 Tage plus jüngste je Schreiber, App-Link fest, Autofill erkennt per CSS versteckte Felder | fertig (App 0.7.1), **noch nicht ausgerollt** (Migration 009, `betrieb/AUSROLLEN.md` Abschnitt 18, `docs/sicherheit.md` «Nachprüfung 12/2026») |
 | Admin-Schlüssel beim Tresor-Dienst selbst prüfen: Dienst veröffentlicht die verankerten Admins signiert, die App eines Admins zeigt auf der Seite «Tresor-Dienst» grün/rot (kein Ablesen von Prüfcodes mehr); Prüfcodes überall eindeutig beschriftet (des Tresor-Dienstes vs. «Mein Prüfcode») | fertig (App 0.7.2), **noch nicht ausgerollt** (Migration 010, `betrieb/AUSROLLEN.md` Abschnitt 19) |
 | Dritte Prüfung 12/2026: Tresor-Dienst entfernt und wechselt nach eigener Liste (nicht der des Servers), merkt sich höchste Schlüsselversion je Tresor, kein Vertrauen beim ersten Mal; App wechselt nach dem Entfernen nie an den Entfernten; Anhang-Inhalt an den Kopf gebunden (Kopf v2) und Neu-Verschlüsseln vom Client entschieden; Verlauf beim Wechsel umgeschlüsselt, freiwilliger Wechsel nur für Verwalter; Admin-Liste gegen Rollback; Issuer/Client fest in der App | fertig (App 0.7.3), **noch nicht ausgerollt** (Migration 011, `betrieb/AUSROLLEN.md` Abschnitt 20, `docs/sicherheit.md` «Dritte Prüfung 12/2026») |
-| Passkeys für Webseiten und Apps: Rosenweg Passwort als Passkey-Anbieter ab Android 14 (Credential Manager), Passkeys Ende-zu-Ende verschlüsselt im Eintrag und auf allen Geräten, Herkunft per Browserliste mit Signatur bzw. Digital Asset Links; Web und Computer zeigen sie beim Eintrag | fertig (Etappe 4c, App 0.8.0), Server unverändert; Gerätetest in `betrieb/AUSROLLEN.md` Abschnitt 21 |
+| Passkeys für Webseiten und Apps: Rosenweg Passwort als Passkey-Anbieter ab Android 14 (Credential Manager), Passkeys Ende-zu-Ende verschlüsselt im Eintrag und auf allen Geräten, Herkunft per Browserliste mit Signatur bzw. Digital Asset Links; Web und Computer zeigen sie beim Eintrag | fertig (Etappe 4c, App 0.8.0; lokales Passkey-Verzeichnis und Hinweis bei Gruppentresoren App 0.8.2), Server unverändert; Gerätetest in `betrieb/AUSROLLEN.md` Abschnitt 21 |
 
 Noch nicht: Play Store.
 
@@ -192,14 +192,26 @@ verwechseln mit dem Passkey, der den eigenen Tresor im Browser entsperrt.
   Bildschirmsperre → passenden Eintrag wählen (gleiche Adresse, gleicher Benutzer zuerst) oder
   neuen Eintrag in einem Tresor. Erst wenn der Passkey gespeichert ist, geht die Antwort an die
   Seite.
-- **Anmelden:** «Mit Passkey anmelden» → *Passkey aus dem Tresor* → Bildschirmsperre → bei einem
-  passenden Passkey gleich angemeldet, bei mehreren Auswahl.
+- **Anmelden:** «Mit Passkey anmelden» → Android zeigt die passenden Passkeys aus Rosenweg
+  Passwort mit Kontonamen (lokales Verzeichnis, siehe unten) → wählen → Bildschirmsperre →
+  angemeldet. Ohne Verzeichnis (geteiltes Telefon, noch nie entsperrt) wie bisher *Passkey aus dem
+  Tresor* → Bildschirmsperre → bei einem passenden Passkey gleich angemeldet, bei mehreren Auswahl.
+- **Lokales Passkey-Verzeichnis** (App 0.8.2): Beim Entsperren und Synchronisieren schreibt die
+  App eine Liste ihrer Passkeys – nur Seite (rpId), Kennung und Kontoname, **keine Schlüssel** –
+  verschlüsselt mit einem Keystore-Schlüssel ohne Abfrage in den App-Speicher. Damit bietet
+  Android «Rosenweg Passwort» bei gesperrtem Tresor nur an, wenn ein Passkey zur Seite passt.
+  Nicht auf geteilten Telefonen; weg bei Abmelden, Konto zurücksetzen und wenn das Handy aus der
+  Geräteliste entfernt ist. Sperren lässt es stehen.
+- **Gruppentresore:** Passkeys dürfen in Gruppen- und verwaltete Tresore; beim Speichern dorthin
+  weist die Seite darauf hin, dass sich alle Mitglieder des Tresors damit anmelden können.
 - **Ansehen und entfernen** auf allen Plattformen beim Eintrag (Abschnitt «Passkeys», ohne
   Privatschlüssel); Entfernen gilt mit *Speichern*. Kein Export.
 - **Aufbau:** `PasskeyAnbieter` (Kotlin, `androidx.credentials`) und `PasskeyActivity` mit eigener
   Flutter-Instanz (Einstieg `passkeyMain`); WebAuthn (CBOR, authenticatorData, Signatur, Prüfung
   von Origin und rpId) rein in `app/android/autofill-logik` (Paket `passkey`, JUnit);
-  `lib/dienste/passkeys_eintrag.dart` und `lib/dienste/passkey_anbieter.dart` (Dart).
+  `lib/dienste/passkeys_eintrag.dart` und `lib/dienste/passkey_anbieter.dart` (Dart); Verzeichnis:
+  `PasskeyVerzeichnis.kt` (autofill-logik, JUnit), `VerzeichnisDatei.kt` (Keystore) und
+  `lib/dienste/passkey_verzeichnis.dart`.
 - Format: [`docs/krypto.md`](docs/krypto.md#passkeys-im-eintrag-etappe-4c); Bedrohungen:
   [`docs/sicherheit.md`](docs/sicherheit.md#passkeys-für-webseiten-und-apps-etappe-4c).
 
