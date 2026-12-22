@@ -96,6 +96,9 @@ Future<void> main() async {
   final dienst = k.kontoschluesselAus(folge(0x33, 32));
   final dienstOeff = k.oeffentlich(dienst, dienstId);
   final bestaetigung = k.schluesselBestaetigen(konto, kontoId, dienstOeff);
+  // Fünfte Prüfung: Bestätigung mit sub (Zweck kontoschluessel-bestaetigt2)
+  const kontoSub = 'ak-sub|0815 Ä';
+  final bestaetigungSub = k.kontoBestaetigen(konto, kontoId, dienstOeff, kontoSub);
 
   // Entsperren mit dem Rosenweg-Konto: innere Schicht der Konto-Hülle
   final serverHaelfte = folge(0x44, 32);
@@ -207,6 +210,11 @@ Future<void> main() async {
       'adminKonto': kontoId,
       'signText': hex(verbinden([Krypto.zusatzdaten('dienstschluessel', [dienstId, kontoId]), dienst.boxPublic, dienst.signPublic])),
       'bestaetigung': hex(bestaetigung),
+      'kontoSub': {
+        'sub': kontoSub,
+        'signText': hex(verbinden([Krypto.zusatzdaten(Krypto.zweckKontoSub, [dienstId, kontoId, kontoSub]), dienst.boxPublic, dienst.signPublic])),
+        'bestaetigung': hex(bestaetigungSub),
+      },
     },
     'kontoHuelle': {
       'geraetId': geraetId,

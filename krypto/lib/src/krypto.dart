@@ -650,6 +650,39 @@ class Krypto {
     );
   }
 
+  // Seit der fünften Prüfung (12/2026) bindet die Bestätigung des Schlüssels einer
+  // Person auch den authentik-sub: Zweck 'kontoschluessel-bestaetigt2',
+  // Text 'rwpw1|kontoschluessel-bestaetigt2|<Konto>|<Admin-Konto>|<sub>' ‖ box ‖ sign.
+  // Der Tresor-Dienst ordnet ein neues Konto damit nicht mehr dem sub zu, den der
+  // Server gerade meldet, sondern dem, den der Admin bestätigt hat. Neue
+  // Bestätigungen von Personen nur noch in diesem Format; alte bleiben prüfbar.
+
+  static const zweckKontoSub = 'kontoschluessel-bestaetigt2';
+
+  Uint8List _kontoBestaetigungText(String konto, String adminKonto, String sub, Uint8List box, Uint8List sign) {
+    if (sub.isEmpty) throw KryptoFehler('Bestätigung ohne sub');
+    return signText(zweckKontoSub, [konto, adminKonto, sub], [box, sign]);
+  }
+
+  /// Ein Admin bestätigt die Schlüssel einer Person zusammen mit ihrem authentik-sub.
+  Uint8List kontoBestaetigen(Kontoschluessel admin, String adminKonto, OeffentlicheSchluessel o, String sub) {
+    oeffentlichePruefen(o);
+    return sodium.crypto.sign.detached(
+      message: _kontoBestaetigungText(o.kontoId, adminKonto, sub, o.box, o.sign),
+      secretKey: admin.sign.secretKey,
+    );
+  }
+
+  /// Stimmt die sub-gebundene Bestätigung dieser Schlüssel durch dieses Admin-Konto?
+  bool kontoBestaetigungPruefen(OeffentlicheSchluessel admin, OeffentlicheSchluessel o, String sub, Uint8List signatur) {
+    if (signatur.length != 64 || admin.sign.length != 32 || sub.isEmpty) return false;
+    return sodium.crypto.sign.verifyDetached(
+      message: _kontoBestaetigungText(o.kontoId, admin.kontoId, sub, o.box, o.sign),
+      signature: signatur,
+      publicKey: admin.sign,
+    );
+  }
+
   // ───────────────────────── Einträge ─────────────────────────
   //
   // Alle Felder eines Eintrags als ein JSON-Paket, auf 256 Bytes aufgefüllt

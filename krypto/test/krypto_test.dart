@@ -189,6 +189,28 @@ void main() {
       expect(k.bestaetigungPruefen(adminOeff, o, sig), isTrue);
     });
 
+    test('Bestätigung einer Person mit sub (Testvektor, fünfte Prüfung)', () {
+      final kv = v['konto'], d = v['dienst'], ks = v['dienst']['kontoSub'];
+      final admin = k.kontoschluesselAus(ausHex(kv['geheimnis']));
+      final adminOeff = k.oeffentlich(admin, kv['kontoId']);
+      final o = k.oeffentlich(k.kontoschluesselAus(ausHex(d['geheimnis'])), d['kontoId']);
+      final sub = ks['sub'] as String;
+      expect(hex(Krypto.signText(Krypto.zweckKontoSub, [o.kontoId, kv['kontoId'], sub], [o.box, o.sign])), ks['signText']);
+      final sig = k.kontoBestaetigen(admin, kv['kontoId'], o, sub);
+      expect(hex(sig), ks['bestaetigung']);
+      expect(k.kontoBestaetigungPruefen(adminOeff, o, sub, sig), isTrue);
+      // anderer sub, anderes Admin-Konto, leerer sub: nein
+      expect(k.kontoBestaetigungPruefen(adminOeff, o, '${sub}x', sig), isFalse);
+      expect(k.kontoBestaetigungPruefen(k.oeffentlich(admin, d['kontoId']), o, sub, sig), isFalse);
+      expect(k.kontoBestaetigungPruefen(adminOeff, o, '', sig), isFalse);
+      expect(() => k.kontoBestaetigen(admin, kv['kontoId'], o, ''), throwsA(isA<KryptoFehler>()));
+      // alter Zweck gilt nicht als neuer und umgekehrt
+      expect(k.bestaetigungPruefen(adminOeff, o, sig, zweck: Krypto.zweckKonto), isFalse);
+      final alt = k.schluesselBestaetigen(admin, kv['kontoId'], o, zweck: Krypto.zweckKonto);
+      expect(k.kontoBestaetigungPruefen(adminOeff, o, sub, alt), isFalse);
+      expect(k.bestaetigungPruefen(adminOeff, o, alt, zweck: Krypto.zweckKonto), isTrue);
+    });
+
     test('Bestätigung gilt nur für diesen Dienst, diesen Admin und diese Schlüssel', () {
       final admin = k.neueKontoschluessel();
       final adminId = k.neueId();
