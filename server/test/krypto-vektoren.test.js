@@ -197,4 +197,12 @@ test('lib/krypto.js: Zugang, Name, Umschlüsseln, Ablage, Dienst-Bestätigung', 
   assert.ok(KR.bestaetigungPruefen(o, dOeff, h(d.bestaetigung)));
   assert.ok(!KR.bestaetigungPruefen(o, dOeff, h(d.bestaetigung), KR.ZWECK_KONTO));
   assert.ok(!KR.bestaetigungPruefen({ ...o, kontoId: d.kontoId }, dOeff, h(d.bestaetigung)));
+  // Fünfte Prüfung: Bestätigung mit sub
+  const ks = d.kontoSub;
+  assert.equal(hex(KR.kontoBestaetigungText(d.kontoId, v.konto.kontoId, ks.sub, dOeff.box, dOeff.sign)), ks.signText);
+  assert.equal(hex(KR.kontoBestaetigen(k, v.konto.kontoId, dOeff, ks.sub)), ks.bestaetigung);
+  assert.ok(KR.kontoBestaetigungPruefen(o, dOeff, ks.sub, h(ks.bestaetigung)));
+  assert.ok(!KR.kontoBestaetigungPruefen(o, dOeff, `${ks.sub}x`, h(ks.bestaetigung)), 'anderer sub');
+  assert.ok(!KR.kontoBestaetigungPruefen(o, dOeff, '', h(ks.bestaetigung)), 'ohne sub');
+  assert.ok(!KR.bestaetigungPruefen(o, dOeff, h(ks.bestaetigung), KR.ZWECK_KONTO), 'neue Form gilt nicht als alte');
 });

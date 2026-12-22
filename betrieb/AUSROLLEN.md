@@ -319,7 +319,41 @@ lösen*).
 ```bash
 docker compose ps                         # healthy
 docker compose logs --tail 20 tresor-dienst
+docker compose run --rm tresor-dienst node tresor-dienst.js gruppen   # gemerkte Tresore, Gruppen, Konten
 ```
+
+### ALARM-Meldungen und Healthcheck
+
+Seit 0.8.4 (fünfte Prüfung) ist **jeder** Zustand, in dem der Dienst nicht arbeiten kann oder
+eine Angabe des Servers nicht glaubt, ein `ALARM` im Log, und der Healthcheck wird rot (der Dienst
+schreibt seine «lebt»-Datei nicht). Nach jedem Lauf mit ALARM steht eine Sammelzeile
+«n ALARM-Zustände in diesem Lauf: …» mit den Kürzeln unten. Suchen:
+`docker compose logs tresor-dienst | grep ALARM`.
+
+| Kürzel / Log | Bedeutung | Vorgehen |
+|---|---|---|
+| Status `ablage_alarm` – «der Server liefert eine leere/ältere/veränderte Ablage» | Server oder DB-Rücksicherung spielt eine andere Ablage ein | Klären (Rücksicherung? Angriff?). Nur wenn erklärt: `ablage-annehmen`, danach `gruppen` und `admins` prüfen (Abschnitt 18) |
+| Status `authentik_zweifel` – «n von m gemerkten Personen fehlen in authentik» | authentik liefert die gemerkten Personen grossteils nicht | authentik-Token, sub-Modus prüfen. Sind die Personen **wirklich** weg (Massenaustritt): `zweifel-bestaetigen` |
+| `dienst_wartet` / `dienst_widerrufen` – «der Server meldet den Dienst als nicht bestätigt/widerrufen» | Der Dienst hat Tresore, darf laut Server aber nichts tun; Austritte bleiben liegen | In der App (Admin, Seite Tresor-Dienst) nachsehen. Bewusst widerrufen: Dienst ersetzen (Abschnitt 9, «Schlüssel verloren»). Sonst: Server/DB prüfen (`bestaetigung` des Dienstkontos) |
+| `gruppe_abweichend` – «der Server meldet Tresor … mit AD-Gruppe …, gemerkt ist …» | Server meldet eine andere AD-Gruppe als die gemerkte | DB `tresor.ad_gruppe` prüfen und zurückstellen. Wurde die Gruppe in authentik **bewusst** umbenannt: `gruppe-bestaetigen <tresor-id>` mit dem neuen Namen |
+| `gruppe_unklar` – «AD-Gruppe von Tresor … nicht eindeutig» | Beim Übergang (Ablage ohne Gruppe) passt der verschlüsselte Name nicht zur Gruppe beim Server oder ist unlesbar | Mit den Mitgliedern abklären, welche Gruppe es ist: `gruppe-bestaetigen <tresor-id>` |
+| `gruppe_fehlt` – «die gemerkte AD-Gruppe … gibt es in authentik nicht» | Gruppe in authentik gelöscht/umbenannt, oder authentik liefert falsch | authentik prüfen. Umbenannt: `gruppe-bestaetigen <tresor-id>` |
+| `ohne_zugang` – «kein gültiger Zugang zu …» (mit «offene Austritte: …») | Der Server liefert dem Dienst seinen Zugang nicht (oder einen ungültigen) | DB `mitglied` des Dienstkontos in diesem Tresor prüfen. Offene Austritte: Tresor gilt als kompromittiert, bis gewechselt ist |
+| `tresor_fehlt` – «meldet den gemerkten Tresor … nicht mehr» | Tresor fehlt in `/dienst/stand` | DB `tresor` prüfen (verwaltete Tresore löscht niemand) |
+| `nicht_eingerichtet` | Server meldet einen gemerkten Tresor als neu | DB prüfen (`tresor.name_umschlag` leer?) |
+| `fremder_schluessel` – «Zugang zu … mit einem anderen Schlüssel … als gemerkt» | Jemand hat dem Dienst einen eigenen Schlüssel für einen bekannten Tresor ausgestellt | Versuch, Einträge verwerfen zu lassen oder einen Schlüssel unterzuschieben. Konto (`vonKonto`) und Server prüfen, Zugang in der DB entfernen |
+| `fremder_zugang` – «Zugang … von …, das in diesem Tresor nicht (mehr) gemerkt …» | Fremder Zugang von einem Konto ohne Berechtigung | wie oben |
+| `rollback` – «Zugang … mit älterer Version / anderem Schlüssel» | Server spielt einen alten Zugang ein | DB/Rücksicherung prüfen |
+| `wechsel_abgebrochen` – «n von m Stücken … nicht lesbar – Wechsel abgebrochen, nichts verworfen» | Zu viel Unlesbares (Plausibilitätsgrenze) | Deutet auf einen untergeschobenen Schlüssel oder eine kaputte DB. Nicht «wegklicken»: Einträge im Tresor prüfen (wer hat sie angelegt?) |
+| `wechsel_offen` – «Schlüsselwechsel nach Austritt offen – keine neuen Zugänge» | Austritt, aber der Wechsel ging nicht | Vorherige Zeile (Grund) lesen; der nächste Lauf versucht es wieder |
+| `wechsel_version` – «Schlüsselwechsel … nicht möglich: der Server meldet Version …» | Server meldet eine andere Schlüsselversion als gemerkt | DB `tresor.schluessel_version` prüfen |
+| `ablage_nicht_gespeichert` – «gewechselt …, aber die Ablage ist nicht gespeichert» | Wechsel gelungen, Speichern nicht; in diesem Lauf keine Freigaben | Server-Log (PUT `/konto/ablage`). Geht der nächste Lauf durch, ist es erledigt |
+| `schluessel_ungemerkt` | Freigabe mit einem anderen als dem gemerkten Schlüssel verhindert | Sollte nicht vorkommen – melden |
+| `umgehaengt` – «der Server führt Konto … unter sub …, gemerkt ist …» | Server ordnet ein Konto einer anderen Person zu | DB `konto.authentik_sub` gegen authentik prüfen; das Konto bekommt nichts mehr |
+| `austritt_verschwiegen`, `aktiv_ohne_gruppe` | Server verschweigt einen Austritt bzw. führt Ausgetretene als aktiv | Der Dienst wechselt trotzdem; DB prüfen |
+| `pin_ohne_sub` – «ordnet das bestätigte Konto … der Person … zu, für die schon Konto … gemerkt ist» | Neues Konto für eine Person mit Pin, Bestätigung bindet den sub nicht | Mit der Person klären; ein Admin bestätigt mit App 0.8.4 neu |
+| `fehler` – «Tresor «…»: …» | unerwarteter Fehler in einem Tresor | Meldung lesen, melden |
+| «Kein Admin-Schlüssel verankert» (Status ohne Anker) | noch kein `admin-verankern` | Abschnitt 9, «Bestätigen» |
 
 ## 10. Entsperren mit dem Rosenweg-Konto
 
@@ -828,6 +862,11 @@ Was mit **älteren Apps** passiert, solange der Server neu ist:
   Zugänge mehr und der Healthcheck wird rot. Dann: klären, warum (Datenbank aus einer Sicherung
   zurückgeholt? Angriff?). Nur wenn erklärt:
   `docker compose run --rm tresor-dienst node tresor-dienst.js ablage-annehmen`, danach neu starten.
+  **Danach prüfen** (seit 0.8.4): `… tresor-dienst.js gruppen` – stimmen Gruppen, Versionen und
+  Anzahl Konten je Tresor? Bei einer leeren angenommenen Ablage übernimmt der Dienst die Gruppen
+  einmal aus den verschlüsselten Tresornamen (Log «aus dem verschlüsselten Tresornamen
+  übernommen») und lernt Personen neu (jede braucht wieder die Bestätigung eines Admins). Ebenso
+  `… tresor-dienst.js admins` und das grüne Häkchen in den Admin-Apps.
 - Admin-Schlüssel werden verankert und nie mehr überschrieben (N4). Gleich nach dem Ausrollen
   prüfen (ab Server/Dienst/App 0.7.2, Abschnitt 19): **Jeder Admin öffnet in der App die Seite
   «Tresor-Dienst» und achtet auf das grüne Häkchen** unter «Dein Admin-Schlüssel» («Dein
@@ -1054,6 +1093,52 @@ App 0.8.3 bald danach.** Voraussetzung: Abschnitte 20 und 21 sind ausgerollt.
 **Zurückrollen:** Server und Dienst auf das vorige Image (keine Migration, Ablage unverändert).
 Ein alter Dienst kennt `verwerfen` nicht (P4-4 wieder offen) und entscheidet wieder mit der
 Server-Zuordnung (P4-1 bis P4-3 wieder offen). App 0.8.2 läuft mit dem neuen Server.
+
+## 23. Fünfte Prüfung 12/2026 (App 0.8.4, keine Migration)
+
+Fixes der fünften Prüfung (`docs/sicherheit.md`, «Fünfte Prüfung 12/2026»). **Keine Migration.**
+Neue Krypto-Form der Bestätigung (`kontoschluessel-bestaetigt2`, mit sub). Reihenfolge:
+**Server und Tresor-Dienst zusammen (gleiches Image) → App 0.8.4 gleich danach.** Voraussetzung:
+Abschnitt 22 ist ausgerollt.
+
+1. **Server** wie unter «Update» ausrollen. Neu: `GET /bestaetigungen` liefert `sub`;
+   `POST /bestaetigungen/:konto` nimmt für Personen nur noch die Form mit sub an. Eine ältere App
+   bekommt beim Bestätigen einer Person `409 app_zu_alt` («Bestätigen ging nicht») – bis die
+   Admins 0.8.4 haben, warten neue Mitglieder. Die Bestätigung des Dienstes ist unverändert.
+2. **Tresor-Dienst** (CT 153) gleich danach mit demselben Image neu starten. **Einmalige Übernahme
+   der Gruppen:** Beim ersten Lauf merkt sich der Dienst je verwaltetem Tresor die AD-Gruppe aus
+   dem verschlüsselten Tresornamen. Für **jeden** verwalteten Tresor muss diese Zeile kommen:
+
+   ```
+   Tresor-Dienst: AD-Gruppe «<Gruppe>» für Tresor <id> aus dem verschlüsselten Tresornamen übernommen (gemerkt)
+   ```
+
+   Prüfen: `docker compose logs tresor-dienst | grep 'Tresornamen übernommen'` (Anzahl = Anzahl
+   verwalteter Tresore), dann
+   `docker compose run --rm tresor-dienst node tresor-dienst.js gruppen` – jede Zeile mit
+   «gemerkt «…»» und ohne «←». Kommt stattdessen «ALARM – AD-Gruppe von Tresor … nicht eindeutig»:
+   mit den Mitgliedern klären und
+   `docker compose run --rm -it tresor-dienst node tresor-dienst.js gruppe-bestaetigen <tresor-id>`.
+3. **Healthcheck** ist jetzt bei jedem ALARM rot (Liste: Abschnitt 9, «ALARM-Meldungen»). Nach dem
+   Start `docker compose ps` (healthy) und `docker compose logs tresor-dienst | grep ALARM`.
+   Wartet der Dienst laut Server auf Bestätigung, obwohl er Tresore hat, ist das jetzt ein ALARM
+   (vorher eine Warnzeile).
+4. **Offene Bestätigungen in der alten Form:** Hat ein Admin vor dem Update eine Person bestätigt,
+   die der Dienst noch nicht freigegeben hat, fragt der Dienst neu an (Grund wie vorher); ein Admin
+   bestätigt mit App 0.8.4 nochmals. Die App zeigt im Dialog klein die «authentik-Kennung» (sub),
+   die mitsigniert wird.
+5. **App 0.8.4** verteilen (Android, Computer; Web kommt mit dem Server-Image). Neu: Beim
+   Schlüsselwechsel bricht sie ab, wenn zu viel unlesbar ist (mehr als 3 Stücke und mehr als 10 %,
+   oder eine ganze Sorte ab 2 Stücken) – Meldung «… nichts verworfen … untergeschobenen Schlüssel»
+   → melden. Mit einem alten Server zeigt sie beim Bestätigen einer Person «Der Server ist zu alt».
+6. **Massenaustritt:** Fehlt wirklich mehr als die Hälfte der gemerkten Personen in authentik
+   (Status `authentik_zweifel`), nach dem Nachsehen in authentik:
+   `docker compose run --rm -it tresor-dienst node tresor-dienst.js zweifel-bestaetigen`.
+
+**Zurückrollen:** Server und Dienst auf das vorige Image. Der alte Dienst ignoriert die gemerkten
+Gruppen (A wieder offen) und verliert sie beim nächsten Speichern; ein späteres Update übernimmt sie
+erneut aus den Namen. Der alte Server nimmt nur die alte Bestätigungsform an: Admins mit App 0.8.4
+können dann keine Personen bestätigen («Bestätigen ging nicht»), bis wieder aktualisiert ist.
 
 ## Update / Zurückrollen
 

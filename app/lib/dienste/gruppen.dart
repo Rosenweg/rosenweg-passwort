@@ -433,6 +433,32 @@ class Schluesselwechsel {
 /// Platzhalter für einen unlesbaren Eintrag, der beim Schlüsselwechsel verworfen wird.
 const unlesbarVerworfenTitel = '(unlesbar, beim Schlüsselwechsel verworfen)';
 
+/// Zu viel Unlesbares beim Schlüsselwechsel (fünfte Prüfung, D): Der Wechsel bricht ab,
+/// nichts wird verworfen, nichts geht zum Server. So viel Unlesbares deutet auf einen
+/// untergeschobenen Tresorschlüssel hin (ein Mitglied stellt mit dem Server einen eigenen
+/// Schlüssel aus) – dann wäre «verwerfen» das Löschen aller echten Daten.
+class ZuVielUnlesbar extends KryptoFehler {
+  ZuVielUnlesbar(this.unlesbar, this.gesamt)
+      : super('$unlesbar von $gesamt Stücken sind mit dem bisherigen Schlüssel nicht lesbar – Wechsel abgebrochen, '
+            'nichts verworfen. Das deutet auf einen untergeschobenen Schlüssel hin; bitte Admin informieren.');
+  final int unlesbar;
+  final int gesamt;
+}
+
+/// Plausibilitätsgrenze für «verwerfen» (gleiche Regel wie der Tresor-Dienst,
+/// server/lib/tresordienst.js zuVielUnlesbar): zu viel ist es, wenn insgesamt mehr als
+/// max(3, 10 % aller Stücke) unlesbar sind oder eine Sorte mit mindestens zwei Stücken
+/// ganz unlesbar ist. [jeSorte]: Sorte → (unlesbar, gesamt). Ein einzelnes unlesbares
+/// Stück (P4-4: von einem Insider angelegt) bleibt erlaubt.
+bool zuVielUnlesbar({required int unlesbar, required int gesamt, required Map<String, (int, int)> jeSorte}) {
+  if (unlesbar == 0) return false;
+  if (unlesbar > 3 && unlesbar * 10 > gesamt) return true;
+  for (final (u, n) in jeSorte.values) {
+    if (n >= 2 && u == n) return true;
+  }
+  return false;
+}
+
 /// Neuen Tresorschlüssel erzeugen, alle Einträge umschlüsseln und für jedes
 /// aktive Mitglied einen Zugang ausstellen. Wirft KryptoFehler, wenn ein
 /// Mitgliedsschlüssel nicht stimmt – dann geht nichts zum Server.
@@ -519,6 +545,15 @@ Schluesselwechsel schluesselwechselVorbereiten({
       } else {
         fassungen.add({'eintragId': f.eintragId, 'version': f.version, 'umschlag': b64(u)});
       }
+    }
+    final jeSorte = {
+      'eintraege': (verwerfenEintraege.length, eintraege.length),
+      'verlauf': (verwerfenVerlauf.length, verlauf.length),
+      'anhaenge': (verwerfenAnhaenge.length, anhaenge?.length ?? 0),
+    };
+    final gesamt = eintraege.length + verlauf.length + (anhaenge?.length ?? 0);
+    if (zuVielUnlesbar(unlesbar: verworfen.length, gesamt: gesamt, jeSorte: jeSorte)) {
+      throw ZuVielUnlesbar(verworfen.length, gesamt);
     }
     return Schluesselwechsel(
       neu,
@@ -653,6 +688,7 @@ class Bestaetigung {
     this.selbst = false,
     this.ersetzt,
     this.gruppen = const [],
+    this.sub,
   });
 
   factory Bestaetigung.ausJson(Map<String, dynamic> j) {
@@ -671,6 +707,7 @@ class Bestaetigung {
       selbst: j['selbst'] == true,
       ersetzt: j['ersetzt'] as String?,
       gruppen: (j['gruppen'] as List? ?? const []).cast<String>(),
+      sub: j['sub'] as String?,
       schluessel: OeffentlicheSchluessel(
         kontoId: id,
         box: ausB64(s['boxPublic'] as String),
@@ -697,9 +734,14 @@ class Bestaetigung {
   final List<String> gruppen;
   final OeffentlicheSchluessel schluessel;
 
+  /// authentik-sub des Kontos, wie der Server ihn meldet (fünfte Prüfung): Die App
+  /// signiert ihn bei Personen mit (Zweck kontoschluessel-bestaetigt2), damit der
+  /// Tresor-Dienst das Konto genau dieser Person zuordnet. Ältere Server liefern ihn nicht.
+  final String? sub;
+
   bool get dienst => zweck == 'dienst';
   bool get offen => bestaetigt == null && widerrufen == null;
-  String get kryptoZweck => dienst ? Krypto.zweckDienst : Krypto.zweckKonto;
+  String get kryptoZweck => dienst ? Krypto.zweckDienst : Krypto.zweckKontoSub;
 }
 
 /// nonce der frischen Anmeldung (wie server/lib/dienst.js bestaetigungNonce).

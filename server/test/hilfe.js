@@ -130,4 +130,15 @@ async function umgebung({ authentik = null, env = {} } = {}) {
 
 const uuid = () => crypto.randomUUID();
 
-module.exports = { umgebung, uuid, ISSUER, DIENST_TOKEN, ANLAGE_GEHEIMNIS };
+/**
+ * Text, den ein Admin für eine Bestätigung signiert: Personen seit der fünften Prüfung mit sub
+ * (kontoschluessel-bestaetigt2, sub aus der Datenbank), der Dienst wie bisher.
+ */
+async function bestaetigungText(pool, zweck, kontoId, adminId, box, sign) {
+  const KR = require('../lib/krypto');
+  if (zweck !== KR.ZWECK_KONTO) return KR.signText(zweck, [kontoId, adminId], box, sign);
+  const { rows: [k] } = await pool.query('SELECT authentik_sub FROM konto WHERE id = $1', [kontoId]);
+  return KR.kontoBestaetigungText(kontoId, adminId, k.authentik_sub, box, sign);
+}
+
+module.exports = { umgebung, uuid, ISSUER, DIENST_TOKEN, ANLAGE_GEHEIMNIS, bestaetigungText };

@@ -250,12 +250,15 @@ Freigabe steht im Tresorprotokoll (`automatisch_freigegeben`, für alle Mitglied
 - **Neuer Dienstschlüssel** (`einrichten --ersetzen`): braucht eine neue App-Version (N2).
   Der neue Dienst kennt die früheren Admins nicht als verankert; Mitglieder, die ein anderer Admin
   bestätigt hatte, muss der Admin des neuen Dienstes nochmals bestätigen.
-- **Zuordnung Konto ↔ Person:** Die Bestätigung bindet Konto-ID und Schlüssel, nicht den
-  authentik-`sub`. Der Dienst lässt ein Konto, das er einer Person zugeordnet hat, nie für eine
-  andere gelten; führt der Server es später unter einem anderen sub, gilt es als ausgetreten
-  (vierte Prüfung, ALARM). Ein Server, der ein bestätigtes Konto *vor* der ersten Freigabe einer
-  anderen Person zuordnet, bliebe aber unbemerkt. Der Admin sieht beim Bestätigen den Namen, den der
-  Server meldet – darum den Fingerabdruck immer mit der Person selbst vergleichen.
+- **Zuordnung Konto ↔ Person:** Seit der fünften Prüfung (App 0.8.4) bindet die Bestätigung
+  Konto-ID, Schlüssel **und** den authentik-`sub` (`kontoschluessel-bestaetigt2`). Der Dienst
+  lässt ein Konto, das er einer Person zugeordnet hat, nie für eine andere gelten; führt der Server
+  es später unter einem anderen sub, gilt es als ausgetreten (vierte Prüfung, ALARM). Ordnet der
+  Server ein bestätigtes Konto *vor* der ersten Freigabe einer anderen Person zu, passt die
+  Signatur nicht mehr – keine Freigabe (bei einer Person mit Pin: ALARM). **Grenze:** Den sub, den
+  der Admin signiert, zeigt ihm der Server (die App zeigt ihn klein als «authentik-Kennung» an);
+  ein Server, der schon beim Bestätigen lügt, braucht einen Admin, der nicht hinsieht. Darum den
+  Fingerabdruck immer mit der Person selbst vergleichen.
 - **Der Dienst kann lesen** (siehe oben) – das ist der Preis für «ohne Prüfcode».
 
 ## Geteilte Telefone (Etappe 3e)
@@ -481,6 +484,41 @@ jetzt scheitern sie.
 (`tresore[<id>].konten`); eine Ablage von vor 0.7.3 (`konten` fehlt) übernimmt der Dienst jetzt
 aus der eigenen Freigabeliste, soweit die Person laut authentik in der Gruppe ist – nicht mehr aus
 der Mitgliederliste des Servers.
+
+## Fünfte Prüfung 12/2026 (App 0.8.4, Server ohne Migration)
+
+Eine fünfte Prüfung von `main` (79188fb) hat gezeigt, dass die Invariante der vierten Prüfung an
+vier Stellen nicht galt: Der Dienst nahm die **AD-Gruppe** eines Tresors vom Server, glaubte nach
+einem gescheiterten Speichern noch dem alten Schlüssel, nahm bei bekannten Tresoren fremde
+Schlüssel an, und mehrere Zustände, in denen er nichts tun konnte, blieben **still**. Die
+Invariante (oben in `server/lib/tresordienst.js`) ist ergänzt:
+
+> Die AD-Gruppe gehört zur Ablage des Dienstes (`tresore[<id>].gruppe`), wie Version,
+> Fingerabdruck und Konten. Freigaben nur mit genau dem gemerkten Schlüssel. Bekannte Tresore
+> wechselt nur der Dienst selbst. Was ihn am Arbeiten hindert, ist ein ALARM mit rotem
+> Healthcheck – nie still.
+
+Die PoCs sind als Regressionstests im Repo (`server/test/pruefung5.test.js` A–F plus Übergang,
+Erstzuordnung, `zweifel-bestaetigen`; `app/test/pruefung5_test.dart` für die Grenze in der App);
+vor den Fixes gelangen sie, jetzt scheitern sie.
+
+| Fund | Schwere | Was ging | Stand | Was bleibt |
+|---|---|---|---|---|
+| A | hoch | `adGruppe` kam vom Server und bestimmte, wer in die Gruppe gehört, wer ausgetreten ist, von wem ein fremder Zugang zählt und welche Personen beim Übergang übernommen werden. Ein Server, der den Tresor «r1» als «alle» meldete, gab allen aus «alle» mit gemerktem Schlüssel den echten Schlüssel von «r1»; mit einer Gruppe, in der eine Ausgetretene noch ist, gab es keinen Wechsel und kein Log | **behoben**: Die Gruppe ist je Tresor gemerkt (beim Einrichten; bestehende Tresore einmalig aus dem verschlüsselten Tresornamen, den nur Schlüsselhalter schreiben können). Meldet der Server eine andere: ALARM, nichts tun. Nicht eindeutig (Name unlesbar oder anders als beim Server): ALARM, bis am Dienst `gruppe-bestaetigen` lief. Gemerkte Gruppe fehlt in authentik: ALARM statt «übersprungen» | Den Namen eines Tresors, den der Dienst noch ohne Gruppe kennt, könnte ein Mitglied mit Schlüssel zusammen mit dem Server einmalig auf eine andere Gruppe setzen (nur bis zum ersten Lauf nach dem Update). Danach: Gruppe umbenennen in authentik = ALARM, nicht automatisch nachgeführt |
+| C | mittel/hoch | Scheiterte nach gelungenem Wechsel das Speichern der Ablage, hielt der Dienst den alten Schlüssel für aktuell und gab neuen Mitgliedern im selben Lauf den Schlüssel, den die Ausgetretene kannte. Im Log stand «Schlüsselwechsel gescheitert» | **behoben**: Nach dem gelungenen Wechsel gilt sofort der neue Schlüssel; scheitert das Speichern, in diesem Tresor in diesem Lauf keine Freigaben, ALARM (der Lauf speichert am Ende nochmals). Allgemein gibt der Dienst nur frei, wenn Version und Fingerabdruck dem gemerkten Schlüssel entsprechen. Log-Text korrekt | – |
+| D | mittel | Ein Mitglied in der Gruppe stellte (mit dem Server) dem Dienst einen eigenen Schlüssel höherer Version aus. Der Dienst nahm ihn als fremden Zugang an, hielt alles Echte für «unlesbar» und verwarf beim Wechsel sämtliche Einträge, Fassungen und Anhänge | **behoben**: Fremde Zugänge nur noch für Tresore, die der Dienst nicht kennt (nach einem neuen Dienstschlüssel); bei bekannten ALARM, abgelehnt. Mit einem fremden Schlüssel verwirft er nie etwas. Plausibilitätsgrenze in Dienst **und App**: mehr als 3 Stücke und mehr als 10 % unlesbar, oder eine Sorte mit mindestens 2 Stücken ganz unlesbar → Wechsel abgebrochen, nichts verworfen, ALARM bzw. Meldung | Ein einzelnes unlesbares Stück (P4-4) wird weiter verworfen; wer Schreibrecht hat, kann so weiter einzelne Stücke loswerden (steht im Protokoll) |
+| E | mittel (DoS still) | Meldete der Server den Dienst als «nicht bestätigt» oder «widerrufen», tat der Dienst nichts – mit einer Warnzeile, Healthcheck grün. Austritte blieben liegen | **behoben**: Hat der Dienst schon Tresore, ist das ein ALARM je Lauf, Healthcheck rot | Ein Admin, der den Dienst wirklich widerruft, sieht den roten Healthcheck – gewollt |
+| F | mittel (DoS still) | Enthielt der Server dem Dienst seinen Zugang vor (oder den Tresor ganz), stand der Tresor nur in `ohneZugang`, ohne Log; Austritte wurden nicht einmal geprüft | **behoben**: Jeder gemerkte Tresor ohne Zugang oder ohne Eintrag beim Server ist ein ALARM mit den offenen Austritten, Healthcheck rot | Ohne Schlüssel kann der Dienst nicht wechseln; die Austritte stehen im Log |
+| Erstzuordnung | mittel | Die Bestätigung band Konto-ID und Schlüssel, nicht den sub; der Server konnte ein bestätigtes Konto vor der ersten Freigabe einer anderen Person zuordnen | **behoben**: neue Form `kontoschluessel-bestaetigt2` mit sub (Krypto, `docs/krypto.md`). Der Server nimmt für Personen nur noch diese an (alte App: `app_zu_alt`); der Dienst die alte nur noch für Konten, die er selbst schon diesem sub zugeordnet hat. Ein neues Konto für eine Person mit Pin ohne sub-gebundene Bestätigung: ALARM, Pin bleibt | siehe Restrisiken («Zuordnung Konto ↔ Person») |
+| Zweifel | – | Fehlte wirklich mehr als die Hälfte der gemerkten Personen in authentik (Massenaustritt), stand der Dienst dauerhaft still | **neu**: `tresor-dienst.js zweifel-bestaetigen` zeigt die fehlenden Personen; nach Bestätigung gelten sie als ausgetreten (Wechsel im nächsten Lauf). Wer wieder in authentik auftaucht, verliert die Markierung | Wer blind bestätigt, obwohl nur authentik falsch liefert, löst Wechsel aus (die Personen bekommen nach Rückkehr und Bestätigung wieder Zugang) |
+| Niedrig | – | (a) Meldete der Server beim Wechsel eine andere Version, brach der Dienst still ab, auch nach einem Austritt. (b) Nach `ablage-annehmen` war nicht beschrieben, was zu prüfen ist | **behoben**: (a) immer im Log, nach einem Austritt als ALARM. (b) AUSROLLEN «Ablage-Alarm»: danach `gruppen` und `admins` prüfen | – |
+
+**Ablage:** neue Felder `tresore[<id>].gruppe` und `ausgetreten` (sub → Zeit). Ein älterer Dienst
+ignoriert sie (und verliert sie beim nächsten Speichern; der neue übernimmt die Gruppen dann
+nochmals aus den Namen). Keine Migration beim Server.
+
+**Healthcheck:** rot bei jedem ALARM-Zustand eines Laufs (Liste mit Bedeutung und Vorgehen:
+`betrieb/AUSROLLEN.md`, Abschnitt 9, «ALARM-Meldungen»).
 
 ## Anhänge und Einmalcode beim Ausfüllen (Etappe 4b)
 

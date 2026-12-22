@@ -683,6 +683,8 @@ class FakeApi implements PasswortApi {
         for (final MapEntry(key: id, value: b) in s.bestaetigungen.entries)
           {
             'kontoId': id, 'name': s.konten[id]!['name'], 'zweck': b['zweck'], 'grund': b['grund'], 'angefragt': b['angefragt'],
+            // Seit der fünften Prüfung: authentik-sub des Kontos (die App signiert ihn mit, Zweck konto).
+            'sub': s.kontoVonSub.entries.where((e) => e.value == id).firstOrNull?.key,
             'bestaetigt': b['bestaetigt'], 'vonKonto': b['vonKonto'], 'widerrufen': b['widerrufen'],
             'selbst': id == s.kontoVonSub[sub], 'gruppen': <String>[],
             'schluessel': {'boxPublic': s.konten[id]!['boxPublic'], 'signPublic': s.konten[id]!['signPublic'], 'signatur': s.konten[id]!['signatur']},

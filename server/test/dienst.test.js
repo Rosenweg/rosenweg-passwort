@@ -6,7 +6,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { umgebung, uuid, DIENST_TOKEN } = require('./hilfe');
+const { umgebung, uuid, DIENST_TOKEN, bestaetigungText } = require('./hilfe');
 const { signalWecker, sseLeser } = require('../lib/dienstsignale');
 const K = require('./klient');
 const KR = require('../lib/krypto');
@@ -74,7 +74,7 @@ async function dienstEinrichten(api = u.dienstApi()) {
 async function bestaetigen(admin, kontoId, { authTime, nonce, zweck = KR.ZWECK_DIENST } = {}) {
   const sk = (await admin.api.get(`/konten/${kontoId}/schluessel`)).body;
   const o = { kontoId, box: B(sk.boxPublic), sign: B(sk.signPublic), signatur: B(sk.signatur) };
-  const signatur = admin.c.signieren(KR.signText(zweck, [kontoId, admin.id], o.box, o.sign));
+  const signatur = admin.c.signieren(await bestaetigungText(u.pool, zweck, kontoId, admin.id, o.box, o.sign));
   const idToken = await u.idToken(admin.sub, { nonce: nonce ?? bestaetigungNonce(kontoId, o.box, o.sign), authTime });
   return admin.api.post(`/bestaetigungen/${kontoId}`, { signatur: b64(signatur), idToken });
 }

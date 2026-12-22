@@ -9,6 +9,10 @@
 //   node tresor-dienst.js admin-verankern <konto-id|sub> [--ersetzen]
 //                                                   Admin-Schlüssel nach Vergleich des Prüfcodes verankern
 //   node tresor-dienst.js ablage-annehmen           nach einem Ablage-Alarm den Stand des Servers bewusst annehmen
+//   node tresor-dienst.js gruppen                   gemerkte Tresore mit AD-Gruppe, Version und Konten (neben dem Server)
+//   node tresor-dienst.js gruppe-bestaetigen <tresor-id>
+//                                                   AD-Gruppe eines gemerkten Tresors festlegen (nach «Gruppe nicht eindeutig»)
+//   node tresor-dienst.js zweifel-bestaetigen       in authentik fehlende gemerkte Personen als ausgetreten bestätigen
 //   node tresor-dienst.js gesund                    für den Healthcheck
 //   node tresor-dienst.js                           laufen (Standard)
 //
@@ -19,7 +23,7 @@ const path = require('node:path');
 const readline = require('node:readline/promises');
 const K = require('./lib/krypto');
 const authentik = require('./lib/authentik');
-const { dienst, apiKlient, ApiFehler, lokalerStand } = require('./lib/tresordienst');
+const { dienst, apiKlient, ApiFehler, lokalerStand, alarmZustand } = require('./lib/tresordienst');
 const { signalWecker } = require('./lib/dienstsignale');
 
 const env = process.env;
@@ -186,6 +190,49 @@ async function ablageAnnehmen() {
   if ((await frage('Stand des Servers annehmen? (ja/nein) ')) !== 'ja') return console.log('Nichts geändert.');
   const r = await d.ablageAnnehmen();
   console.log(`Angenommen: Version ${r.version}${r.leer ? ' (leer)' : ''}.`);
+  console.log('Danach prüfen: «node tresor-dienst.js gruppen» (stimmen Gruppen und Konten?) und «admins».');
+}
+
+async function gruppen() {
+  const { d } = dienstBauen();
+  const liste = await d.gruppen();
+  if (!liste.length) console.log('Keine Tresore gemerkt.');
+  for (const x of liste) {
+    const warn = x.unbekannt ? '  (dem Dienst unbekannt)'
+      : !x.gruppe ? '  ← Gruppe nicht gemerkt'
+        : x.server === null ? '  ← fehlt beim Server!'
+          : x.server.toLowerCase() !== x.gruppe ? '  ← Server meldet eine andere Gruppe!' : '';
+    console.log(`${x.id}  gemerkt «${x.gruppe ?? '–'}» v${x.version ?? '–'}, ${x.konten} Konten | Server «${x.server ?? '–'}» v${x.serverVersion ?? '–'}${warn}`);
+  }
+}
+
+async function gruppeBestaetigen(tresorId) {
+  if (!tresorId) throw new Error('gruppe-bestaetigen <tresor-id>');
+  const { d } = dienstBauen();
+  const r = await d.gruppeBestaetigen(tresorId, async (x) => {
+    console.log(`\nTresor ${x.tresorId} (Version ${x.version})`);
+    console.log(`  gemerkt:                  ${x.gemerkt ?? '(keine)'}`);
+    console.log(`  verschlüsselter Name:     ${x.name ?? '(nicht lesbar)'}`);
+    console.log(`  laut Server (unsicher):   ${x.server ?? '(fehlt)'}\n`);
+    console.log('Welche AD-Gruppe gehört zu diesem Tresor? Nur eintippen, wenn das sicher ist (z. B. mit den');
+    console.log('Mitgliedern oder der Einrichtung abgeklärt). Leer = abbrechen.');
+    return (await frage('AD-Gruppe: ')) || null;
+  });
+  console.log(r.abgebrochen ? 'Nichts geändert.' : `Gemerkt: «${r.gruppe}».`);
+}
+
+async function zweifelBestaetigen() {
+  const { d } = dienstBauen();
+  const z = await d.zweifelListe();
+  if (!z.fehlen.length) return console.log(`Alle ${z.gemerkt} gemerkten Personen sind in authentik – nichts zu bestätigen.`);
+  console.log(`${z.fehlen.length} von ${z.gemerkt} gemerkten Personen fehlen in authentik:\n`);
+  for (const x of z.fehlen) console.log(`  ${x.sub}  Konto ${x.konto ?? '–'}  in: ${x.tresore.join(', ') || '–'}`);
+  console.log('\nNur bestätigen, wenn diese Personen wirklich nicht mehr dabei sind (in authentik nachsehen!).');
+  console.log('Fehlen sie nur wegen eines Fehlers (falsches Token, sub-Modus geändert), NICHT bestätigen.');
+  console.log('Danach gelten sie als ausgetreten: der nächste Lauf wechselt die Schlüssel ihrer Tresore.');
+  if ((await frage('Alle als ausgetreten bestätigen? (ja/nein) ')) !== 'ja') return console.log('Nichts geändert.');
+  const r = await d.zweifelBestaetigen(z.fehlen.map((x) => x.sub));
+  console.log(`Bestätigt: ${r.bestaetigt}.`);
 }
 
 async function laufen() {
@@ -215,8 +262,9 @@ async function laufen() {
   while (weiter) {
     try {
       const e = await d.lauf();
-      // Bei Ablage-Alarm oder Zweifel an authentik nicht «gesund» melden: der Healthcheck schlägt an.
-      if (e.status !== 'ablage_alarm' && e.status !== 'authentik_zweifel') fs.writeFileSync(LEBT, new Date().toISOString());
+      // Bei jedem ALARM nicht «gesund» melden: der Healthcheck schlägt an (README, «ALARM-Meldungen»).
+      if (!alarmZustand(e)) fs.writeFileSync(LEBT, new Date().toISOString());
+      else if (e.alarme?.length) console.error(`Tresor-Dienst: ${e.alarme.length} ALARM-Zustände in diesem Lauf: ${[...new Set(e.alarme.map((x) => x.split(':')[0]))].join(', ')}`);
       if (e.eingerichtet || e.freigegeben || e.entfernt || e.gewechselt || e.wartet.length) {
         console.log(`Tresor-Dienst: ${e.tresore} Tresore, ${e.eingerichtet} eingerichtet, ${e.freigegeben} freigegeben, `
           + `${e.entfernt} entfernt, ${e.gewechselt} Schlüsselwechsel${e.wartet.length ? `, warten auf Admin: ${e.wartet.join(', ')}` : ''}`);
@@ -247,6 +295,9 @@ async function main() {
     case 'admins': return admins();
     case 'admin-verankern': return adminVerankern(rest.find((x) => !x.startsWith('--')), rest.includes('--ersetzen'));
     case 'ablage-annehmen': return ablageAnnehmen();
+    case 'gruppen': return gruppen();
+    case 'gruppe-bestaetigen': return gruppeBestaetigen(rest[0]);
+    case 'zweifel-bestaetigen': return zweifelBestaetigen();
     case 'gesund': return gesund();
     case 'laufen': return laufen();
     default: throw new Error(`Unbekannter Befehl «${befehl}»`);

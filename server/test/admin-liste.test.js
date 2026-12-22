@@ -7,7 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { umgebung, uuid } = require('./hilfe');
+const { umgebung, uuid, bestaetigungText } = require('./hilfe');
 const K = require('./klient');
 const KR = require('../lib/krypto');
 const { dienst, speicherStand } = require('../lib/tresordienst');
@@ -94,7 +94,7 @@ async function person(sub, gruppen = []) {
 async function bestaetigen(admin, kontoId, zweck) {
   const sk = (await admin.api.get(`/konten/${kontoId}/schluessel`)).body;
   const o = { kontoId, box: B(sk.boxPublic), sign: B(sk.signPublic) };
-  const signatur = admin.c.signieren(KR.signText(zweck, [kontoId, admin.id], o.box, o.sign));
+  const signatur = admin.c.signieren(await bestaetigungText(u.pool, zweck, kontoId, admin.id, o.box, o.sign));
   const idToken = await u.idToken(admin.sub, { nonce: bestaetigungNonce(kontoId, o.box, o.sign) });
   return admin.api.post(`/bestaetigungen/${kontoId}`, { signatur: b64(signatur), idToken });
 }

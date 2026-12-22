@@ -142,6 +142,11 @@ class _DienstSeiteState extends State<DienstSeite> {
             Text(b.dienst ? 'Prüfcode des Tresor-Dienstes' : 'Prüfcode von ${b.name}', style: Theme.of(c).textTheme.labelLarge),
             const SizedBox(height: 4),
             PruefcodeAnzeige(d.fingerabdruckVon(b)),
+            if (!b.dienst) ...[
+              const SizedBox(height: 4),
+              // Fünfte Prüfung: Die Bestätigung bindet auch diese Kennung (der Dienst ordnet das Konto danach zu).
+              Text('authentik-Kennung: ${b.sub ?? '(vom Server nicht genannt – Server zu alt)'}', style: Theme.of(c).textTheme.bodySmall),
+            ],
             if (b.dienst) ...[
               const SizedBox(height: 8),
               d.dienstPasstSchluessel(b.schluessel)
