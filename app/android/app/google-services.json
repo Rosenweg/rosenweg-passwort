@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "1018125229141",
+    "project_id": "rosenweg-4303",
+    "storage_bucket": "rosenweg-4303.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1018125229141:android:9352b18cb37569a8f7c8dc",
+        "android_client_info": {
+          "package_name": "ch.rosenweg4303.passwort"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCKkYIMBRpiKP61nyDQs9iqGxXG9F7F_0g"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1018125229141:android:3159c74e73e3928ef7c8dc",
+        "android_client_info": {
+          "package_name": "ch.rosenweg4303.passwort.debug"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCKkYIMBRpiKP61nyDQs9iqGxXG9F7F_0g"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
