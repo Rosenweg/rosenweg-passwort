@@ -486,7 +486,8 @@ Ab Android 14 ist Rosenweg Passwort ein **Passkey-Anbieter** für Credential Man
 (WebAuthn) werden auf dem Handy erzeugt, liegen mit dem Privatschlüssel im verschlüsselten Eintrag
 (Feld `passkeys`, `docs/krypto.md`) und synchronisieren wie Passwörter auf alle Geräte und in
 Gruppentresore. Aufbau wie beim Autofill: Der Dienst (`PasskeyAnbieter`) sieht nichts aus dem
-Tresor und bietet nur «Rosenweg Passwort» an. Erst wer das wählt, kommt in die `PasskeyActivity`
+Tresor – nur das lokale Passkey-Verzeichnis (Metadaten, unten) – und bietet «Rosenweg Passwort»
+bzw. die passenden Passkeys mit Kontonamen an. Erst wer wählt, kommt in die `PasskeyActivity`
 (eigene Flutter-Instanz, `FLAG_SECURE`, Schutz vor Overlays, nicht exportiert). Dort prüft der
 Kotlin-Teil, wer fragt und ob die rpId zu ihm passt; danach entsperrt die Bildschirmsperre (bzw.
 die PIN am geteilten Telefon) den Tresor, die Person wählt, und erst dann wird signiert bzw.
@@ -524,10 +525,41 @@ gespeichert. Danach sperrt die Seite sofort. Web und Computer zeigen Passkeys be
 | Andere App startet die Passkey-Seite | geht nicht | nicht exportiert; Android startet sie über die PendingIntents des eigenen Dienstes |
 | Overlay, Bildschirmfoto | wie beim Autofill | `filterTouchesWhenObscured`, `setHideOverlayWindows`, `FLAG_SECURE` |
 | Speicher | Privatschlüssel nur im Arbeitsspeicher der Passkey-Seite, bis signiert bzw. gespeichert ist; danach gesperrt. Die Bytes im Kotlin-Teil werden überschrieben, Dart-Zeichenketten lassen sich nicht überschreiben | – |
+| Mitglied eines Gruppentresors (neuer Passkey) | – | beim Speichern in einen Gruppen- oder verwalteten Tresor zeigt die Seite «Alle Mitglieder dieses Tresors können sich damit anmelden»; erlaubt bleibt es |
+| Wer das entsperrte Handy kurz in der Hand hat (Tresor gesperrt) | sieht im Auswahlblatt von Android, für welche Seiten es Passkeys gibt und mit welchem Kontonamen – wie bei Google und Samsung | lokales Verzeichnis, siehe unten; anmelden geht erst nach der Bildschirmsperre |
+| Andere App fragt mit einer fremden rpId («bank.ch») | Android zeigt der **Person** im Auswahlblatt den passenden Kontonamen; die App selbst erfährt nichts, bis die Person wählt und entsperrt – dann lehnt die Passkey-Seite ab (Asset Links) | Verzeichnis entscheidet nur die Anzeige; Herkunft und rpId prüft weiterhin die Passkey-Seite |
 | Entfernter Passkey | bleibt in den letzten Fassungen des Eintrags beim Server (verschlüsselt, Verlauf 30 Tage) und in Sicherungen | Passkey auch bei der Seite löschen |
 
-Grenzen: Solange der Tresor gesperrt ist, weiss der Dienst nicht, ob es für eine Seite einen
-Passkey gibt; Android zeigt «Rosenweg Passwort» darum bei jeder Passkey-Anfrage an. Auf Android
+**Lokales Passkey-Verzeichnis (App 0.8.2).** Damit Android «Rosenweg Passwort» bei gesperrtem
+Tresor nur anbietet, wenn ein passender Passkey existiert, liegen auf dem Handy **Metadaten** aller
+Passkeys der offenen Tresore: rpId (welche Seiten), credentialId, Benutzer- und Anzeigename (welche
+Kontonamen) – **keine Privatschlüssel, kein userHandle, keine Tresor- oder Eintragsnamen**.
+
+- **Schutz:** Datei `files/passkey-verzeichnis.bin` im App-Speicher (App-Sandbox, keine Sicherung:
+  `allowBackup=false`, `keine_sicherung.xml`), AES-256-GCM mit einem nicht exportierbaren
+  Android-Keystore-Schlüssel **ohne Benutzerbestätigung** (der Dienst muss es bei gesperrtem
+  Tresor lesen; die Bindung an das Gerät verhindert nur das Lesen einer kopierten Datei
+  anderswo). Wer Code als die App ausführen kann (Root, Debug-Build), kann es lesen – ebenso wie
+  die Liste der Geräte und Tresore, die die App ohnehin zeigt.
+- **Wann:** geschrieben nach jedem Entsperren und wenn sich Passkeys oder Tresore ändern (App),
+  sowie auf der Passkey-Seite nach dem Laden und nach dem Speichern eines neuen Passkeys.
+  **Nicht** auf geteilten Rosenweg-Telefonen (dort bleibt der allgemeine Eintrag; ein altes
+  Verzeichnis wird gelöscht) und nur, wenn das Handy den Tresor mit der Bildschirmsperre
+  entsperrt. **Gelöscht** (Datei und Keystore-Schlüssel) bei Abmelden, Konto zurücksetzen
+  (Einrichten), wenn dieses Handy aus der Geräteliste entfernt ist bzw. «kein persönliches
+  Handy», und wenn sich die Datei nicht öffnen lässt. Sperren lässt es stehen.
+- **Was es entscheidet:** nur, was Android anzeigt. Passt kein Eintrag (gleiche rpId, bei
+  `allowCredentials` nur genannte), bietet der Dienst nichts an; fehlt das Verzeichnis oder hat
+  die Anfrage keine rpId, wie bisher den allgemeinen Eintrag. Die im Auswahlblatt gewählte
+  credentialId geht als Vorauswahl an die Passkey-Seite; gesucht, geprüft (Origin, rpId,
+  `allowCredentials`) und signiert wird nur aus dem entsperrten Tresor. Gibt es den gewählten
+  Passkey dort nicht mehr, zeigt die Seite die normale Auswahl.
+- **Veraltet:** Ein anderswo entfernter Passkey steht bis zum nächsten Entsperren (App oder
+  Passkey-Seite) im Verzeichnis; wählt man ihn, findet die Seite ihn nicht («Kein Passkey»).
+
+Grenzen: Ohne Verzeichnis (geteiltes Telefon, vor dem ersten Entsperren mit 0.8.2) weiss der
+Dienst bei gesperrtem Tresor nicht, ob es für eine Seite einen Passkey gibt, und zeigt «Rosenweg
+Passwort» bei jeder Passkey-Anfrage. Auf Android
 unter 14 und am Computer gibt es keine Passkeys aus Rosenweg Passwort (gespeicherte sind
 trotzdem sichtbar). Kein Export der Privatschlüssel. Einen eigenen Hybrid-Weg (QR-Code am
 Computer) gibt es nicht; den macht Android selbst.

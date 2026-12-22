@@ -13,6 +13,7 @@ import android.view.autofill.AutofillManager
 import androidx.credentials.CredentialManager
 import androidx.fragment.app.FragmentActivity
 import ch.rosenweg4303.passwort.passkey.PasskeyAnbieter
+import ch.rosenweg4303.passwort.passkey.VerzeichnisDatei
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
@@ -138,6 +139,12 @@ class GeraetKanalHandler(
                 }
                 result.success(ok)
             }
+            // Lokales Passkey-Verzeichnis (nur Metadaten, ohne Abfrage lesbar fuer den PasskeyAnbieter)
+            "passkeyVerzeichnisSchreiben" -> geteiltAusfuehren(result) {
+                // Darunter bietet Android keine Passkey-Anbieter an: nichts aufschreiben.
+                if (Build.VERSION.SDK_INT >= 34) VerzeichnisDatei.schreiben(activity, call.argument<String>("json")!!) else Unit
+            }
+            "passkeyVerzeichnisLoeschen" -> geteiltAusfuehren(result) { VerzeichnisDatei.loeschen(activity) }
             // Geteilte Rosenweg-Telefone (GeteiltTresor): PIN-Huelle im Keystore, ohne Abfrage
             "geteiltPin" -> result.success(geteilt.pinGesetzt())
             "geteiltVorhanden" -> geteiltAusfuehren(result) { geteilt.vorhanden(call.argument<String>("geraetId")!!) }

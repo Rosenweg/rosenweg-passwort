@@ -272,6 +272,11 @@ class _PasskeySeiteState extends State<PasskeySeite> {
           onChanged: (v) => setState(() => _tresorId = v),
         ),
       ],
+      // Gruppen- oder verwalteter Tresor: erlaubt, aber nicht nur für mich.
+      if (a.gemeinsamerTresor(neu ? _tresorId : a.eintraege.where((q) => q.zustand.id == _ziel).firstOrNull?.tresorId)) ...[
+        const SizedBox(height: 12),
+        const Hinweis('Alle Mitglieder dieses Tresors können sich damit anmelden.', key: Key('passkey-gemeinsam'), art: HinweisArt.warnung),
+      ],
       if (a.meldung != null) ...[const SizedBox(height: 12), Text(a.meldung!, style: TextStyle(color: Theme.of(context).colorScheme.error))],
       const SizedBox(height: 24),
       Row(mainAxisAlignment: MainAxisAlignment.end, children: [

@@ -15,6 +15,7 @@ import 'package:passwort_krypto/passwort_krypto.dart';
 import 'app_schluessel.dart';
 import 'autofill_abgleich.dart';
 import 'gruppen.dart';
+import 'passkey_verzeichnis.dart';
 import 'passkeys_eintrag.dart';
 import 'tresor_dienst.dart';
 
@@ -32,6 +33,7 @@ class PasskeyAnfrage {
     this.anzeigeName = '',
     this.ausgeschlossen = const [],
     this.erlaubt = const [],
+    this.gewaehlt,
   });
 
   final PasskeyModus modus;
@@ -49,6 +51,10 @@ class PasskeyAnfrage {
 
   /// Anmelden: allowCredentials (leer = jeder Passkey dieser rpId).
   final List<String> erlaubt;
+
+  /// Anmelden: im Auswahlblatt von Android schon gewählter Passkey (lokales Verzeichnis).
+  /// Nur eine Vorauswahl unter den Treffern; fehlt er im Tresor, gilt die normale Auswahl.
+  final String? gewaehlt;
 
   /// [fehler]: der Kotlin-Teil hat abgelehnt (Text für die Person).
   static ({PasskeyAnfrage? anfrage, String? fehler}) ausKanal(Map<String, Object?>? m) {
@@ -73,6 +79,7 @@ class PasskeyAnfrage {
         anzeigeName: m['anzeigeName'] as String? ?? '',
         ausgeschlossen: liste('ausgeschlossen'),
         erlaubt: liste('erlaubt'),
+        gewaehlt: m['gewaehlt'] is String && (m['gewaehlt'] as String).isNotEmpty ? m['gewaehlt'] as String : null,
       ),
       fehler: null,
     );
@@ -149,11 +156,20 @@ enum PasskeyPhase {
 }
 
 class PasskeyAblauf extends ChangeNotifier {
-  PasskeyAblauf({required this.dienst, required this.bruecke, this.untaetigkeit = const Duration(minutes: 3), DateTime Function()? uhr})
-      : _uhr = uhr ?? DateTime.now;
+  PasskeyAblauf({
+    required this.dienst,
+    required this.bruecke,
+    this.verzeichnis,
+    this.untaetigkeit = const Duration(minutes: 3),
+    DateTime Function()? uhr,
+  }) : _uhr = uhr ?? DateTime.now;
 
   final TresorDienst dienst;
   final PasskeyBruecke bruecke;
+
+  /// Lokales Passkey-Verzeichnis (Android): nach dem Laden aller Einträge und nach dem
+  /// Speichern eines neuen Passkeys nachführen. null = keins (Tests, ältere Android).
+  final PasskeyVerzeichnisPflege? verzeichnis;
   final DateTime Function() _uhr;
   final Duration untaetigkeit;
 
@@ -197,6 +213,7 @@ class PasskeyAblauf extends ChangeNotifier {
       await dienst.starten();
       switch (dienst.phase) {
         case AppPhase.abgemeldet || AppPhase.einrichten:
+          await _verzeichnisLoeschen();
           return _setze(PasskeyPhase.abgemeldet);
         case AppPhase.fehler:
           return _setze(PasskeyPhase.fehler, m: dienst.fehler);
@@ -206,7 +223,11 @@ class PasskeyAblauf extends ChangeNotifier {
         if (!dienst.pinEntsperrenMoeglich) return _setze(PasskeyPhase.ohneGeraet, m: dienst.kontoMeldung);
         return _setze(PasskeyPhase.entsperren, m: dienst.pinGesperrt ? TresorDienst.fehlerText(PinGesperrt()) : null);
       }
-      if (!dienst.appEntsperrenMoeglich) return _setze(PasskeyPhase.ohneGeraet, m: dienst.kontoMeldung);
+      if (!dienst.appEntsperrenMoeglich) {
+        // Gerät entfernt bzw. nicht eingerichtet: das Verzeichnis führt nirgends hin.
+        await _verzeichnisLoeschen();
+        return _setze(PasskeyPhase.ohneGeraet, m: dienst.kontoMeldung);
+      }
       await entsperren();
     } catch (e) {
       _setze(PasskeyPhase.fehler, m: TresorDienst.fehlerText(e));
@@ -227,7 +248,10 @@ class PasskeyAblauf extends ChangeNotifier {
     } catch (e) {
       return _setze(PasskeyPhase.entsperren, m: TresorDienst.fehlerText(e));
     }
-    if (dienst.phase != AppPhase.offen) return _setze(PasskeyPhase.ohneGeraet, m: dienst.kontoMeldung);
+    if (dienst.phase != AppPhase.offen) {
+      if (!mitPin && !dienst.appEntsperrenMoeglich) await _verzeichnisLoeschen();
+      return _setze(PasskeyPhase.ohneGeraet, m: dienst.kontoMeldung);
+    }
     try {
       await _suchen();
     } catch (e) {
@@ -238,8 +262,16 @@ class PasskeyAblauf extends ChangeNotifier {
   Future<void> _suchen() async {
     final a = anfrage!;
     final alle = await dienst.eintraegeAllerTresore();
+    _alle = alle;
+    // Frisch geladen: Verzeichnis gleich nachführen (z. B. am Computer entfernte Passkeys).
+    await _verzeichnisSchreiben(alle);
     if (a.modus == PasskeyModus.anmelden) {
       treffer = passkeysFuer(a.rpId, alle, erlaubt: a.erlaubt);
+      // Im Auswahlblatt von Android schon gewählt: nur dieser (falls es ihn im Tresor gibt).
+      if (a.gewaehlt case final g?) {
+        final nur = [for (final t in treffer) if (t.passkey.credentialId == g) t];
+        if (nur.isNotEmpty) treffer = nur;
+      }
       // Genau einer: gleich anmelden – die Bildschirmsperre war die Zustimmung.
       if (treffer.length == 1) return waehlen(treffer.single);
       return _setze(PasskeyPhase.auswahl);
@@ -286,16 +318,31 @@ class PasskeyAblauf extends ChangeNotifier {
         alg: k.alg,
         erstellt: _uhr().toUtc(),
       );
+      final String tId;
+      final Eintrag neu;
       if (ziel != null) {
-        final neu = ziel.zustand.eintrag!.kopie();
+        neu = ziel.zustand.eintrag!.kopie();
         passkeyHinzufuegen(neu, p);
         if (!neu.urls.any((u) => hostVon(u) != null)) neu.urls.add('https://${a.rpId}');
-        await dienst.inTresorSpeichern(ziel.tresorId, ziel.zustand, neu);
+        tId = ziel.tresorId;
+        await dienst.inTresorSpeichern(tId, ziel.zustand, neu);
       } else {
-        final neu = neuerPasskeyEintrag(a, titel: titel);
+        neu = neuerPasskeyEintrag(a, titel: titel);
         passkeyHinzufuegen(neu, p);
-        await dienst.inTresorSpeichern(tresorId ?? tresore.first.id, null, neu);
+        tId = tresorId ?? tresore.first.id;
+        await dienst.inTresorSpeichern(tId, null, neu);
       }
+      // Den neuen Passkey gleich ins Verzeichnis, damit Android ihn beim nächsten Anmelden anbietet.
+      await _verzeichnisSchreiben([
+        // der gewählte Eintrag in der neuen Fassung (ein ersetzter Passkey fällt weg)
+        for (final q in _alle ?? const <TresorEintrag>[]) if (ziel == null || q.zustand.id != ziel.zustand.id) q,
+        TresorEintrag(
+          tresorId: tId,
+          tresorName: '',
+          schreibbar: true,
+          zustand: EintragZustand(id: '', eintrag: neu, version: 0, geaendert: _uhr()),
+        ),
+      ]);
     } catch (e) {
       return _setze(PasskeyPhase.erstellen, m: TresorDienst.fehlerText(e));
     }
@@ -303,6 +350,32 @@ class PasskeyAblauf extends ChangeNotifier {
     phase = PasskeyPhase.fertig;
     notifyListeners();
     await bruecke.registrieren();
+  }
+
+  /// Erstellen: Liegt [tresorId] nicht im persönlichen Tresor (Gruppen- oder verwalteter
+  /// Tresor)? Dann zeigt die Seite «Alle Mitglieder dieses Tresors können sich damit anmelden».
+  bool gemeinsamerTresor(String? tresorId) {
+    final t = tresore.where((t) => t.id == tresorId).firstOrNull;
+    return t != null && !t.persoenlich;
+  }
+
+  /// Einträge aller Tresore aus [_suchen] (für das Verzeichnis nach dem Erstellen).
+  List<TresorEintrag>? _alle;
+
+  Future<void> _verzeichnisSchreiben(List<TresorEintrag> alle) async {
+    try {
+      await verzeichnis?.ausEintraegen(alle);
+    } catch (_) {
+      // nur Komfort: ohne Verzeichnis bietet Android den allgemeinen Eintrag an
+    }
+  }
+
+  Future<void> _verzeichnisLoeschen() async {
+    try {
+      await verzeichnis?.loeschen();
+    } catch (_) {
+      // dito
+    }
   }
 
   Future<void> abbrechen() async {
@@ -316,6 +389,7 @@ class PasskeyAblauf extends ChangeNotifier {
     _wecker?.cancel();
     treffer = [];
     eintraege = [];
+    _alle = null;
     dienst.sperren();
   }
 

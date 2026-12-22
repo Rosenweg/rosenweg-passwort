@@ -939,7 +939,7 @@ Speichern verloren – danach übernimmt der neue Dienst die gemerkten Konten wi
 Mitgliederliste). Anhänge mit Kopf v2 öffnen Apps bis 0.7.2 normal (sie ignorieren die neuen
 Felder, prüfen den Hash aber nicht).
 
-## 21. Passkeys für Webseiten und Apps (Etappe 4c, App 0.8.0)
+## 21. Passkeys für Webseiten und Apps (Etappe 4c, App 0.8.0; Verzeichnis App 0.8.2)
 
 Rosenweg Passwort als Passkey-Anbieter ab Android 14 (README «Passkeys für Webseiten und
 Apps»). **Server, Datenbank, Tresor-Dienst und authentik bleiben unverändert** (keine Migration):
@@ -978,10 +978,36 @@ der Bildschirmsperre):
 10. **Geteiltes Telefon** (Android 14+, Rosenweg Gerät): Anmelden mit Passkey fragt die PIN der
     Person statt der Bildschirmsperre.
 
-Bekannt: Solange der Tresor gesperrt ist, zeigt Android «Rosenweg Passwort» bei jeder
-Passkey-Anfrage an, auch wenn kein Passkey passt (dann «Kein Passkey für …»).
+**Ab App 0.8.2 – lokales Passkey-Verzeichnis und Hinweis bei Gruppentresoren** (weiterhin ohne
+Server-Änderung und ohne Migration; nur die App verteilen):
 
-**Zurückrollen:** App 0.7.x installieren. Sie behält das Feld `passkeys` beim Speichern (ältere
+11. App 0.8.2 installieren, App einmal entsperren, sperren. Auf webauthn.io *Authenticate*: Android
+    zeigt unter Rosenweg Passwort den **Kontonamen** (z. B. «anna») statt «Passkey aus dem
+    Tresor» → wählen → Bildschirmsperre → angemeldet ohne weitere Auswahl.
+12. Zwei Konten auf webauthn.io (zwei Benutzer registrieren): Android zeigt beide Namen; der
+    gewählte meldet an, ohne dass die Passkey-Seite nochmals fragt.
+13. Seite **ohne** Passkey im Tresor (z. B. https://passkeys.io *Sign in* ohne Konto dort): Android
+    bietet Rosenweg Passwort **nicht** an (bei gesperrtem Tresor).
+14. Neuen Passkey auf der Passkey-Seite speichern, danach sofort *Authenticate*: der neue Name
+    steht ohne Öffnen der App im Auswahlblatt.
+15. Passkey am Computer entfernen, Handy-App entsperren, sperren: der Name ist weg.
+16. Passkey in einen **Gruppentresor** speichern (Tresor wählen oder Eintrag dort): die Seite zeigt
+    «Alle Mitglieder dieses Tresors können sich damit anmelden»; speichern geht. Im persönlichen
+    Tresor kein Hinweis.
+17. **Abmelden** in der App → webauthn.io *Authenticate*: wieder der allgemeine Eintrag «Passkey aus
+    dem Tresor» (Verzeichnis gelöscht). Ebenso nach *Gerät entfernen* (dieses Handy) in der
+    Geräteliste.
+18. **Geteiltes Telefon:** weiterhin der allgemeine Eintrag, nie Kontonamen (kein Verzeichnis).
+19. Optional mit adb (Debug-Build): `run-as ch.rosenweg4303.passwort ls files` zeigt
+    `passkey-verzeichnis.bin`; der Inhalt ist nicht lesbar (kein «webauthn.io» im Klartext).
+
+Bekannt: Ohne Verzeichnis (geteiltes Telefon, vor dem ersten Entsperren mit 0.8.2) zeigt Android
+«Rosenweg Passwort» bei jeder Passkey-Anfrage, auch wenn kein Passkey passt (dann «Kein Passkey
+für …»).
+
+**Zurückrollen:** 0.8.2 → 0.8.0/0.8.1: einfach installieren; die ältere App liest die Datei
+`passkey-verzeichnis.bin` nicht und bietet wieder den allgemeinen Eintrag an (die Datei bleibt
+bis zur Deinstallation liegen; sie enthält keine Schlüssel). Vor 0.8.0: App 0.7.x installieren. Sie behält das Feld `passkeys` beim Speichern (ältere
 Apps kennen es nicht, löschen es aber nicht); anmelden geht mit ihr nicht. Den Anbieter vorher in
 den Einstellungen des Handys ausschalten.
 
