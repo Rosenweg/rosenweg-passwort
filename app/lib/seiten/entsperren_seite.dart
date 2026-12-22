@@ -345,6 +345,8 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
           content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             const Text('Nur wenn du den Wiederherstellungscode UND alle Passkeys verloren hast.'),
             const SizedBox(height: 12),
+            const Text('Zuerst meldest du dich bei authentik nochmals an.'),
+            const SizedBox(height: 12),
             const Hinweis('Dein persönlicher Tresor lässt sich danach nicht mehr öffnen – niemand kann ihn wiederherstellen. '
                 'Gruppentresore bekommst du zurück, sobald ein anderes Mitglied dich neu freischaltet.', art: HinweisArt.warnung),
             const SizedBox(height: 12),
@@ -366,6 +368,12 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
       ),
     );
     eingabe.dispose();
-    if (ok == true) d.zuruecksetzenStarten();
+    if (ok != true) return;
+    try {
+      // Zuerst nochmals bei authentik anmelden (der Server verlangt eine frische Anmeldung).
+      await d.zuruecksetzenStarten();
+    } catch (e) {
+      if (mounted) zeigeMeldung(context, TresorDienst.fehlerText(e), fehler: true);
+    }
   }
 }

@@ -45,6 +45,17 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="ch.rosenweg4303.passwort.oidc" />
             </intent-filter>
+            <!-- Rücksprung über einen geprüften App-Link (Android prüft
+                 https://passwort.rosenweg4303.ch/.well-known/assetlinks.json mit dem
+                 Rosenweg-Zertifikat): Keine andere App kann diese Adresse abfangen.
+                 Aktiv, sobald der Server OIDC_APP_RUECKSPRUNG meldet (AUSROLLEN.md
+                 Abschnitt 16); sonst bleibt es beim eigenen Schema oben. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="passwort.rosenweg4303.ch" android:path="/app-anmeldung" />
+            </intent-filter>
         </activity>
         <!-- Autofill: Entsperren, Auswaehlen und Speichern (eigener Flutter-Einstieg autofillMain).
              Nicht exportiert: starten koennen sie nur der eigene Dienst bzw. Android ueber

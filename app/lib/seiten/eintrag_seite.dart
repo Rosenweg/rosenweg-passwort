@@ -7,6 +7,7 @@ import '../dienste/api.dart';
 import '../dienste/totp.dart';
 import '../dienste/tresor_dienst.dart';
 import '../werkzeuge.dart';
+import 'fassungen_dialog.dart';
 import 'generator_dialog.dart';
 import 'totp_anzeige.dart';
 
@@ -134,6 +135,15 @@ class _EintragSeiteState extends State<EintragSeite> {
       appBar: AppBar(
         title: Text(_neu ? 'Neuer Eintrag' : _e.titel.isEmpty ? 'Eintrag' : _e.titel),
         actions: [
+          if (!_neu)
+            IconButton(
+              key: const Key('eintrag-fassungen'),
+              tooltip: 'Frühere Fassungen',
+              icon: const Icon(Icons.history),
+              onPressed: () async {
+                if (await fassungenZeigen(context, widget.dienst, widget.zustand!) && context.mounted) Navigator.pop(context);
+              },
+            ),
           if (!_neu && !widget.nurLesen) IconButton(tooltip: 'In den Papierkorb', icon: const Icon(Icons.delete_outline), onPressed: _loeschen),
         ],
       ),

@@ -79,6 +79,14 @@ async function bestaetigen(admin, kontoId, { authTime, nonce, zweck = KR.ZWECK_D
   return admin.api.post(`/bestaetigungen/${kontoId}`, { signatur: b64(signatur), idToken });
 }
 
+/** Admin bestätigt die Kontoschlüssel von Mitgliedern (H2: ohne das kein Zugang vom Dienst). */
+async function mitgliederBestaetigen(admin, ...personen) {
+  for (const p of personen) {
+    const r = await bestaetigen(admin, p.id, { zweck: KR.ZWECK_KONTO });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+  }
+}
+
 const tresorVon = async (p, id) => (await p.api.get('/tresore')).body.tresore.find((t) => t.id === id);
 
 /** Zugang eines Mitglieds öffnen und die Kette prüfen: Admin-Schlüssel → Bestätigung → Dienstschlüssel → Zugang. */
@@ -148,10 +156,18 @@ test('Verwalteter Tresor: Bestätigen, automatische Freigabe, Rechte, Austritt m
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal((await bestaetigen(admin, dId)).body.fehler, 'schon_bestaetigt');
 
-  // Lauf: einrichten und AD-Mitglieder mit Konto automatisch freigeben
+  // Lauf: einrichten; AD-Mitglieder mit Konto warten auf die Bestätigung ihres Schlüssels (H2)
   e = await d.lauf();
   assert.equal(e.status, 'bestaetigt');
   assert.equal(e.eingerichtet, 1);
+  assert.equal(e.freigegeben, 0);
+  assert.deepEqual(e.wartet.sort(), ['Person v-anna', 'Person v-bert']);
+  assert.equal((await tresorVon(anna, tId)).wartetAuf, 'admin');
+  const offen = (await admin.api.get('/bestaetigungen')).body.bestaetigungen.filter((x) => !x.bestaetigt);
+  assert.deepEqual(offen.map((x) => [x.kontoId, x.zweck, x.grund]).sort(), [[anna.id, 'konto', 'neues_mitglied'], [bert.id, 'konto', 'neues_mitglied']].sort());
+  assert.equal((await admin.api.get('/ich')).body.nutzer.offeneBestaetigungen, 2);
+  await mitgliederBestaetigen(admin, anna, bert);
+  e = await d.lauf();
   assert.equal(e.freigegeben, 2);
   const a = await oeffnen(anna, tId);
   const b = await oeffnen(bert, tId);
@@ -240,8 +256,11 @@ test('Verwalteter Tresor: Bestätigen, automatische Freigabe, Rechte, Austritt m
   assert.equal(r.body.protokoll.find((p) => p.aktion === 'automatisch_freigegeben' && p.details.konto === bert2.id).details.grund, 'bestaetigt');
   assert.ok(r.body.protokoll.some((p) => p.aktion === 'schluessel_bestaetigt' && p.details.konto === bert2.id));
 
-  // Neue Person in der Gruppe (noch nie freigegeben) → automatisch
+  // Neue Person in der Gruppe (noch nie freigegeben) → erst nach der Bestätigung
   const dora = await person('v-dora', ['verwaltung']);
+  e = await d.lauf();
+  assert.deepEqual([e.freigegeben, e.wartet], [0, ['Person v-dora']]);
+  await mitgliederBestaetigen(admin, dora);
   e = await d.lauf();
   assert.equal(e.freigegeben, 1);
   await oeffnen(dora, tId);
@@ -268,10 +287,14 @@ test('Widerruf und neuer Dienstschlüssel: Mitglieder schalten den neuen Dienst 
   assert.equal((await d.lauf()).status, 'wartet');
   assert.equal((await bestaetigen(admin, neu)).status, 200);
 
-  // Neuer Tresor: der neue Dienst richtet ein
+  // Neuer Tresor: der neue Dienst richtet ein; eva wartet auf die Bestätigung
   let e = await d.lauf();
   assert.equal(e.eingerichtet, 1);
   assert.ok(e.ohneZugang.includes('verwaltung'), 'im alten Tresor wartet der Dienst auf ein Mitglied');
+  assert.deepEqual(e.wartet.sort(), ['Person v-clara', 'Person w-eva'], 'clara aus dem vorigen Test ist auch in der Gruppe');
+  await mitgliederBestaetigen(admin, eva);
+  e = await d.lauf();
+  assert.equal(e.freigegeben, 1);
   await oeffnen(eva, tId);
 
   // In «verwaltung» schaltet ein Mitglied (anna) den bestätigten neuen Dienst frei (die App macht das automatisch).
@@ -289,6 +312,12 @@ test('Widerruf und neuer Dienstschlüssel: Mitglieder schalten den neuen Dienst 
   assert.equal(r.status, 200, JSON.stringify(r.body));
   e = await d.lauf();
   assert.equal(e.gewechselt, 1, 'Zugang von einem Mitglied → sofort neuer Schlüssel vom Dienst');
+  // Der neue Dienst kennt die Admins, die früher bestätigt haben, nicht als vertraut:
+  // annas Schlüssel muss der Admin dieses Dienstes nochmals bestätigen.
+  assert.ok(e.wartet.includes('Person v-anna'), JSON.stringify(e));
+  await mitgliederBestaetigen(admin, anna);
+  e = await d.lauf();
+  assert.ok(e.freigegeben >= 1);
   const a3 = await oeffnen(anna, tV);
   assert.equal(a3.version, t.zugang.version + 1);
   assert.equal((await tresorVon(anna, tV)).zugang.vonKonto, neu);
@@ -383,6 +412,8 @@ test('PoC K1 (Dienst): Server tauscht den Schlüssel eines Mitglieds und verlang
   const bert = await person('k1-bert', ['k1-gruppe']);
   const { d, tId } = await frischerDienst(admin, 'k1-gruppe');
   let e = await d.lauf();
+  await mitgliederBestaetigen(admin, anna, bert);
+  e = await d.lauf();
   assert.equal(e.freigegeben, 2, JSON.stringify(e));
   await oeffnen(anna, tId);
 
@@ -403,23 +434,54 @@ test('PoC K1 (Dienst): Server tauscht den Schlüssel eines Mitglieds und verlang
   assert.equal(e.freigegeben, 0);
 });
 
-// H2 (offen, Entscheid Stefan): Zuordnung Konto ↔ authentik-sub beim Tresor-Dienst. Ein
-// Server, der direkt in der Datenbank ein Konto mit dem sub eines AD-Mitglieds ohne Konto
-// anlegt, bekommt beim nächsten Lauf Zugang (Erstmitglied, Vertrauen beim ersten Mal).
-test('PoC H2: Server schiebt dem Dienst ein Konto für ein AD-Mitglied ohne Konto unter', { todo: 'H2 offen: Zuordnung Konto ↔ authentik-sub' }, async () => {
+// H2: Zuordnung Konto ↔ authentik-sub beim Tresor-Dienst. Früher gab der Dienst einem Konto
+// mit dem sub eines AD-Mitglieds beim ersten Mal ohne Rückfrage Zugang – ein Server, der direkt
+// in der Datenbank ein Konto anlegt, kam so in den Tresor. Jetzt nur mit Bestätigung eines Admins.
+test('PoC H2: Server schiebt dem Dienst ein Konto für ein AD-Mitglied ohne Konto unter', async () => {
   const admin = await person('h2-admin', ['technik']);
   const anna = await person('h2-anna', ['h2-gruppe']);
   benutzer('h2-dora', ['h2-gruppe']);
   const { d, tId } = await frischerDienst(admin, 'h2-gruppe');
-  await d.lauf();
+  let e = await d.lauf();
+  // Auch das erste Mitglied eines neuen Tresors wartet
+  assert.deepEqual([e.eingerichtet, e.freigegeben, e.wartet], [1, 0, ['Person h2-anna']]);
+  assert.equal((await tresorVon(anna, tId)).wartetAuf, 'admin');
+  await mitgliederBestaetigen(admin, anna);
+  e = await d.lauf();
+  assert.equal(e.freigegeben, 1);
   await oeffnen(anna, tId);
+
   const fake = await K.neuerClient();
-  const e = fake.einrichtung;
+  const f = fake.einrichtung;
   await u.pool.query(
     `INSERT INTO konto (id, authentik_sub, name, box_public, sign_public, schluessel_signatur, wh_salz, wh_ops, wh_mem, wh_umschlag)
      VALUES ($1,'h2-dora','Dora',$2,$3,$4,$5,3,67108864,$6)`,
-    [e.id, B(e.boxPublic), B(e.signPublic), B(e.signatur), B(e.wiederherstellung.salz), B(e.wiederherstellung.umschlag)]);
-  await d.lauf();
-  const { rows: [z] } = await u.pool.query('SELECT zugang_versiegelt FROM mitglied WHERE tresor_id = $1 AND konto_id = $2', [tId, e.id]);
-  assert.ok(!z?.zugang_versiegelt, 'Dienst darf einem untergeschobenen Konto keinen Zugang geben');
+    [f.id, B(f.boxPublic), B(f.signPublic), B(f.signatur), B(f.wiederherstellung.salz), B(f.wiederherstellung.umschlag)]);
+  const zugangVon = async (kontoId) =>
+    (await u.pool.query('SELECT zugang_versiegelt FROM mitglied WHERE tresor_id = $1 AND konto_id = $2', [tId, kontoId])).rows[0];
+  e = await d.lauf();
+  assert.ok(!(await zugangVon(f.id))?.zugang_versiegelt, 'Dienst darf einem untergeschobenen Konto keinen Zugang geben');
+  assert.deepEqual(e.wartet, ['Dora']);
+  // Der Server «bestätigt» selbst (gefälschte Signatur des Admins): der Dienst prüft die Kette selbst.
+  await u.pool.query(
+    'UPDATE bestaetigung SET bestaetigt = now(), bestaetigt_von = $2, signatur = $3 WHERE konto_id = $1',
+    [f.id, admin.id, require('node:crypto').randomBytes(64)]);
+  e = await d.lauf();
+  assert.ok(!(await zugangVon(f.id))?.zugang_versiegelt, 'gefälschte Bestätigung zählt nicht');
+  // Eine echte Bestätigung von annas Schlüssel, vom Server auf Doras Konto umgehängt: zählt auch nicht.
+  const echt = (await u.pool.query('SELECT signatur FROM bestaetigung WHERE konto_id = $1', [anna.id])).rows[0].signatur;
+  await u.pool.query('UPDATE bestaetigung SET bestaetigt = now(), bestaetigt_von = $2, signatur = $3, widerrufen = NULL WHERE konto_id = $1',
+    [f.id, admin.id, echt]);
+  e = await d.lauf();
+  assert.ok(!(await zugangVon(f.id))?.zugang_versiegelt, 'Bestätigung eines anderen Schlüssels zählt nicht');
+
+  // Der Admin, der den Dienst bestätigt hat, braucht keine weitere Bestätigung (seine Signatur über
+  // die Dienstschlüssel zeigt, dass sein Schlüssel echt ist) – ein anderer Admin schon.
+  const admin2 = await person('h2-admin2', ['technik', 'h2-gruppe']);
+  benutzer(admin.sub, ['technik', 'h2-gruppe']);
+  e = await d.lauf();
+  assert.ok(e.wartet.includes('Person h2-admin2'));
+  assert.ok(!e.wartet.includes('Person h2-admin'));
+  await oeffnen(admin, tId);
+  assert.ok(!(await zugangVon(admin2.id))?.zugang_versiegelt);
 });

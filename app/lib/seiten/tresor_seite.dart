@@ -8,6 +8,7 @@ import '../dienste/gruppen.dart';
 import '../dienste/tresor_dienst.dart';
 import '../werkzeuge.dart';
 import 'eintrag_seite.dart';
+import 'fassungen_dialog.dart';
 import 'einstellungen.dart';
 import 'generator_dialog.dart';
 import 'gesundheit_seite.dart';
@@ -50,8 +51,47 @@ class _TresorSeiteState extends State<TresorSeite> {
     if (z != null) _oeffnen(z);
   }
 
+  /// Zugang von einem Mitglied, dessen Schlüssel die App noch nicht kennt:
+  /// Prüfcode mit dieser Person vergleichen, erst dann öffnen.
+  Future<void> _ausstellerPruefen(TresorInfo t, Aussteller a) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(t.anzeigeName),
+        content: SizedBox(
+          width: 440,
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('${a.name} hat dir Zugang zu diesem Tresor gegeben. Die App kennt den Schlüssel von ${a.name} noch nicht. '
+                'Vergleiche den Prüfcode mit ${a.name} – persönlich oder am Telefon, nicht per Mail. '
+                'In der App von ${a.name} steht er unter Einstellungen, «Mein Prüfcode».'),
+            const SizedBox(height: 12),
+            PruefcodeAnzeige(d.pruefcodeVonSchluessel(a.schluessel)),
+            const SizedBox(height: 12),
+            const Hinweis('Stimmt er nicht, nicht bestätigen und die Technik informieren: Dann hat jemand einen fremden '
+                'Schlüssel untergeschoben.', art: HinweisArt.warnung),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Später')),
+          FilledButton(key: const Key('aussteller-stimmt'), onPressed: () => Navigator.pop(c, true), child: const Text('Stimmt überein')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await d.ausstellerBestaetigen(t);
+    } catch (e) {
+      if (mounted) zeigeMeldung(context, TresorDienst.fehlerText(e), fehler: true);
+    }
+    if (mounted) setState(() {});
+  }
+
   Future<void> _waehlen(TresorInfo t) async {
     Navigator.of(context).maybePop(); // Drawer zu
+    if (t.aussteller case final a?) {
+      await _ausstellerPruefen(t, a);
+      return;
+    }
     if (!t.aktiv || t.problem != null) {
       await showDialog<void>(
         context: context,
@@ -125,7 +165,9 @@ class _TresorSeiteState extends State<TresorSeite> {
               _ => Icons.group_outlined,
             }),
             title: Text(t.anzeigeName),
-            subtitle: t.problem != null
+            subtitle: t.aussteller != null
+                ? const Text('wartet auf Prüfung')
+                : t.problem != null
                 ? const Text('lässt sich nicht öffnen')
                 : t.aktiv
                 ? Text(t.persoenlich ? 'nur du' : '${t.artText} · ${t.rolle.text}')
@@ -287,8 +329,10 @@ class _TresorSeiteState extends State<TresorSeite> {
         )),
       if (wartenAufAdmin.isNotEmpty)
         abstand(Hinweis(
-          'Dein Schlüssel hat sich geändert (Konto zurückgesetzt). Ein Admin muss ihn bestätigen, bevor du wieder Zugang zu '
-          '${wartenAufAdmin.map((t) => '«${t.adGruppe}»').join(', ')} bekommst. Warst du das nicht, melde dich sofort bei der Technik.',
+          'Ein Admin muss deinen Schlüssel bestätigen, bevor du Zugang zu '
+          '${wartenAufAdmin.map((t) => '«${t.adGruppe}»').join(', ')} bekommst (neu in der Gruppe oder Konto zurückgesetzt). '
+          'Vergleicht dazu deinen Prüfcode (Einstellungen, «Mein Prüfcode»). Hast du dein Konto nicht selbst zurückgesetzt, '
+          'melde dich sofort bei der Technik.',
           art: HinweisArt.warnung,
         )),
       if (d.wartende.isNotEmpty)
@@ -309,10 +353,15 @@ class _TresorSeiteState extends State<TresorSeite> {
       for (final w in d.wechsel)
         abstand(WarnKarte(
           titel: 'Schlüssel von «${w.tresorName}» gewechselt',
-          text: w.zuAendern.isEmpty
-              ? 'Weil ${w.entfernte.join(', ')} nicht mehr Mitglied ist.'
-              : '${w.zuAendern.length} ${w.zuAendern.length == 1 ? 'Passwort sollte' : 'Passwörter sollten'} geändert werden, '
-                    'weil ${w.entfernte.join(', ')} sie gesehen haben könnte.',
+          text: [
+            if (w.zuAendern.isEmpty && w.entfernte.isNotEmpty) 'Weil ${w.entfernte.join(', ')} nicht mehr Mitglied ist.',
+            if (w.zuAendern.isNotEmpty)
+              '${w.zuAendern.length} ${w.zuAendern.length == 1 ? 'Passwort sollte' : 'Passwörter sollten'} geändert werden, '
+                  'weil ${w.entfernte.join(', ')} sie gesehen haben könnte.',
+            if (w.ausgelassen.isNotEmpty)
+              'Ohne geprüften Schlüssel, darum nicht mitgenommen: ${w.ausgelassen.join(', ')}. '
+                  'Sie warten jetzt auf Freischaltung mit Prüfcode.',
+          ].join(' '),
           aktion: TextButton(
             key: const Key('zu-aendern'),
             onPressed: () => zuAendernZeigen(context, d, w, oeffnen: _oeffnenId),
@@ -457,10 +506,15 @@ class _TresorSeiteState extends State<TresorSeite> {
 
   Widget _zeile(EintragZustand z) {
     if (z.kaputt) {
-      return const ListTile(
-        leading: Icon(Icons.error_outline),
-        title: Text('Eintrag lässt sich nicht öffnen'),
-        subtitle: Text('Er wurde verändert oder gehört zu einem anderen Schlüssel.'),
+      return ListTile(
+        key: Key('kaputt-${z.id}'),
+        leading: const Icon(Icons.error_outline),
+        title: const Text('Eintrag lässt sich nicht öffnen'),
+        subtitle: const Text('Er wurde verändert oder gehört zu einem anderen Schlüssel. Tippen: frühere Fassungen.'),
+        onTap: () async {
+          await fassungenZeigen(context, d, z);
+          if (mounted) setState(() {});
+        },
       );
     }
     final e = z.eintrag!;

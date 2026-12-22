@@ -79,6 +79,8 @@ class PasswortApi {
       _anfrage('DELETE', '/tresore/$tresor/eintraege/$id?basisVersion=$basisVersion');
   Future<Map<String, dynamic>> eintragWiederherstellen(String tresor, String id, int basisVersion) =>
       _anfrage('POST', '/tresore/$tresor/eintraege/$id/wiederherstellen', {'basisVersion': basisVersion});
+  /// Frühere Fassungen eines Eintrags (die letzten fünf, neueste zuerst).
+  Future<Map<String, dynamic>> eintragVerlauf(String tresor, String id) => _anfrage('GET', '/tresore/$tresor/eintraege/$id/verlauf');
 
   Future<List<Map<String, dynamic>>> protokoll() async =>
       ((await _anfrage('GET', '/protokoll'))['protokoll'] as List).cast<Map<String, dynamic>>();

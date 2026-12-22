@@ -400,6 +400,11 @@ void main() {
           // fremde Anfragen: 404, zählen nicht
           expect((await holen(rueck.replace(path: '/anders', query: 'code=x'))).$1, 404);
           expect((await holen(rueck)).$1, 404, reason: 'ohne code/error');
+          // T3: fremder oder fehlender state → 400, Port bleibt offen, die echte Rückkehr zählt danach
+          expect((await holen(rueck.replace(queryParameters: {'code': 'fremd', 'state': 'falsch'}))).$1, 400);
+          expect((await holen(rueck.replace(queryParameters: {'code': 'fremd'}))).$1, 400);
+          expect((await holen(rueck.replace(queryParameters: {'error': 'access_denied', 'state': 'falsch'}))).$1, 400,
+              reason: 'fremdes error bricht die Anmeldung nicht ab');
           final (status, text) = await holen(rueck.replace(queryParameters: {'code': 'abc', 'state': u.queryParameters['state']}));
           expect(status, 200);
           expect(text, contains('Angemeldet'));

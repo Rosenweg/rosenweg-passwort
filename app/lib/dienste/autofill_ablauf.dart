@@ -36,7 +36,7 @@ class AutofillAnfrage {
   static AutofillAnfrage? ausKanal(Map<String, Object?>? m) {
     if (m == null) return null;
     final herkunft = switch (m['art']) {
-      'web' => AutofillHerkunft.web(m['domain'] as String, browser: m['browser'] as String?),
+      'web' => AutofillHerkunft.web(m['domain'] as String, browser: m['browser'] as String?, unsicher: m['schema'] != 'https'),
       'app' => AutofillHerkunft.app(m['paket'] as String,
           appName: m['appName'] as String?, zertifikate: [for (final z in (m['zertifikate'] as List? ?? const [])) z as String]),
       _ => null,

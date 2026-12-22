@@ -40,22 +40,26 @@ abstract class Rueckweg {
   Future<String?> abholen();
 
   /// Vor jeder Anmeldung: Empfang vorbereiten. Ergebnis ist die redirect_uri
-  /// (Android fest, Computer mit frischem Port).
-  Future<String> vorbereiten();
+  /// (Android fest, Computer mit frischem Port). [state]: nur eine Antwort mit
+  /// genau diesem state zählt (der Computer weist andere gleich ab).
+  Future<String> vorbereiten({String? state});
 
   /// Nach der Anmeldung (oder dem Abbruch): Empfang beenden.
   Future<void> beenden();
 }
 
 class KanalRueckweg implements Rueckweg {
-  KanalRueckweg(this.kanal);
+  KanalRueckweg(this.kanal, {this.ruecksprung = AppAnmeldung.ruecksprung});
   final GeraetKanal kanal;
+
+  /// Eigenes Schema oder (geprüfter App-Link) https, siehe [OidcEinstellungen.appRuecksprung].
+  final String ruecksprung;
   @override
   Stream<String> get rueckkehr => kanal.rueckkehr;
   @override
   Future<String?> abholen() => kanal.rueckkehrAbholen();
   @override
-  Future<String> vorbereiten() async => AppAnmeldung.ruecksprung;
+  Future<String> vorbereiten({String? state}) async => ruecksprung;
   @override
   Future<void> beenden() async {}
 }
@@ -244,7 +248,7 @@ class AppAnmeldung implements Anmeldung, Abbrechbar, StillFaehig {
       }
     }
     if (nurStill) throw AnmeldeFehler('Still nicht möglich.');
-    final adresse = await rueckweg.vorbereiten();
+    final adresse = await rueckweg.vorbereiten(state: state);
     final merken = <String, dynamic>{'v': verifier, 's': state, 'r': adresse, 'n': ?nonce, 'a': ?auftrag};
     await ablage.schreiben(_auftragSchluessel, jsonEncode(merken));
     final ziel = Uri.parse(d['authorization_endpoint'] as String).replace(queryParameters: {

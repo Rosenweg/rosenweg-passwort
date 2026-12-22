@@ -156,6 +156,26 @@ void main() {
       expect(t.last.zuordnung, Zuordnung.subdomain);
     });
 
+    test('T4: ohne https nur genau gespeicherte http-Adressen; Speichern merkt http', () {
+      final alle = [
+        te(Eintrag(titel: 'https', passwort: 'x', urls: ['https://router.example']), id: '1'),
+        te(Eintrag(titel: 'ohne Schema', passwort: 'x', urls: ['router.example']), id: '2'),
+        te(Eintrag(titel: 'http', passwort: 'x', urls: ['http://router.example/login']), id: '3'),
+        te(Eintrag(titel: 'http andere', passwort: 'x', urls: ['http://anders.example']), id: '4'),
+      ];
+      const unsicher = AutofillHerkunft.web('router.example', unsicher: true);
+      expect([for (final x in auswaehlen(unsicher, alle)) x.eintrag.titel], ['http']);
+      expect([for (final x in auswaehlen(const AutofillHerkunft.web('router.example'), alle)) x.eintrag.titel],
+          ['http', 'https', 'ohne Schema']);
+      expect(neuerEintrag(unsicher, benutzer: 'a', passwort: 'p').urls, ['http://router.example']);
+      // vom Kanal: nur «https» gilt als sicher (fehlt das Schema, vor Android 9: unsicher)
+      AutofillHerkunft h(Object? schema) =>
+          AutofillAnfrage.ausKanal({'modus': 'fuellen', 'art': 'web', 'domain': 'bank.ch', 'schema': schema})!.herkunft;
+      expect(h('https').unsicher, isFalse);
+      expect(h('http').unsicher, isTrue);
+      expect(h(null).unsicher, isTrue);
+    });
+
     test('Auswahl für Apps: Signatur vor Asset Links vor Paketname', () {
       final alle = [
         te(Eintrag(titel: 'Nur Paket', passwort: 'x', urls: ['androidapp://ch.bank.app']), id: '1'),
@@ -379,6 +399,9 @@ void main() {
       final bert = await handy('bert');
       await anna.mitgliedHinzufuegen(team, bert.d.kontoId!, Rolle.lesen);
       await anna.freischalten(anna.wartende.single);
+      // bert vergleicht annas Prüfcode (unbekannter Aussteller, H1)
+      await bert.d.tresoreLaden();
+      await bert.d.ausstellerBestaetigen(bert.d.tresore.firstWhere((t) => t.id == team));
 
       final b = FakeBruecke(AutofillAnfrage(
           modus: AutofillModus.speichern, herkunft: const AutofillHerkunft.web('login.bank.ch'), benutzer: 'team', passwort: 'p'));

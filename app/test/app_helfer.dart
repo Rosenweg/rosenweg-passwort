@@ -121,7 +121,7 @@ class TestRueckweg implements Rueckweg {
   @override
   Stream<String> get rueckkehr => _c.stream;
   @override
-  Future<String> vorbereiten() async => AppAnmeldung.ruecksprung;
+  Future<String> vorbereiten({String? state}) async => AppAnmeldung.ruecksprung;
   @override
   Future<void> beenden() async {}
   @override

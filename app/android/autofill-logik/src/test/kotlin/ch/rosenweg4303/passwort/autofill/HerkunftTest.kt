@@ -81,4 +81,17 @@ class HerkunftTest {
         assertFalse(Browserliste.finden("com.android.chrome")!!.signaturPasst(listOf("19:75:B2:F1:71:77:BC:89:A5:DF:F3:1F:9E:64:A6:CA:E2:81:A5:3D:C1:D1:D5:9B:1D:14:7F:E1:C8:2A:FA:00")),
             "userdebug-Schluessel gilt nicht")
     }
+
+    @Test
+    fun `T4 - nur https gilt als sicher`() {
+        val https = Herkunftspruefung.pruefen("com.android.chrome", "bank.ch", listOf(chrome), eigen, "https") as Herkunft.Web
+        assertTrue(https.sicher)
+        val http = Herkunftspruefung.pruefen("com.android.chrome", "bank.ch", listOf(chrome), eigen, "http") as Herkunft.Web
+        assertEquals("http", http.schema)
+        assertFalse(http.sicher)
+        val unbekannt = Herkunftspruefung.pruefen("com.android.chrome", "bank.ch", listOf(chrome), eigen) as Herkunft.Web
+        assertFalse(unbekannt.sicher, "ohne Schema (vor Android 9) nicht sicher")
+        val komisch = Herkunftspruefung.pruefen("com.android.chrome", "bank.ch", listOf(chrome), eigen, "javascript") as Herkunft.Web
+        assertNull(komisch.schema)
+    }
 }

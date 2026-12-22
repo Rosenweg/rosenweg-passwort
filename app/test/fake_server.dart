@@ -15,6 +15,7 @@ class FakeServer {
   final mitglieder = <String, Map<String, Map<String, dynamic>>>{}; // tresor → konto → Mitglied
   final entfernt = <String, List<String>>{}; // tresor → Konto-IDs
   final eintraege = <String, Map<String, Map<String, dynamic>>>{}; // tresor → id → Eintrag
+  final verlauf = <String, List<Map<String, dynamic>>>{}; // Eintrag-ID → frühere Fassungen (neueste zuerst)
   final ablage = <String, (int, String?)>{};
   var _aenderung = 0;
   final admins = <String>{};
@@ -327,6 +328,7 @@ class FakeApi implements PasswortApi {
           {
             'kontoId': k, 'name': s.konten[k]!['name'], 'rolle': m['rolle'], 'status': m['status'], 'quelle': m['quelle'],
             'ersetzt': m['ersetzt'], 'zugangVon': m['von'],
+            if (m['status'] == 'aktiv' && m['versiegelt'] != null) 'zugang': {'versiegelt': m['versiegelt'], 'signatur': m['signatur']},
             'schluessel': {'boxPublic': s.konten[k]!['boxPublic'], 'signPublic': s.konten[k]!['signPublic'], 'signatur': s.konten[k]!['signatur']},
           },
       ],
@@ -386,11 +388,24 @@ class FakeApi implements PasswortApi {
     final e = (s.eintraege[t] ?? {})[id];
     if (e == null) throw _fehler(404, 'nicht_gefunden');
     if (e['version'] != d['basisVersion']) throw _fehler(409, 'konflikt', {'aktuell': e});
+    final v = s.verlauf[id] ??= [];
+    v.insert(0, {
+      'version': e['version'], 'umschlag': e['umschlag'], 'schluesselVersion': e['schluesselVersion'], 'geaendert': e['geaendert'],
+      'geaendertVon': null, 'ersetzt': DateTime.now().toUtc().toIso8601String(), 'ersetztVon': _ich,
+    });
+    if (v.length > 5) v.removeRange(5, v.length);
     e.addAll({
       'umschlag': d['umschlag'], 'schluesselVersion': d['schluesselVersion'], 'version': (e['version'] as int) + 1,
       'aenderung': ++s._aenderung, 'geaendert': DateTime.now().toUtc().toIso8601String(),
     });
     return e;
+  }
+
+  @override
+  Future<Map<String, dynamic>> eintragVerlauf(String t, String id) async {
+    _mitglied(t);
+    if ((s.eintraege[t] ?? {})[id] == null) throw _fehler(404, 'nicht_gefunden');
+    return {'fassungen': [...?s.verlauf[id]]};
   }
 
   @override
@@ -400,8 +415,21 @@ class FakeApi implements PasswortApi {
     if (d['basisVersion'] != tr['version']) throw _fehler(409, 'schluessel_veraltet');
     final aktive = {for (final MapEntry(:key, :value) in s.mitglieder[t]!.entries) if (value['status'] == 'aktiv') key};
     final zugaenge = (d['zugaenge'] as List).cast<Map<String, Object?>>();
-    if (zugaenge.length != aktive.length || !zugaenge.every((z) => aktive.contains(z['kontoId']))) {
+    final ausgelassen = (d['ausgelassen'] as List? ?? const []).cast<String>();
+    if (zugaenge.length + ausgelassen.length != aktive.length ||
+        !zugaenge.every((z) => aktive.contains(z['kontoId'])) ||
+        !ausgelassen.every((k) => aktive.contains(k) && k != _ich)) {
       throw _fehler(409, 'mitglieder_geaendert');
+    }
+    for (final k in ausgelassen) {
+      s.mitglieder[t]![k]!
+        ..['status'] = 'ausstehend'
+        ..remove('versiegelt')
+        ..remove('signatur')
+        ..remove('von');
+    }
+    for (final e in (s.eintraege[t] ?? {}).keys) {
+      s.verlauf.remove(e);
     }
     final alle = s.eintraege[t] ?? {};
     final neu = (d['eintraege'] as List).cast<Map<String, Object?>>();
@@ -423,7 +451,7 @@ class FakeApi implements PasswortApi {
         s.hinweisFuer(k, t, {'version': v, 'eintraege': alle.keys.toList(), 'entfernt': <String>[]});
       }
     }
-    return {'schluesselVersion': v, 'zuAendern': warEntfernt ? alle.keys.toList() : <String>[]};
+    return {'schluesselVersion': v, 'zuAendern': warEntfernt ? alle.keys.toList() : <String>[], 'ausgelassen': ausgelassen};
   }
 
   // ───── Verwaltete AD-Tresore, Bestätigungen, Hinweise ─────

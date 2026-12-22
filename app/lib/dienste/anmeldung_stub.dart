@@ -12,7 +12,12 @@ import 'loopback.dart';
 /// des Systems (Station: nur im Arbeitsspeicher, dafür still per Kerberos). Sonst (Tests): keine Anmeldung.
 Anmeldung erstellen(OidcEinstellungen e, {bool nurGespeichert = false}) {
   final kanal = GeraetKanal.android;
-  if (kanal != null) return AppAnmeldung(e, rueckweg: KanalRueckweg(kanal), ablage: SichereTokenAblage(), nurGespeichert: nurGespeichert);
+  if (kanal != null) {
+    return AppAnmeldung(e,
+        rueckweg: KanalRueckweg(kanal, ruecksprung: e.appRuecksprung ?? AppAnmeldung.ruecksprung),
+        ablage: SichereTokenAblage(),
+        nurGespeichert: nurGespeichert);
+  }
   final d = DesktopUmgebung.aktuell;
   if (d != null) {
     return AppAnmeldung(

@@ -22,7 +22,10 @@ enum HerkunftArt { web, app }
 
 /// Woher die Anfrage kommt (vom Kotlin-Teil geprüft).
 class AutofillHerkunft {
-  const AutofillHerkunft.web(String this.domain, {this.browser})
+  /// [unsicher]: Die Seite kam nicht sicher über https (http, oder das Schema ist
+  /// unbekannt, vor Android 9). Dann passen nur Einträge, die genau diese
+  /// http-Adresse gespeichert haben.
+  const AutofillHerkunft.web(String this.domain, {this.browser, this.unsicher = false})
       : art = HerkunftArt.web,
         paket = null,
         appName = null,
@@ -31,13 +34,15 @@ class AutofillHerkunft {
   const AutofillHerkunft.app(String this.paket, {this.appName, this.zertifikate = const []})
       : art = HerkunftArt.app,
         domain = null,
-        browser = null;
+        browser = null,
+        unsicher = false;
 
   final HerkunftArt art;
 
   /// Web: Rechnername der Seite (klein, ASCII).
   final String? domain;
   final String? browser;
+  final bool unsicher;
 
   /// App: Paketname, Name und SHA-256 der Signierzertifikate (Hex, klein).
   final String? paket;
@@ -100,6 +105,12 @@ String? hostVon(String url) {
     h = h.substring(0, h.length - 1);
   }
   return h.isEmpty ? null : h;
+}
+
+/// Ist [url] ausdrücklich eine http-Adresse (nicht https) mit genau dem Rechnernamen [domain]?
+bool httpGenau(String url, String domain) {
+  final u = url.trim();
+  return u.toLowerCase().startsWith('http://') && hostVon(u) == domain.toLowerCase();
 }
 
 /// Paketname aus `androidapp://<paket>`, sonst null.
@@ -185,7 +196,11 @@ List<Treffer> auswaehlen(AutofillHerkunft herkunft, Iterable<TresorEintrag> alle
       if (x != null && (beste == null || x.index < beste!.index)) beste = x;
     }
 
-    if (herkunft.web) {
+    if (herkunft.web && herkunft.unsicher) {
+      // Ohne https nur genau die gespeicherte http-Adresse (kein Ausfüllen einer
+      // https-Anmeldung in eine Seite, die jemand unterwegs verändern kann).
+      if (e.urls.any((u) => httpGenau(u, herkunft.domain!))) nehmen(Zuordnung.domain);
+    } else if (herkunft.web) {
       for (final u in e.urls) {
         final h = hostVon(u);
         if (h != null) nehmen(domainZuordnung(herkunft.domain!, h));
@@ -228,6 +243,10 @@ Eintrag neuerEintrag(AutofillHerkunft h, {required String benutzer, required Str
 
 /// Adresse bzw. App (mit Signatur) im Eintrag nachtragen, falls sie fehlt.
 void herkunftErgaenzen(Eintrag e, AutofillHerkunft h) {
+  if (h.web && h.unsicher) {
+    if (!e.urls.any((u) => httpGenau(u, h.domain!))) e.urls.add('http://${h.domain}');
+    return;
+  }
   if (h.web) {
     if (!e.urls.any((u) => hostVon(u) != null && domainZuordnung(h.domain!, hostVon(u)!) != null)) e.urls.add('https://${h.domain}');
     return;
