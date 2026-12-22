@@ -18,6 +18,8 @@ services:
       # AD-Abgleich (Etappe 2): authentik-API, nur lesend. Ohne Token aus.
       AUTHENTIK_API_URL: ${AUTHENTIK_API_URL:-}
       AUTHENTIK_API_TOKEN: ${AUTHENTIK_API_TOKEN:-}
+      # Achte Prüfung: nur zur Not (authentik über http:), sonst leer lassen
+      AUTHENTIK_UNSICHER: ${AUTHENTIK_UNSICHER:-}
       ABGLEICH_MINUTEN: ${ABGLEICH_MINUTEN:-15}
       ADMIN_GRUPPEN: ${ADMIN_GRUPPEN:-technik,präsident,praesident}
       TRESOR_DIENST_TOKEN_SHA256: ${TRESOR_DIENST_TOKEN_SHA256:-}

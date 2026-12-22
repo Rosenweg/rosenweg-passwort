@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Einstellungen nur aus Umgebungsvariablen (siehe README, «Betrieb»).
 'use strict';
+const { transportPruefen } = require('./authentik');
 
 /**
  * SHA-256 des Rosenweg-Signierzertifikats (alle Rosenweg-Android-Apps, auch
@@ -8,9 +9,28 @@
  */
 const ROSENWEG_ZERTIFIKAT = '7B:3B:AC:26:E8:2B:61:03:54:6B:96:86:1D:CF:1B:B8:9B:32:39:42:4F:F1:1F:DF:68:49:75:CF:78:C5:A5:AE';
 
+/**
+ * Achte Prüfung (P8-H2): authentik nur über https: (normale TLS-Prüfung von Node), wie der
+ * Tresor-Dienst seit der siebten Prüfung. Über diese Adressen holt der Server die JWKS (prüft
+ * damit jedes Token) und Benutzer/Gruppen (AD-Abgleich, mit API-Token). http: nur mit
+ * AUTHENTIK_UNSICHER=1 – dann nennt die Liste die Variablen (server.js warnt deutlich).
+ * NODE_TLS_REJECT_UNAUTHORIZED=0 verweigert der Server. Wirft AuthentikFehler.
+ */
+function transportListe(env, adressen) {
+  const unsicher = env.AUTHENTIK_UNSICHER === '1';
+  return adressen.filter(([, url]) => url)
+    .filter(([name, url]) => transportPruefen(name, url, { unsicher, env, wer: 'der Passwort-Server' }))
+    .map(([name]) => name);
+}
+
 function lesen(env = process.env) {
   const issuer = (env.OIDC_ISSUER || 'https://authentik.rosenweg4303.ch/application/o/passwort/').replace(/\/?$/, '/');
+  const authentikHttp = transportListe(env, [
+    ['OIDC_ISSUER', issuer], ['OIDC_ISSUER_INTERN', env.OIDC_ISSUER_INTERN || ''], ['AUTHENTIK_API_URL', env.AUTHENTIK_API_URL || ''],
+  ]);
   return {
+    // Variablen, über die authentik mit http: angesprochen wird (nur mit AUTHENTIK_UNSICHER=1).
+    authentikHttp,
     port: Number(env.PORT || 3000),
     datenbank: env.DATABASE_URL || 'postgres://passwort@localhost:5432/passwort',
     oidc: {
