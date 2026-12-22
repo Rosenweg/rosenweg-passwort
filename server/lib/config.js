@@ -74,6 +74,13 @@ function lesen(env = process.env) {
     anhangMaxBytes: (env.ANHANG_MAX_MB === undefined ? 10 : Number(env.ANHANG_MAX_MB)) * 1024 * 1024,
     anhangQuoteBytes: (env.ANHANG_QUOTE_MB === undefined ? 100 : Number(env.ANHANG_QUOTE_MB)) * 1024 * 1024,
     // So lange liegen gelöschte Anhänge im Papierkorb, dann löscht der Server sie endgültig.
+    // Mail-Hinweis bei offenen Bestätigungen (Migration 013): interne Route der Haupt-API
+    // (https://…/api/intern/passwort/mail-hinweis) und ihr Dienst-Token. Leer = aus.
+    mailHinweis: {
+      url: (env.PASSWORT_MAIL_URL || '').trim(),
+      token: (env.PASSWORT_MAIL_TOKEN || '').trim(),
+      sekunden: env.MAIL_HINWEIS_S === undefined ? 60 : Number(env.MAIL_HINWEIS_S),
+    },
     anhangPapierkorbTage: env.ANHANG_PAPIERKORB_TAGE === undefined ? 30 : Number(env.ANHANG_PAPIERKORB_TAGE),
   };
 }

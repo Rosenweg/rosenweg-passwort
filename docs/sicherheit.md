@@ -366,6 +366,26 @@ Schutz und Grenzen:
 - **Verfügbarkeit:** Fehlen alle Wege, fragt die App wie bisher ab (Freigaben alle 10 s, sonst beim
   Öffnen); mit Strom seltener (alle 5 min). Ein Server ohne FCM- oder MQTT-Zugang läuft weiter.
 
+### Mail-Hinweis bei offenen Bestätigungen (0.8.8)
+
+Zusätzlich zu den Signalen bekommen Admins eine Mail, wenn eine Bestätigung wartet
+(`server/lib/mailhinweis.js`). Inhalt nur Art (feste Liste) und Name der betroffenen Person plus
+Link – **nie** Prüfcode, Schlüssel, Tresornamen oder Gruppen: Wer die Mail liest (Postfach, Mailserver
+unterwegs), erfährt, dass eine Person einen Schlüssel bestätigt haben möchte, mehr nicht. Bestätigt
+wird weiter nur in der App mit Prüfcode-Vergleich und frischer Anmeldung.
+
+- **Empfänger** aus dem authentik-Abgleich (sub → E-Mail, aktiv, Admin-Gruppe), nie aus Client-Angaben
+  oder dem Access-Token. Abmelden je Konto (`konto.mail_hinweis`).
+- **Versand** über die Haupt-API (`POST /api/intern/passwort/mail-hinweis`, nur `https://`, eigenes
+  Dienst-Token `PASSWORT_MAIL_TOKEN`). Die Haupt-API schreibt den Text selbst, lässt im Namen nur
+  Buchstaben/Leerzeichen/`-`/`'` stehen und sendet nur an aktive Personen ihrer Admin-Gruppen, mit
+  Grenzen je Empfänger und insgesamt. Wer das Token hat, kann damit höchstens diese feste Mail an
+  Admins auslösen (Belästigung, Phishing-Versuch mit einem Namen ohne Link) – nicht an Dritte, nicht
+  mit eigenem Text.
+- **Menge:** eine Mail beim Entstehen, höchstens 3 Erinnerungen (24 h, dann alle 3 Tage). Ein
+  böswilliger Tresor-Dienst oder jemand, der viele Bestätigungen anfragen lässt, löst höchstens so
+  viele Mails aus, wie es offene Bestätigungen gibt (gebündelt je Lauf), begrenzt von der Haupt-API.
+
 ## Einmalcodes und Passwort-Gesundheit (Etappe 4a)
 
 **Einmalcodes (TOTP) im selben Tresor wie das Passwort.** Wer den Tresor öffnet, hat beide

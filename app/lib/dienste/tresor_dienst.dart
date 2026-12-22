@@ -235,6 +235,12 @@ class TresorDienst extends ChangeNotifier {
   /// Admins: wie viele Bestätigungen (Tresor-Dienst, geänderte Schlüssel) offen sind.
   int offeneBestaetigungen = 0;
 
+  /// Admins: Mail bei offenen Bestätigungen an? null = Server kennt das nicht (vor 0.8.8).
+  bool? mailHinweisAn;
+
+  /// Kann der Server solche Mails senden (Haupt-API eingerichtet)?
+  bool mailHinweisEingerichtet = false;
+
   /// Meldung zur Bestätigung nach der frischen Anmeldung (erledigt oder Fehler).
   String? dienstMeldung;
 
@@ -644,6 +650,9 @@ class TresorDienst extends ChangeNotifier {
     nutzerEmail = n['email'] as String?;
     admin = n['admin'] == true;
     offeneBestaetigungen = n['offeneBestaetigungen'] as int? ?? 0;
+    final mh = n['mailHinweis'];
+    mailHinweisAn = mh is Map ? mh['an'] != false : null;
+    mailHinweisEingerichtet = mh is Map && mh['eingerichtet'] == true;
     _kontoDaten = ich['konto'] as Map<String, dynamic>?;
     geraete = (ich['geraete'] as List).cast<Map<String, dynamic>>();
     await _appHuellePruefen();
@@ -1043,6 +1052,13 @@ class TresorDienst extends ChangeNotifier {
     }
   }
 
+  /// Mail bei offenen Bestätigungen an- oder abmelden (Einstellungen, nur Admins).
+  Future<void> mailHinweisSetzen(bool an) async {
+    await api.mailHinweisSetzen(an);
+    mailHinweisAn = an;
+    notifyListeners();
+  }
+
   /// Antwort auf «Ist das dein persönliches Gerät?» (oder der Schalter in
   /// den Einstellungen): ja = Konto-Hülle anlegen, nein = keine Hülle und eine
   /// vorhandene entfernen. Gilt für diesen Browser und diese Person.
@@ -1284,6 +1300,8 @@ class TresorDienst extends ChangeNotifier {
       neueFreigabe = null;
       nutzerName = '';
       nutzerEmail = null;
+      mailHinweisAn = null;
+      mailHinweisEingerichtet = false;
       _setze(AppPhase.laden);
       await starten();
     } finally {

@@ -1309,6 +1309,72 @@ dann wieder offen, und nach einem erneuten Update trägt 0.8.7 die ersetzten Kon
 Schlüssel-Fingerabdruck nach (Konto-ID). Zurück auf http nur über
 `.env.vor-https`, und nur kurz.
 
+## 26. Mail-Hinweis bei offenen Bestätigungen (App 0.8.8+24, Migration 013)
+
+Admins bekommen eine kurze Mail «Im Passwort-Manager wartet eine Bestätigung» (nur Art und Name der
+Person, Link auf `https://passwort.rosenweg4303.ch`; nie Prüfcode oder Tresornamen), Erinnerungen
+nach 24 h, dann alle 3 Tage, höchstens 3 (README, «Mail-Hinweis bei offenen Bestätigungen»). Der
+Passwort-Server hat keine SMTP-Zugangsdaten: Er ruft die interne Route der **Haupt-API** auf
+(`POST /api/intern/passwort/mail-hinweis`, website `api/routes/passwort-mail.js`, Doku website
+`docs/email.md`), die den festen Text über ihren Mailweg (`loggedSendMail`, Gateway `noreply`) sendet.
+
+Reihenfolge: **Haupt-API mit der Route → Dienst-Token an beiden Orten → Passwort-Server (Migration
+013) → App 0.8.8.** Voraussetzung: Abschnitt 25 ist ausgerollt, `AUTHENTIK_API_URL` und
+`AUTHENTIK_API_TOKEN` sind beim Server gesetzt (die E-Mail der Admins kommt aus dem AD-Abgleich).
+Ohne Token läuft alles wie bisher (Log «Mail-Hinweis: aus (…)»); die App zeigt den Schalter dann mit
+dem Hinweis «Der Server sendet zurzeit keine Mails».
+
+1. **Haupt-API:** Website-PR «Interne Route: Mail-Hinweis des Passwort-Managers» mergen und wie üblich
+   auf CT 128 ausrollen. Ohne Token antwortet die Route 503 – das ist so gewollt (zu).
+2. **Dienst-Token anlegen** (einmal, von Hand, nie ins Repo):
+   ```bash
+   openssl rand -base64 48 | tr -d '\n'; echo     # mind. 32 Zeichen
+   ```
+   - im Passwortmanager ablegen (Eintrag «PASSWORT_MAIL_TOKEN – Haupt-API ↔ Passwort-Server»);
+   - **CT 128**, `/opt/rosenweg-core/.env`: `PASSWORT_MAIL_TOKEN=<TOKEN>` (Modus 0600 bleibt),
+     dann die API neu starten (`docker compose up -d` in `/opt/rosenweg-core`);
+   - **CT 152**, `/opt/rosenweg-passwort/.env`:
+     ```
+     PASSWORT_MAIL_URL=https://www.rosenweg4303.ch/api/intern/passwort/mail-hinweis
+     PASSWORT_MAIL_TOKEN=<TOKEN>
+     ```
+   Optional bei der Haupt-API `PASSWORT_MAIL_GRUPPEN` (Vorgabe `technik,präsident,praesident`, wie
+   `ADMIN_GRUPPEN` hier – bei Abweichung angleichen).
+3. **Erreichbarkeit prüfen** (aus CT 152, **ohne** echtes Token – erwartet `401`, nicht 404/503/Zeitüberschreitung):
+   ```bash
+   pct exec 152 -- curl -s -o /dev/null -w '%{http_code}\n' -X POST \
+     -H 'Authorization: Bearer falsch-falsch-falsch-falsch-falsch-falsch' -H 'Content-Type: application/json' \
+     -d '{}' https://www.rosenweg4303.ch/api/intern/passwort/mail-hinweis
+   ```
+   `503` heisst: Token bei der Haupt-API fehlt (Punkt 2). `404`: Route noch nicht ausgerollt (Punkt 1).
+4. **Compose nachführen:** `betrieb/compose.yml` neu nach `/opt/rosenweg-passwort/compose.yml`
+   kopieren (reicht `PASSWORT_MAIL_URL`, `PASSWORT_MAIL_TOKEN`, `MAIL_HINWEIS_S` durch):
+   `pct push 152 betrieb/compose.yml /opt/rosenweg-passwort/compose.yml`.
+5. **Server:** Dump ziehen (Abschnitt 7), dann Update wie unten. **Migration 013**
+   (`013_mail_hinweis.sql`: Spalte `konto.mail_hinweis`, Vorgabe an; Tabelle `mail_hinweis_stand`;
+   Trigger, der sie bei erledigten Bestätigungen leert) läuft beim Start. Im Log:
+   ```bash
+   docker compose logs --since 10m passwort | grep -E 'Mail-Hinweis'
+   ```
+   Erwartet: «Mail-Hinweis: an». Sonst steht der Grund in Klammern (URL/Token fehlen, nicht https,
+   kein authentik-API-Token).
+6. **Erster Lauf:** Sind beim Ausrollen schon Bestätigungen offen, bekommen die Admins nach etwa
+   20 s **eine** Mail dazu (danach Erinnerungen wie oben). Kontrolle in der Haupt-API:
+   `email_log` mit `trigger` `passwort-hinweis` bzw. `passwort-hinweis-erinnerung`. Im Log des
+   Passwort-Servers erscheinen nur Konto-IDs, nie Adressen.
+   - «abgewiesen (Haupt-API kennt die Adresse nicht als Admin)»: Die Person ist in der Haupt-API
+     (`users`) nicht aktiv oder nicht in einer Gruppe aus `PASSWORT_MAIL_GRUPPEN` (z. B. nie im Portal
+     angemeldet). Sie bekommt dann keine Mail; der Server versucht es nicht endlos.
+   - «fehlgeschlagen (HTTP 5xx/429 …)»: Der Server versucht es nach 15 min nochmals.
+7. **App 0.8.8** verteilen. Neu: Einstellungen → «Mail bei offenen Bestätigungen» (nur Admins, an
+   per Vorgabe). Ältere Apps: Admins können sich nicht abmelden, bekommen die Mails aber trotzdem.
+
+**Token wechseln:** neuen Wert wie in Punkt 2 an **beiden** Orten setzen, beide neu starten. Bis
+beide neu laufen, schlagen Mails fehl (Server versucht es nach 15 min nochmals).
+
+**Zurückrollen:** `PASSWORT_MAIL_TOKEN` in CT 152 leeren → aus. Image 0.8.7 läuft mit Migration 013
+weiter (neue Spalte und Tabelle stören nicht).
+
 ## Update / Zurückrollen
 
 ```bash

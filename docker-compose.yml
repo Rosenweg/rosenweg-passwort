@@ -26,6 +26,9 @@ services:
       KONTO_FRISCH_S: ${KONTO_FRISCH_S:-600}
       FREIGABE_ABLAUF_S: ${FREIGABE_ABLAUF_S:-600}
       TRUST_PROXY: ${TRUST_PROXY:-loopback, uniquelocal}
+      # Mail-Hinweis bei offenen Bestätigungen: interne Route der Haupt-API + Dienst-Token. Leer = aus.
+      PASSWORT_MAIL_URL: ${PASSWORT_MAIL_URL:-}
+      PASSWORT_MAIL_TOKEN: ${PASSWORT_MAIL_TOKEN:-}
     ports:
       - "${PORT_AUSSEN:-3000}:3000"
     read_only: true

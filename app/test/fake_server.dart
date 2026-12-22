@@ -35,6 +35,10 @@ class FakeServer {
   var _aenderung = 0;
   final admins = <String>{};
 
+  /// Mail bei offenen Bestätigungen: Konten, die sich abgemeldet haben; null = Server vor 0.8.8.
+  Set<String>? mailHinweisAus = <String>{};
+  var mailHinweisEingerichtet = true;
+
   /// Vom Tresor-Dienst signierte Admin-Liste ({dienstKonto, version, zeit, admins, signatur}); null = keine.
   Map<String, dynamic>? adminListe;
 
@@ -114,10 +118,25 @@ class FakeApi implements PasswortApi {
   Future<Map<String, dynamic>> ich() async {
     final id = s.kontoVonSub[sub];
     return {
-      'nutzer': {'name': 'Person $sub', 'email': '$sub@test', 'admin': s.admins.contains(sub)},
+      'nutzer': {
+        'name': 'Person $sub', 'email': '$sub@test', 'admin': s.admins.contains(sub),
+        if (s.admins.contains(sub) && id != null && s.mailHinweisAus != null)
+          'mailHinweis': {'an': !s.mailHinweisAus!.contains(id), 'eingerichtet': s.mailHinweisEingerichtet},
+      },
       'konto': id == null ? null : s.konten[id],
       'geraete': id == null ? <Object>[] : await geraete(),
     };
+  }
+
+  @override
+  Future<void> mailHinweisSetzen(bool an) async {
+    final aus = s.mailHinweisAus;
+    if (aus == null) throw _fehler(404, 'unbekannt');
+    if (an) {
+      aus.remove(_ich);
+    } else {
+      aus.add(_ich);
+    }
   }
 
   // ───── Geräte, Entsperren mit dem Konto, Freigaben ─────
