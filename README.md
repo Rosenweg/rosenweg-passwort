@@ -121,7 +121,8 @@ Noch nicht: Play Store.
 |---|---|---|
 | `PASSWORT_API_URL` | `https://passwort.rosenweg4303.ch/api/v1` | Passwort-Server |
 | `TRESOR_DIENST_TOKEN` | – | Anmeldegeheimnis; beim Server steht nur der SHA-256 |
-| `AUTHENTIK_API_URL`, `AUTHENTIK_API_TOKEN` | – | eigenes authentik-Dienstkonto, nur lesend |
+| `AUTHENTIK_API_URL`, `AUTHENTIK_API_TOKEN` | – | eigenes authentik-Dienstkonto, nur lesend. Seit 0.8.7 nur `https:` (z. B. `https://authentik.rosenweg4303.ch`), sonst startet der Dienst nicht |
+| `AUTHENTIK_UNSICHER` | – | `1` erlaubt `http:` zu authentik nur zur Not – dann dauerhaft ALARM `authentik_http` (Healthcheck rot) |
 | `ADMIN_GRUPPEN` | `technik,präsident,praesident` | wer Schlüssel bestätigen darf |
 | `DIENST_SEKUNDEN` | `600` | Rückfall: Abstand der Läufe ohne Signal (sonst läuft der Dienst bei jedem Signal des Servers, Etappe 3d; Änderungen der AD-Gruppen in authentik sieht er nur so) |
 | `DIENST_DATEN` | `/daten` | Ordner der Schlüsseldatei `dienst-schluessel.json` (0600) |

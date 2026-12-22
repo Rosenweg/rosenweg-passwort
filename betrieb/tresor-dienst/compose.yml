@@ -16,6 +16,8 @@ services:
       # Eigenes authentik-Token, nur lesend (Benutzer, Gruppen) – nicht das des Servers.
       AUTHENTIK_API_URL: ${AUTHENTIK_API_URL:?AUTHENTIK_API_URL fehlt}
       AUTHENTIK_API_TOKEN: ${AUTHENTIK_API_TOKEN:?AUTHENTIK_API_TOKEN fehlt}
+      # Seit 0.8.7 nur https:. «1» erlaubt http: zur Not – dann dauerhaft ALARM authentik_http.
+      AUTHENTIK_UNSICHER: ${AUTHENTIK_UNSICHER:-}
       # Bindung prüfen (0.8.5): JWKS über AUTHENTIK_API_URL, sonst diese URL; Aussteller/Client wie in der App.
       OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}
       OIDC_ISSUER: ${OIDC_ISSUER:-https://authentik.rosenweg4303.ch/application/o/passwort/}

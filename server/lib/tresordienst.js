@@ -67,6 +67,16 @@
 //   • Ein neuer Pin (Konto zurückgesetzt) ist still, wenn das neue Konto eine gültige Bindung mit
 //     demselben sub hat UND ein verankerter Admin genau diese Schlüssel bestätigt hat; sonst ALARM
 //     wie bisher. Admin-Anker ersetzt weiterhin nur «admin-verankern --ersetzen».
+//
+// Ergänzt in der siebten Prüfung 12/2026:
+//   • Ersetzte Pins (Konto-ID + Schlüssel-Fingerabdruck) merkt sich der Dienst je sub
+//     (ablage.ersetzt). Ein ersetztes Konto oder ein ersetzter Schlüssel bekommt nie wieder Zugang,
+//     wird nie wieder angefragt und nie Admin; taucht es wieder auf: ALARM «pin_zurueck», bis am
+//     Dienst quittiert («ersatz-quittieren»; danach bleibt es still gesperrt).
+//   • Still ersetzt wird ein Pin nur, wenn die neue Bindung NACH der des alten Pins ausgestellt
+//     wurde (iat in ablage.bindungen; ohne gemerktes iat: nach «seit» des alten Pins). Sonst ALARM.
+//   • authentik (Benutzer/Gruppen, JWKS) nur über https: – http: nur mit AUTHENTIK_UNSICHER=1 und
+//     dann dauerhaft ALARM «authentik_http».
 // ═══════════════════════════════════════════════════════════════════════════════
 //
 // Ein Lauf (alle DIENST_SEKUNDEN):
@@ -244,10 +254,12 @@ const ANHANG_404_LAEUFE = 5;
  * @param {string[]} o.adminGruppen  klein geschrieben
  * @param {{pruefen: Function}|null} o.bindung  lib/bindung.js bindungPruefer (JWKS direkt von authentik)
  */
-function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = console, lokal = speicherStand() }) {
+function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = console, lokal = speicherStand(), dauerAlarme = [] }) {
   const ich = K.oeffentlich(konto, kontoId);
   let ablage = null;
   let ablageVersion = 0;
+  /** Beim Laden ergänzt (siebte Prüfung, nachtragen) – im nächsten Lauf speichern. */
+  let nachgetragen = false;
   let letzterStatus = '';
   /** Grund, warum der Dienst angehalten hat (Ablage leer/zurückgerollt), sonst null. */
   let alarm = null;
@@ -269,7 +281,9 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
   // bindungen (0.8.6): je gemerktem Konto der Bindungsstand { sub, seit } (sub aus einem geprüften
   // ID-Token, gleich dem gemerkten) und am Dienst quittierte abweichende subs (quittiert: [sub]).
   // «sub:<konto>» in quittieren: nachgereichte Bindung nennt einen anderen sub als gemerkt.
-  const ablageLeer = () => ({ v: 1, freigegeben: {}, admins: {}, anfragen: {}, tresore: {}, ausgetreten: {}, quittieren: {}, bindungen: {} });
+  // ersetzt (siebte Prüfung): je sub die ersetzten Pins [{ kontoId, fp, zeit, quittiert? }] – nie wieder annehmen.
+  // «zurueck:<sub>» in quittieren: ein ersetztes Konto/ein ersetzter Schlüssel ist wieder aufgetaucht.
+  const ablageLeer = () => ({ v: 1, freigegeben: {}, admins: {}, anfragen: {}, tresore: {}, ausgetreten: {}, quittieren: {}, bindungen: {}, ersetzt: {} });
   /** Hat der Dienst schon etwas zu schützen (Tresore oder Freigaben)? */
   const ablageHatInhalt = () => Boolean(ablage && (Object.keys(ablage.tresore).length || Object.keys(ablage.freigegeben).length));
 
@@ -298,14 +312,17 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
     alarm = null;
     ablageVersion = a.version;
     ablage = ablageLeer();
+    nachgetragen = false;
     if (a.umschlag) {
       // Unlesbar = verändert: dann lieber nichts tun, als Schlüssel neu zu lernen.
       const j = K.ablageEntschluesseln(konto, kontoId, a.version, B(a.umschlag));
       ablage = {
         v: 1, freigegeben: j.freigegeben || {}, admins: j.admins || {}, anfragen: j.anfragen || {}, tresore: j.tresore || {},
         ausgetreten: j.ausgetreten || {}, adminListeVersion: j.adminListeVersion || 0, quittieren: j.quittieren || {},
-        bindungen: j.bindungen || {},
+        bindungen: j.bindungen || {}, ersetzt: j.ersetzt || {},
       };
+      // Siebte Prüfung: Ablage von vor 0.8.7 einmalig ergänzen (gleich beim Laden, damit jedes Speichern es enthält).
+      nachgetragen = nachtragen(!j.ersetzt);
       if (!l || l.kontoId !== kontoId || l.version !== a.version) lokal.schreiben({ kontoId, version: a.version, hash: sha256(a.umschlag) });
     }
     return true;
@@ -315,6 +332,7 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
     const u = b64(K.ablageVerschluesseln(konto, kontoId, ablageVersion + 1, ablage));
     const r = await api.put('/konto/ablage', { basisVersion: ablageVersion, umschlag: u });
     ablageVersion = r.version;
+    nachgetragen = false;
     lokal.schreiben({ kontoId, version: r.version, hash: sha256(u) });
   }
 
@@ -329,6 +347,92 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
 
   const pin = (k) => ({ kontoId: k.kontoId, box: hex(k.box), sign: hex(k.sign) });
   const gleicherPin = (p, k) => p.kontoId === k.kontoId && p.box === hex(k.box) && p.sign === hex(k.sign);
+
+  /** Fingerabdruck eines Konto-Schlüsselpaars (box, sign als hex) für ablage.ersetzt. */
+  const schluesselFp = (boxHex, signHex) => sha256(`rosenweg-pin|${boxHex}|${signHex}`);
+
+  /**
+   * Siebte Prüfung (P7-1): Ist Konto [id] mit Schlüsseln [o] ein ersetzter Pin (gleiche Konto-ID
+   * oder gleicher Schlüssel)? Liefert { sub, x } (sub, dessen Pin es war) oder null.
+   */
+  function ersetztVon(id, o) {
+    const fp = o ? schluesselFp(hex(o.box), hex(o.sign)) : null;
+    for (const [sub, liste] of Object.entries(ablage.ersetzt)) {
+      for (const x of liste) if (x.kontoId === id || (fp && x.fp === fp)) return { sub, x };
+    }
+    return null;
+  }
+
+  /** Einen ersetzten Pin merken (der alte Pin [p] von [sub]). */
+  function ersetztMerken(sub, p, quelle) {
+    const liste = (ablage.ersetzt[sub] ||= []);
+    if (liste.some((x) => x.kontoId === p.kontoId && (!p.box || x.fp === schluesselFp(p.box, p.sign)))) return;
+    liste.push({ kontoId: p.kontoId, ...(p.box ? { fp: schluesselFp(p.box, p.sign) } : {}), zeit: new Date().toISOString(), quelle });
+  }
+
+  /**
+   * Ein ersetztes Konto ist wieder aufgetaucht: ALARM «pin_zurueck», dauerhaft (Ablage), bis am Dienst
+   * quittiert. Danach nur noch einmal ins Log. Nie Zugang, nie Anfrage.
+   */
+  function zurueckMelden(id, { sub, x }, ctx) {
+    if (x.quittiert) {
+      if (!gemeldet.has(`zurueck-still:${id}`)) {
+        log.warn(`Tresor-Dienst: Konto ${id} ist ein ersetzter Schlüssel von ${sub} (quittiert) – bleibt gesperrt`);
+        gemeldet.add(`zurueck-still:${id}`);
+      }
+      return;
+    }
+    const schl = `zurueck:${sub}`;
+    if (!ablage.quittieren[schl]) {
+      ablage.quittieren[schl] = { alt: x.kontoId, konto: id, zeit: new Date().toISOString() };
+      ctx.ablageGeaendert = true;
+    }
+    if (!ctx.alarme.includes(`pin_zurueck:${sub}`)) ctx.alarme.push(`pin_zurueck:${sub}`);
+    if (!gemeldet.has(`quittieren:${schl}`)) {
+      log.error(`Tresor-Dienst: ALARM – der Server liefert für ${sub} wieder ein ersetztes Konto bzw. einen ersetzten Schlüssel `
+        + `(Konto ${id}, ersetzt war ${x.kontoId}) – kein Zugang, keine Anfrage. Spielt der Server einen alten Stand ein? `
+        + 'Prüfen, dann «node tresor-dienst.js ersatz-quittieren» (das alte Konto bleibt gesperrt).');
+      gemeldet.add(`quittieren:${schl}`);
+    }
+  }
+
+  /**
+   * Einmalig für Ablagen von vor 0.8.7 (ohne «ersetzt»): frühere Konten einer Person nachtragen –
+   * gemerkte Konten eines Tresors bzw. bestätigte Bindungen, deren sub heute einen anderen Pin hat
+   * (nur Konto-ID, den Schlüssel kennt der Dienst nicht mehr). Pins ohne «seit» bekommen jetzt.
+   * true = Ablage geändert.
+   */
+  function nachtragen(ersetztFehlt) {
+    let geaendert = false;
+    if (ersetztFehlt) {
+      const frueher = [];
+      for (const g of Object.values(ablage.tresore)) for (const [id, sub] of Object.entries(g.konten || {})) frueher.push([id, sub]);
+      for (const [id, b] of Object.entries(ablage.bindungen)) if (b?.sub) frueher.push([id, b.sub]);
+      for (const [id, sub] of frueher) {
+        const p = ablage.freigegeben[sub];
+        if (p && p.kontoId !== id && ablage.admins[sub]?.kontoId !== id) ersetztMerken(sub, { kontoId: id }, 'nachgetragen');
+      }
+      geaendert = true;
+    }
+    for (const p of Object.values(ablage.freigegeben)) {
+      if (!p.seit) {
+        p.seit = new Date().toISOString();
+        geaendert = true;
+      }
+    }
+    return geaendert;
+  }
+
+  /**
+   * Siebte Prüfung (P7-1 b): Ausstellung (iat, Sekunden) der Bindung des Pins [p] – gemerkt, sonst
+   * «seit» des Pins (der Dienst hat ihn da gemerkt; eine neuere Bindung ist danach ausgestellt).
+   */
+  function pinZeit(p) {
+    const iat = ablage.bindungen[p.kontoId]?.iat;
+    if (typeof iat === 'number' && Number.isFinite(iat)) return iat;
+    const seit = Date.parse(p.seit ?? '');
+    return Number.isFinite(seit) ? seit / 1000 : Infinity;
+  }
 
   /** Fingerabdruck eines Tresorschlüssels (liegt nur in der verschlüsselten Ablage). */
   const fingerabdruck = (tresorId, version, schl) => crypto.createHash('sha256')
@@ -367,6 +471,7 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
    * die Signatur stimmt.
    */
   function bestaetigungGueltig(b, k, person, ctx) {
+    if (ersetztVon(person.id, k)) return 'ersetzt';
     if (!b?.bestaetigt || b.widerrufen || !b.signatur || !b.vonKonto) return 'keine';
     const admin = ctx.konten.find((x) => x.id === b.vonKonto);
     if (!admin) return 'admin_unbekannt';
@@ -386,6 +491,9 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
 
   /** Beim Server um eine Bestätigung bitten und sich selbst merken, für welche Schlüssel und wann. */
   async function anfragen(k, o, grund, erneut, ctx) {
+    // Siebte Prüfung: für ersetzte Konten/Schlüssel nie wieder anfragen.
+    const zr = ersetztVon(k.id, o);
+    if (zr) return zurueckMelden(k.id, zr, ctx);
     await api.post('/dienst/bestaetigungen', { kontoId: k.id, grund, erneut });
     ablage.anfragen[k.id] = { box: hex(o.box), sign: hex(o.sign), zeit: new Date().toISOString(), grund };
     ctx.ablageGeaendert = true;
@@ -1043,6 +1151,13 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
         continue;
       }
       const p = ablage.freigegeben[k.sub];
+      // Siebte Prüfung (P7-1 a): Ein ersetztes Konto/ein ersetzter Schlüssel nie wieder – ALARM, keine Anfrage.
+      const zr = p && gleicherPin(p, o) ? null : ersetztVon(k.id, o);
+      if (zr) {
+        zurueckMelden(k.id, zr, ctx);
+        e.wartet.push(k.name);
+        continue;
+      }
       const nein = zugangErlaubt(k, o, ctx);
       if (nein?.warum === 'andere_person') {
         log.error(`Tresor-Dienst: Konto ${k.id} gehörte einer anderen Person – nicht freigegeben`);
@@ -1077,22 +1192,27 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
         // Bindung (nonce = neues Konto + neue Schlüssel) mit demselben sub wie der Pin hat UND ein
         // verankerter Admin genau diese Schlüssel bestätigt hat. Sonst (z. B. nur der Admin, der den
         // Dienst bestätigt hat, ohne Bestätigung): ALARM, bis am Dienst quittiert («ersatz-quittieren»).
+        // Siebte Prüfung (P7-1 b): still nur mit einer Bindung, die NACH der des alten Pins ausgestellt
+        // ist (sonst könnte der Server ein älteres Konto samt alter Bestätigung wieder einspielen).
         const b = ctx.bestaetigungen.find((x) => x.kontoId === k.id);
-        if (k.gebunden?.sub === k.sub && b && !bestaetigungGueltig(b, o, k, ctx)) {
+        const neuer = typeof k.gebunden?.iat === 'number' && k.gebunden.iat > pinZeit(p);
+        if (k.gebunden?.sub === k.sub && neuer && b && !bestaetigungGueltig(b, o, k, ctx)) {
           log.log(`Tresor-Dienst: Schlüssel von ${k.gebunden.benutzername ?? k.name} (${k.sub}) ersetzt: Konto ${p.kontoId} → ${k.id} `
-            + `(Bindung durch authentik mit demselben sub, bestätigt durch ${b.vonKonto})`);
+            + `(Bindung durch authentik mit demselben sub, neuer als die alte, bestätigt durch ${b.vonKonto})`);
         } else {
           log.error(`Tresor-Dienst: ALARM – Schlüssel von ${k.name} (${k.sub}) ersetzt: Konto ${p.kontoId} → ${k.id} `
-            + '(ohne Bindung mit demselben sub und Bestätigung eines Admins). Prüfen und quittieren: «node tresor-dienst.js ersatz-quittieren»');
+            + `(${k.gebunden?.sub === k.sub && !neuer ? 'Bindung nicht neuer als die des alten Kontos' : 'ohne Bindung mit demselben sub und Bestätigung eines Admins'}). `
+            + 'Prüfen und quittieren: «node tresor-dienst.js ersatz-quittieren»');
           ablage.quittieren[`pin:${k.sub}`] = { alt: p.kontoId, neu: k.id, zeit: new Date().toISOString() };
           e.alarme.push(`pin_ersetzt:${k.sub}`);
         }
+        ersetztMerken(k.sub, p, 'zurueckgesetzt');
       }
       const z = K.zugangErstellen({ tresorId: t.id, version: s.version, schluessel: s.schluessel, fuer: o, von: konto });
       await api.post(`/dienst/tresore/${t.id}/mitglieder`, {
         kontoId: k.id, grund, zugang: { versiegelt: b64(z.versiegelt), signatur: b64(z.signatur), bindung: b64(z.bindung) },
       });
-      ablage.freigegeben[k.sub] = pin(o);
+      if (!p || !gleicherPin(p, o)) ablage.freigegeben[k.sub] = { ...pin(o), seit: new Date().toISOString() };
       ablage.tresore[t.id].konten[k.id] = k.sub;
       bindungMerken(k);
       delete ablage.anfragen[k.id];
@@ -1115,6 +1235,11 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
       try {
         K.oeffentlichePruefen(o);
       } catch {
+        continue;
+      }
+      const zr = ersetztVon(k.id, o);
+      if (zr) {
+        zurueckMelden(k.id, zr, ctx);
         continue;
       }
       const b = ctx.bestaetigungen.find((x) => x.kontoId === k.id);
@@ -1151,8 +1276,13 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
   function bindungMerken(k) {
     if (!k?.gebunden || k.gebunden.sub !== k.sub) return false;
     const alt = ablage.bindungen[k.id];
-    if (alt?.sub === k.sub) return false;
-    ablage.bindungen[k.id] = { ...(alt ?? {}), sub: k.sub, seit: new Date().toISOString() };
+    // Siebte Prüfung: iat mitführen (nur steigend) – ordnet Bindungen beim stillen Ersetzen.
+    const iatNeu = typeof k.gebunden.iat === 'number' && Number.isFinite(k.gebunden.iat) ? k.gebunden.iat : null;
+    const iat = Math.max(alt?.sub === k.sub && typeof alt.iat === 'number' ? alt.iat : -Infinity, iatNeu ?? -Infinity);
+    if (alt?.sub === k.sub && (iatNeu === null || alt.iat === iat)) return false;
+    ablage.bindungen[k.id] = {
+      ...(alt ?? {}), sub: k.sub, seit: alt?.sub === k.sub ? alt.seit : new Date().toISOString(), ...(Number.isFinite(iat) ? { iat } : {}),
+    };
     return true;
   }
 
@@ -1185,9 +1315,8 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
     }
     const merk = ablage.bindungen[k.id];
     if (info.sub === k.sub) {
+      if (bindungMerken({ ...k, gebunden: info })) e.ablageGeaendert = true;
       if (merk?.sub !== k.sub) {
-        bindungMerken({ ...k, gebunden: info });
-        e.ablageGeaendert = true;
         log.log(`Tresor-Dienst: Bindung von Konto ${k.id} (${info.benutzername ?? k.name}) bestätigt – sub ${k.sub} wie gemerkt`);
       }
       return info;
@@ -1321,8 +1450,14 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
   async function lauf() {
     const e = {
       tresore: 0, eingerichtet: 0, freigegeben: 0, entfernt: 0, gewechselt: 0, neuVerschluesselt: 0,
-      wartet: [], ohneBindung: [], uebersprungen: [], ohneZugang: [], wechselOffen: [], rollback: [], alarme: [], status: '',
+      wartet: [], ohneBindung: [], uebersprungen: [], ohneZugang: [], wechselOffen: [], rollback: [], alarme: [...dauerAlarme], status: '',
     };
+    // Siebte Prüfung (P7-2): authentik über http: (AUTHENTIK_UNSICHER=1) bleibt ALARM, solange es so ist.
+    if (dauerAlarme.length && !gemeldet.has('(dauer)')) {
+      log.error(`Tresor-Dienst: ALARM – ${dauerAlarme.join(', ')}: authentik wird über http: angesprochen (AUTHENTIK_UNSICHER=1). `
+        + 'Benutzer, Gruppen, JWKS und das API-Token laufen im Klartext – auf https: umstellen (betrieb/AUSROLLEN.md §25).');
+      gemeldet.add('(dauer)');
+    }
     // Ablage-Alarm (N5): nichts tun, bis am Dienst «ablage-annehmen» lief.
     if (!(await ablageLaden())) {
       e.status = 'ablage_alarm';
@@ -1372,6 +1507,7 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
       ungebunden, gemerktSub, alarme: e.alarme, abweichend: bindungAbweichend(),
     };
     delete e.ablageGeaendert;
+    if (nachgetragen) ctx.ablageGeaendert = true;
     // 0.8.6: Wie viele gemerkte Konten (beim Server noch vorhanden) haben noch keine bestätigte
     // Bindung? Einmal je Lauf ins Log, kein ALARM (die App holt sie nach).
     const ohne = gemerkteKonten(gemerktSub, stand.konten).filter((x) => x.server && !x.bestaetigt && !ctx.abweichend.has(x.kontoId));
@@ -1383,11 +1519,12 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
     // Sechste Prüfung: Was am Dienst noch nicht quittiert ist, bleibt ALARM.
     for (const [schl, q] of Object.entries(ablage.quittieren)) {
       const [art, id] = [schl.slice(0, schl.indexOf(':')), schl.slice(schl.indexOf(':') + 1)];
-      e.alarme.push(`${art === 'gruppe' ? 'gruppe_uebernommen' : art === 'pin' ? 'pin_ersetzt' : art === 'sub' ? 'sub_abweichend' : art}:${id}`);
+      e.alarme.push(`${art === 'gruppe' ? 'gruppe_uebernommen' : art === 'pin' ? 'pin_ersetzt' : art === 'sub' ? 'sub_abweichend' : art === 'zurueck' ? 'pin_zurueck' : art}:${id}`);
       if (!gemeldet.has(`quittieren:${schl}`)) {
         log.error(`Tresor-Dienst: ALARM – noch nicht quittiert: ${art === 'gruppe' ? `AD-Gruppe «${q.gruppe}» von Tresor ${id} aus dem Namen übernommen `
           + `(«gruppe-bestaetigen ${id}»)` : art === 'pin' ? `Schlüssel von ${id} ersetzt (Konto ${q.alt} → ${q.neu}, «ersatz-quittieren»)`
-          : art === 'sub' ? `Bindung von Konto ${id} nennt sub «${q.laut}», gemerkt ist «${q.gemerkt}» («bindungen --quittieren»)` : schl}`);
+          : art === 'sub' ? `Bindung von Konto ${id} nennt sub «${q.laut}», gemerkt ist «${q.gemerkt}» («bindungen --quittieren»)`
+            : art === 'zurueck' ? `ersetztes Konto von ${id} wieder aufgetaucht (Konto ${q.konto}, ersetzt war ${q.alt}, «ersatz-quittieren»)` : schl}`);
         gemeldet.add(`quittieren:${schl}`);
       }
     }
@@ -1602,19 +1739,32 @@ function dienst({ api, authentik, bindung, konto, kontoId, adminGruppen, log = c
     return { gruppe };
   }
 
-  /** Ersetzte Pins, die noch quittiert werden müssen (für «ersatz-quittieren»). */
+  /**
+   * Ersetzte Pins (art «pin») und wieder aufgetauchte ersetzte Konten (art «zurueck», siebte
+   * Prüfung), die noch quittiert werden müssen (für «ersatz-quittieren»).
+   */
   async function ersatzListe() {
     if (!(await ablageLaden())) throw new Error(`Ablage-Alarm (${alarm}) – erst klären («ablage-annehmen»).`);
-    return Object.entries(ablage.quittieren).filter(([s]) => s.startsWith('pin:')).map(([s, q]) => ({ sub: s.slice(4), ...q }));
+    return Object.entries(ablage.quittieren).filter(([s]) => s.startsWith('pin:') || s.startsWith('zurueck:'))
+      .map(([s, q]) => ({ ...q, art: s.slice(0, s.indexOf(':')), sub: s.slice(s.indexOf(':') + 1) }));
   }
 
-  /** Am Dienst: ersetzte Pins [subs] als geprüft quittieren (ALARM weg). */
+  /**
+   * Am Dienst: ersetzte Pins [subs] als geprüft quittieren (ALARM weg). Ein wieder aufgetauchtes
+   * ersetztes Konto bleibt gesperrt (nur still).
+   */
   async function ersatzQuittieren(subs) {
     const offen = new Set((await ersatzListe()).map((x) => x.sub));
     if (!subs.length || subs.some((x) => !offen.has(x))) throw new Error('Die Liste hat sich inzwischen geändert – nichts quittiert, bitte nochmals.');
     for (const sub of subs) {
       delete ablage.quittieren[`pin:${sub}`];
       gemeldet.delete(`quittieren:pin:${sub}`);
+      const q = ablage.quittieren[`zurueck:${sub}`];
+      if (q) {
+        for (const x of ablage.ersetzt[sub] ?? []) if (x.kontoId === q.alt) x.quittiert = new Date().toISOString();
+        delete ablage.quittieren[`zurueck:${sub}`];
+        gemeldet.delete(`quittieren:zurueck:${sub}`);
+      }
     }
     await ablageSpeichern();
     log.log(`Tresor-Dienst: ${subs.length} ersetzte Schlüssel am Dienst quittiert`);

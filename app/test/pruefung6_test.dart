@@ -120,6 +120,18 @@ void main() {
           throwsA(isA<BindungFehler>().having((f) => f.grund, 'grund', 'fehlt')));
     });
 
+    test('Siebte Prüfung: riesiges oder negatives iat ist ein BindungFehler, kein RangeError', () async {
+      final a = FakeAuthentik(sodium);
+      final kontoId = k.neueId();
+      final box = Uint8List.fromList(List.filled(32, 1));
+      final sign = Uint8List.fromList(List.filled(32, 2));
+      final nonce = bindungNonce(sodium, kontoId, box, sign);
+      for (final (iat, grund) in [(-5, 'iat'), (9000000000000, 'iat_zukunft'), (1 << 62, 'iat_zukunft')]) {
+        await expectLater(a.pruefer().pruefen(a.idToken('s', nonce, iat: iat), kontoId: kontoId, box: box, sign: sign),
+            throwsA(isA<BindungFehler>().having((f) => f.grund, 'grund', grund)), reason: '$iat');
+      }
+    });
+
     test('JWKS nicht erreichbar: «netz», nicht «ungültig»', () async {
       final p = BindungsPruefer(issuer: v['issuer'] as String, clientId: 'passwort', sodium: sodium,
           client: MockClient((r) async => http.Response('weg', 503)));
@@ -182,6 +194,16 @@ void main() {
       await bob.mitCodeEntsperren(code);
       expect(server.bindungen[bob.kontoId], isNotNull);
       expect(bob.bindungFehlt, isFalse);
+    });
+
+    test('Siebte Prüfung: Bindung einer anderen Person als der angemeldeten lädt die App nicht hoch', () async {
+      final (dora, _, _) = await person('dora', anmeldung: _AndererZugang('dora', authentik, 'eve'));
+      expect(server.bindungen[dora.kontoId], isNull);
+      expect(dora.bindungFehlt, isTrue);
+      expect(dora.bindungMeldung, contains('andere Person'));
+      // Gleiche Person: hochgeladen.
+      final (fritz, _, _) = await person('fritz', anmeldung: _AndererZugang('fritz', authentik, 'fritz'));
+      expect(server.bindungen[fritz.kontoId], isNotNull);
     });
 
     test('Bindung für andere Schlüssel (nonce passt nicht) lädt die App nicht hoch', () async {
@@ -287,6 +309,15 @@ void main() {
 }
 
 /// Anmeldung, die ein Token für andere Schlüssel liefert.
+/// Siebte Prüfung: Die App ist als [zugangSub] angemeldet, bei authentik meldet sich [sub] an.
+class _AndererZugang extends BindungsAnmeldung {
+  _AndererZugang(super.sub, super.authentik, this.zugangSub);
+  final String zugangSub;
+  @override
+  Future<String?> zugangsToken() async =>
+      'e30.${base64Url.encode(utf8.encode(jsonEncode({'sub': zugangSub}))).replaceAll('=', '')}.x';
+}
+
 class _FalscheAnmeldung extends BindungsAnmeldung {
   _FalscheAnmeldung(super.sub, super.authentik);
   @override

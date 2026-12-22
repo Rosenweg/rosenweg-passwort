@@ -560,9 +560,18 @@ eingebaute ist.
   eine ungültige Bindung ist ALARM (`bindung_ungueltig`), JWKS nicht abrufbar ebenfalls (`jwks`).
   Ein neuer Pin für eine Person mit Pin ist ALARM, bis `tresor-dienst.js ersatz-quittieren` lief
   (Ablage `quittieren["pin:<sub>"]`) – seit 0.8.6 nur noch, wenn nicht beides vorliegt: Bindung
-  des neuen Kontos mit demselben sub und Bestätigung eines verankerten Admins.
+  des neuen Kontos mit demselben sub und Bestätigung eines verankerten Admins; seit 0.8.7 muss
+  zudem `iat` der neuen Bindung grösser sein als das der Bindung des alten Pins
+  (`bindungen[<konto>].iat`, sonst `seit` des alten Pins).
+- **Ersetzte Pins (0.8.7, siebte Prüfung):** Beim Ersetzen merkt der Dienst den alten Pin in
+  `ersetzt[<sub>] = [{ kontoId, fp, zeit, quelle, quittiert? }]`, `fp` = SHA-256(`rosenweg-pin|` ‖
+  box-hex ‖ `|` ‖ sign-hex). Ein Konto mit dieser ID oder diesen Schlüsseln bekommt nie wieder
+  Zugang, wird nie angefragt und nie verankert; ALARM `pin_zurueck`, Ablage
+  `quittieren["zurueck:<sub>"] = { alt, konto, zeit }` bis `ersatz-quittieren` (dann `quittiert`).
+  Ablagen ohne `ersetzt` ergänzt er beim Laden einmal aus Tresor-Konten und Bindungen, deren sub
+  heute einen anderen Pin hat (nur `kontoId`).
 - **Nachgereichte Bindung (0.8.6):** Für ein gemerktes Konto prüft der Dienst eine Bindung genauso;
-  gleicher sub → Ablage `bindungen[<konto>] = { sub, seit }` («bestätigt»), anderer sub → ALARM
+  gleicher sub → Ablage `bindungen[<konto>] = { sub, seit, iat }` («bestätigt»; `iat` seit 0.8.7, nur steigend), anderer sub → ALARM
   `sub_abweichend`, Ablage `quittieren["sub:<konto>"] = { gemerkt, laut, … }` bis
   `tresor-dienst.js bindungen --quittieren` (danach `bindungen[<konto>].quittiert = [laut]`). Der
   gemerkte sub ändert sich durch ein Token nie.
@@ -590,7 +599,7 @@ eingebaute ist.
 - **Ohne Anker** (dritte Prüfung, N4): Ist kein Admin verankert, verankert er niemanden selbst
   und gibt keine Zugänge, bis `tresor-dienst.js admin-verankern` lief.
 - **Ablage:** Alles liegt in seiner Ablage beim Server (Format wie oben, `v: 1`,
-  `{"freigegeben":{sub:{kontoId,box,sign}},"admins":{sub:{kontoId,box,sign,seit,quelle}},"anfragen":{kontoId:{box,sign,zeit,grund}},"tresore":{…},"ausgetreten":{sub:zeit},"quittieren":{"gruppe:<id>"|"pin:<sub>":{…}},"adminListeVersion":n}`),
+  `{"freigegeben":{sub:{kontoId,box,sign,seit}},"admins":{sub:{kontoId,box,sign,seit,quelle}},"anfragen":{kontoId:{box,sign,zeit,grund}},"tresore":{…},"ausgetreten":{sub:zeit},"quittieren":{"gruppe:<id>"|"pin:<sub>"|"sub:<konto>"|"zurueck:<sub>":{…}},"bindungen":{kontoId:{sub,seit,iat}},"ersetzt":{sub:[…]},"adminListeVersion":n}`),
   verschlüsselt mit seinem Kontogeheimnis.
 - **Lokaler Stand (N5):** Version und SHA-256 des Umschlags der zuletzt gesehenen Ablage liegen
   zusätzlich in `/daten/ablage-stand.json` (Volume). Leere, ältere oder bei gleicher Version

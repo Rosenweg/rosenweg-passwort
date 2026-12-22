@@ -297,7 +297,9 @@ test('Pin-Ersatz (Konto zurückgesetzt): mit Bindung + Bestätigung still (0.8.6
   const h = {};
   const x = await aufbau('pe', 'r6', ['bea'], h);
   const c2 = await K.neuerClient();
-  const r = await x.bea.api.post('/konto/zuruecksetzen', { ...c2.einrichtung, bestaetigung: 'ZURÜCKSETZEN', ...(await u.zuruecksetzenFrisch('pe-bea')) });
+  // Siebte Prüfung: still nur mit einer Bindung, die nach der alten ausgestellt ist (iat in Sekunden).
+  const bindung = await u.bindungToken('pe-bea', c2.kontoId, B(c2.einrichtung.boxPublic), B(c2.einrichtung.signPublic), { iat: Math.floor(Date.now() / 1000) + 1 });
+  const r = await x.bea.api.post('/konto/zuruecksetzen', { ...c2.einrichtung, bindung, bestaetigung: 'ZURÜCKSETZEN', ...(await u.zuruecksetzenFrisch('pe-bea')) });
   assert.equal(r.status, 201, JSON.stringify(r.body));
   await x.d.lauf();
   await bestaetigen(x.admin, c2.kontoId, KR.ZWECK_KONTO);

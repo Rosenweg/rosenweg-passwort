@@ -8,6 +8,32 @@
 class AuthentikFehler extends Error {}
 
 /**
+ * Siebte Prüfung (P7-2): Der Tresor-Dienst spricht mit authentik nur über HTTPS mit der normalen
+ * TLS-Prüfung von Node (Benutzer/Gruppen sind Invariante a, JWKS prüft die Bindung, das API-Token
+ * geht mit). Liefert true, wenn die URL http: ist und [unsicher] (AUTHENTIK_UNSICHER=1) das
+ * ausdrücklich erlaubt (dann dauerhaft ALARM «authentik_http»), false bei https:. Sonst wirft sie.
+ */
+function transportPruefen(name, url, { unsicher = false, env = process.env } = {}) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new AuthentikFehler(`${name}: «${url}» ist keine URL.`);
+  }
+  if (env.NODE_TLS_REJECT_UNAUTHORIZED === '0') {
+    throw new AuthentikFehler('NODE_TLS_REJECT_UNAUTHORIZED=0 ist gesetzt – der Tresor-Dienst startet nicht ohne TLS-Prüfung.');
+  }
+  if (u.protocol === 'https:') return false;
+  if (u.protocol === 'http:' && unsicher) return true;
+  if (u.protocol === 'http:') {
+    throw new AuthentikFehler(`${name} ist «${url}» (http:) – der Tresor-Dienst spricht mit authentik nur über https: `
+      + '(Benutzer, Gruppen, JWKS und das API-Token liefen sonst im Klartext). Bitte auf https://authentik.rosenweg4303.ch '
+      + 'umstellen (betrieb/AUSROLLEN.md §25). Nur zur Not: AUTHENTIK_UNSICHER=1 (dann dauerhaft ALARM «authentik_http»).');
+  }
+  throw new AuthentikFehler(`${name}: «${url}» – nur https: erlaubt.`);
+}
+
+/**
  * @param {object} o
  * @param {string} o.apiUrl    z. B. https://authentik.rosenweg4303.ch (ohne /api/v3)
  * @param {string} o.apiToken
@@ -76,4 +102,4 @@ function klient({ apiUrl, apiToken, holen = fetch, maxSeiten = 50 }) {
   return { stand };
 }
 
-module.exports = { klient, AuthentikFehler };
+module.exports = { klient, AuthentikFehler, transportPruefen };

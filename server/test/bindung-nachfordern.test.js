@@ -215,7 +215,9 @@ test('Zurücksetzen: neues Konto mit Bindung (gleicher sub) + Bestätigung – P
   const h = {};
   const x = await aufbau('zr', 'r3', ['bea'], h);
   const c2 = await K.neuerClient();
-  const r = await x.bea.api.post('/konto/zuruecksetzen', { ...c2.einrichtung, bestaetigung: 'ZURÜCKSETZEN', ...(await u.zuruecksetzenFrisch('zr-bea')) });
+  // Siebte Prüfung: still nur mit einer Bindung, die nach der alten ausgestellt ist (iat in Sekunden).
+  const bindung = await u.bindungToken('zr-bea', c2.kontoId, B(c2.einrichtung.boxPublic), B(c2.einrichtung.signPublic), { iat: Math.floor(Date.now() / 1000) + 1 });
+  const r = await x.bea.api.post('/konto/zuruecksetzen', { ...c2.einrichtung, bindung, bestaetigung: 'ZURÜCKSETZEN', ...(await u.zuruecksetzenFrisch('zr-bea')) });
   assert.equal(r.status, 201, JSON.stringify(r.body));
   await x.d.lauf();
   await bestaetigen(x.admin, c2.kontoId, KR.ZWECK_KONTO);
@@ -224,7 +226,7 @@ test('Zurücksetzen: neues Konto mit Bindung (gleicher sub) + Bestätigung – P
   assert.equal(x.d.ablage().freigegeben['zr-bea'].kontoId, c2.kontoId, 'Pin ersetzt');
   assert.ok(!hatAlarm(e, 'pin_ersetzt'), JSON.stringify(e.alarme));
   assert.deepEqual(e.alarme.filter((a) => a.includes(c2.kontoId) || a.includes(x.bea.id) || a.includes('zr-')), []);
-  assert.match(logText(l), /Schlüssel von .* ersetzt: Konto .* \(Bindung durch authentik mit demselben sub, bestätigt durch/);
+  assert.match(logText(l), /Schlüssel von .* ersetzt: Konto .* \(Bindung durch authentik mit demselben sub, neuer als die alte, bestätigt durch/);
   assert.equal(x.d.ablage().bindungen[c2.kontoId].sub, 'zr-bea');
   assert.deepEqual(await x.d.ersatzListe(), []);
   assert.equal((await zugangVon(x.t, c2.kontoId))?.status, 'aktiv');

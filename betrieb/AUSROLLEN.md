@@ -245,7 +245,7 @@ Adresse vorher prüfen (Abschnitt 1), z. B. Hostname `tresor-dienst`.
    `tresor-dienst`, Token nicht ablaufend, Rolle mit *Can view User* und
    *Can view Group*. In `/opt/tresor-dienst/.env`:
    ```bash
-   AUTHENTIK_API_URL=http://100.64.2.37:9000
+   AUTHENTIK_API_URL=https://authentik.rosenweg4303.ch   # seit 0.8.7 nur https: (Abschnitt 25)
    AUTHENTIK_API_TOKEN=<token>
    ```
 3. `betrieb/tresor-dienst/compose.yml` nach `/opt/tresor-dienst/compose.yml`
@@ -353,11 +353,13 @@ schreibt seine «lebt»-Datei nicht). Nach jedem Lauf mit ALARM steht eine Samme
 | `austritt_verschwiegen`, `aktiv_ohne_gruppe` | Server verschweigt einen Austritt bzw. führt Ausgetretene als aktiv | Der Dienst wechselt trotzdem; DB prüfen |
 | `pin_ohne_sub` – «das bestätigte Konto … gehört laut Bindung der Person …, für die schon Konto … gemerkt ist» | Neues Konto für eine Person mit Pin, die Bestätigung bindet den sub nicht. Seit 0.8.5 ALARM in jedem Lauf, solange es so ist | Mit der Person klären; ein Admin bestätigt mit App 0.8.5 neu |
 | `gruppe_uebernommen:<tresor>` – «AD-Gruppe … aus dem verschlüsselten Tresornamen übernommen» / «noch nicht quittiert» | (0.8.5) Übergang: Gruppe aus dem Namen übernommen; bleibt ALARM, bis quittiert | `gruppe-bestaetigen <tresor-id>`: zeigt die gemerkten Personen mit ihren authentik-Gruppen; stimmt es, mit derselben Gruppe bestätigen |
-| `pin_ersetzt:<sub>` – «Schlüssel von … ersetzt: Konto … → … (ohne Bindung mit demselben sub und Bestätigung eines Admins)» | (0.8.5) Eine Person mit Pin hat ein neues Konto/einen neuen Schlüssel bekommen. **Seit 0.8.6 nur noch**, wenn dabei keine gültige Bindung mit demselben sub **und** keine Bestätigung eines verankerten Admins vorlag – das normale Zurücksetzen (App 0.8.5+, Admin bestätigt) ist still (Info-Zeile «Schlüssel von … ersetzt … Bindung durch authentik mit demselben sub») | Mit der Person klären, ob **sie** zurückgesetzt hat. Ja: `ersatz-quittieren`. Nein: Konto in der App widerrufen, authentik-Zugang der Person prüfen |
+| `pin_ersetzt:<sub>` – «Schlüssel von … ersetzt: Konto … → … (ohne Bindung mit demselben sub und Bestätigung eines Admins)» bzw. «(Bindung nicht neuer als die des alten Kontos)» | (0.8.5) Eine Person mit Pin hat ein neues Konto/einen neuen Schlüssel bekommen. **Seit 0.8.6 nur noch**, wenn dabei keine gültige Bindung mit demselben sub **und** keine Bestätigung eines verankerten Admins vorlag – das normale Zurücksetzen (App 0.8.5+, Admin bestätigt) ist still (Info-Zeile «Schlüssel von … ersetzt … Bindung durch authentik mit demselben sub, neuer als die alte»). **Seit 0.8.7** auch, wenn die Bindung des neuen Kontos nicht **nach** der des alten ausgestellt ist (iat) | Mit der Person klären, ob **sie** zurückgesetzt hat. Ja: `ersatz-quittieren`. Nein: Konto in der App widerrufen, authentik-Zugang der Person prüfen. «nicht neuer»: deutet auf ein wieder eingespieltes älteres Konto hin – Server/DB prüfen |
+| `pin_zurueck:<sub>` – «der Server liefert für … wieder ein ersetztes Konto bzw. einen ersetzten Schlüssel» | (0.8.7) Ein Konto oder Schlüssel, den der Dienst bei dieser Person schon durch einen neueren ersetzt hat, taucht wieder auf (z. B. nach einer DB-Rücksicherung, oder ein Server mit den alten privaten Schlüsseln spielt das alte Konto samt alter Bestätigung wieder ein). Der Dienst gibt ihm **nie** wieder Zugang und fragt nicht an; ALARM bleibt, bis quittiert | Klären, warum der Server das alte Konto liefert (Rücksicherung? Angriff?). `ersatz-quittieren` (zeigt «Wieder aufgetauchte ERSETZTE Konten») nimmt nur den ALARM weg – das alte Konto bleibt gesperrt |
+| `authentik_http:<variable>` – «authentik wird über http: angesprochen (AUTHENTIK_UNSICHER=1)» | (0.8.7) `AUTHENTIK_API_URL` bzw. die JWKS-URL ist `http:` und `AUTHENTIK_UNSICHER=1` erlaubt das ausdrücklich. Benutzer, Gruppen, JWKS und das API-Token laufen im Klartext. Ohne `AUTHENTIK_UNSICHER=1` startet der Dienst gar nicht («… ist http: – der Tresor-Dienst spricht mit authentik nur über https:») | Auf `https://authentik.rosenweg4303.ch` umstellen (Abschnitt 25), `AUTHENTIK_UNSICHER` entfernen |
 | `sub_abweichend:<konto>` – «der Server führt Konto … unter sub …, laut authentik gehört es …» | (0.8.5) Server-sub ≠ sub aus dem authentik-Token (Bindung) eines dem Dienst unbekannten Kontos | Angriff des Servers oder DB-Fehler: DB `konto.authentik_sub` prüfen. Das Konto bekommt nichts |
 | `sub_abweichend:<konto>` – «die nachgereichte Bindung von Konto … nennt sub …, gemerkt ist …» / «noch nicht quittiert» | (0.8.6) Ein **gemerktes** Konto (von vor 0.8.5) hat eine Bindung nachgereicht, die einen anderen sub nennt als der Dienst gemerkt hat. Bleibt ALARM (auch wenn das Token wieder verschwindet), bis quittiert. Das Konto behält seine Zugänge (kein Austritt, kein Wechsel), bekommt aber keine neuen und wird nicht als Admin verankert | `bindungen` zeigt gemerkten und abweichenden sub mit Name/Benutzername aus dem Token. Mit der gemerkten Person den Prüfcode vergleichen. Ist es ihr Konto (jemand hat sich mit den öffentlichen Schlüsseln als andere Person angemeldet): `bindungen --quittieren`. Ist es **nicht** ihr Konto (Zuordnung von vor 0.8.5 war falsch): nicht quittieren, Person aus der AD-Gruppe nehmen bzw. Konto widerrufen, Server/DB prüfen |
-| `bindung_ungueltig:<konto>` – «die (nachgereichte) Bindung von Konto … ist ungültig» | (0.8.5) Token falsch signiert, falscher Client/Aussteller, nonce passt nicht zu Konto/Schlüssel | Server liefert ein fremdes Token oder es wurde verändert: melden. Die Person holt in der App die Bindung neu (Einstellungen → «Mit authentik verbinden») |
-| `jwks` – «Schlüssel von authentik (JWKS) nicht abrufbar» | (0.8.5) Der Dienst erreicht `…/application/o/passwort/jwks/` nicht | Netz zu authentik, `AUTHENTIK_API_URL` bzw. `OIDC_JWKS_URL` prüfen. Bis dahin keine neuen Zuordnungen |
+| `bindung_ungueltig:<konto>` – «die (nachgereichte) Bindung von Konto … ist ungültig» | (0.8.5) Token falsch signiert, falscher Client/Aussteller, nonce passt nicht zu Konto/Schlüssel, unsinniges `iat` (seit 0.8.7 auch Tokens, an denen die Prüfung sonst scheitert – vorher teils als `jwks` gemeldet) | Server liefert ein fremdes Token oder es wurde verändert: melden. Die Person holt in der App die Bindung neu (Einstellungen → «Mit authentik verbinden») |
+| `jwks` – «Schlüssel von authentik (JWKS) nicht abrufbar» | (0.8.5) Der Dienst erreicht `…/application/o/passwort/jwks/` nicht (seit 0.8.7 nur noch, wenn das Holen selbst scheitert: Verbindung, TLS, Zeit, kein 200, kein JWKS) | Netz zu authentik, `AUTHENTIK_API_URL` bzw. `OIDC_JWKS_URL` prüfen. Bis dahin keine neuen Zuordnungen |
 | `admin_schluessel_abweichend:<sub>` – «der Server liefert für Admin … ein anderes Konto/einen anderen Schlüssel» | (0.8.5) Für einen verankerten Admin kommt ein anderer Schlüssel; wird nie über eine Bestätigung ersetzt | Hat der Admin wirklich zurückgesetzt: am Dienst `admin-verankern <konto-id> --ersetzen` (Prüfcode mit dem Admin vergleichen). Sonst: Angriff, Server prüfen |
 | `anhaenge_404:<tresor>` – «… Anhänge seit n Läufen nicht neu verschlüsseln» | (0.8.5) Nach einem Wechsel meldet der Server Anhänge 5 Läufe nacheinander als «nicht gefunden» | DB `anhang`/Speicher prüfen; der Inhalt ist mit dem alten Schlüssel lesbar für Ausgetretene |
 | `fehler` – «Tresor «…»: …» | unerwarteter Fehler in einem Tresor | Meldung lesen, melden |
@@ -1247,6 +1249,65 @@ offen, mit der Prüfung gegen authentik nur noch eingeschränkt). Ist es doch pa
 `gruppen` prüfen und jede `gruppe_uebernommen` mit `gruppe-bestaetigen` bewusst quittieren. Der
 Dienst 0.8.4 bestätigt Konten wieder über den sub des Servers (S1 offen) – nur kurz und ohne
 offene Bestätigungen zurückrollen.
+
+## 25. Siebte Prüfung 12/2026 (App 0.8.7+23, keine Migration)
+
+Fixes der siebten Prüfung (`docs/sicherheit.md`, «Siebte Prüfung 12/2026»): Ein ersetzter Schlüssel
+(Konto zurückgesetzt) kommt nie mehr still zurück, und der Tresor-Dienst spricht mit authentik nur
+noch über **https**. Keine Migration, die neuen Felder liegen in der verschlüsselten Ablage des
+Dienstes. Reihenfolge: **`.env` des Dienstes auf https → Server und Tresor-Dienst (gleiches Image)
+→ App 0.8.7.** Voraussetzung: Abschnitt 24 (inkl. Nachtrag 0.8.6) ist ausgerollt.
+
+**Wichtig:** Das neue Image **startet nicht** mit `AUTHENTIK_API_URL=http://…` – zuerst die `.env`
+umstellen (Punkt 1), dann das Image.
+
+1. **CT 153, `.env` auf https** (der Dienst-LXC erreicht `https://authentik.rosenweg4303.ch`,
+   geprüft: JWKS 200, `/api/v3` 200):
+   ```bash
+   cd /opt/tresor-dienst
+   cp -p .env .env.vor-https                      # Sicherung (0600 bleibt)
+   sed -i 's#^AUTHENTIK_API_URL=.*#AUTHENTIK_API_URL=https://authentik.rosenweg4303.ch#' .env
+   grep -E '^(AUTHENTIK_API_URL|OIDC_JWKS_URL|AUTHENTIK_UNSICHER)=' .env
+   ```
+   Steht dort ein `OIDC_JWKS_URL=http://…`: ebenfalls auf
+   `https://authentik.rosenweg4303.ch/application/o/passwort/jwks/` stellen oder die Zeile löschen
+   (Vorgabe: über `AUTHENTIK_API_URL`). `AUTHENTIK_UNSICHER` nicht setzen.
+   Vorab prüfen (noch mit dem alten Image):
+   ```bash
+   docker compose run --rm tresor-dienst node -e "fetch('https://authentik.rosenweg4303.ch/application/o/passwort/jwks/').then(r=>r.json()).then(j=>console.log('JWKS', j.keys.length))"
+   docker compose run --rm tresor-dienst node -e "fetch('https://authentik.rosenweg4303.ch/api/v3/core/groups/?page_size=1',{headers:{authorization:'Bearer '+process.env.AUTHENTIK_API_TOKEN}}).then(r=>console.log('API', r.status))"
+   ```
+   Erwartet: `JWKS ≥1`, `API 200`. Ein TLS-Fehler (Zertifikat) heisst: **nicht** auf `http:`
+   zurück, sondern melden (der Dienst prüft TLS wie Node üblich; `NODE_TLS_REJECT_UNAUTHORIZED=0`
+   verweigert er).
+2. **Server** wie unter «Update» ausrollen (Server-Teil unverändert bis auf das Image).
+3. **Tresor-Dienst** (CT 153) mit demselben Image neu starten:
+   ```bash
+   docker compose pull && docker compose up -d
+   docker compose ps                                     # healthy
+   docker compose logs --since 10m tresor-dienst | grep -E 'ALARM|http|ersetzt|Bindung'
+   ```
+   - Erwartet: keine Zeile «ist … (http:)», kein `authentik_http`, kein `jwks`, kein `pin_zurueck`.
+   - Startet der Dienst nicht («AUTHENTIK_API_URL ist … (http:)»): Punkt 1 nachholen.
+   - Beim ersten Lauf ergänzt der Dienst seine Ablage einmalig (frühere Konten von Personen mit
+     neuerem Pin als «ersetzt», «seit» je Pin) – still, nur eine neue Ablage-Version.
+   - Ist `pin_zurueck` da: ALARM-Liste (Abschnitt 9). Das alte Konto bekommt nichts.
+4. **App 0.8.7** verteilen. Neu: Der Bestätigen-Dialog nennt die Person im Titel und in der
+   Anleitung nur noch mit dem Namen aus dem geprüften authentik-Token (vorher teils der Name vom
+   Server). «Mit authentik verbinden» lädt keine Bindung hoch, wenn sich bei authentik eine andere
+   Person angemeldet hat als die in der App angemeldete (Hinweis in den Einstellungen).
+5. **Zurücksetzen** einer Person mit Pin bleibt still (Abschnitt 24, Punkt 9), solange die Bindung
+   des neuen Kontos **nach** der des alten ausgestellt ist – beim normalen Zurücksetzen immer so.
+   Einmalig möglich: Wer **vor** dem Update zurückgesetzt hat und erst danach bestätigt wird, löst
+   einmal `pin_ersetzt` aus (für alte Pins ohne gemerktes iat zählt der Zeitpunkt des Updates) –
+   mit der Person klären, dann `ersatz-quittieren`.
+
+**Zurückrollen (0.8.7):** Dienst auf das 0.8.6-Image; die `.env` mit https kann bleiben (0.8.6
+spricht auch https). Die neuen Felder der Ablage (`ersetzt`, `bindungen[].iat`, `seit` je Pin,
+`quittieren` «zurueck:…») ignoriert 0.8.6 und verwirft `ersetzt` beim nächsten Speichern – P7-1 ist
+dann wieder offen, und nach einem erneuten Update trägt 0.8.7 die ersetzten Konten nur ohne
+Schlüssel-Fingerabdruck nach (Konto-ID). Zurück auf http nur über
+`.env.vor-https`, und nur kurz.
 
 ## Update / Zurückrollen
 

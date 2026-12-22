@@ -127,9 +127,11 @@ class BindungsPruefer {
     final sub = p['sub'];
     if (sub is! String || sub.isEmpty || sub.startsWith('dienst:')) throw BindungFehler('sub');
     final iat = p['iat'];
-    if (iat is! num) throw BindungFehler('iat');
+    // Siebte Prüfung: riesiges/negatives iat ist ein BindungFehler, nie ein RangeError (DateTime).
+    if (iat is! num || !iat.isFinite || iat < 0) throw BindungFehler('iat');
+    final grenze = _jetzt().toUtc().add(_uhrSpielraum).millisecondsSinceEpoch / 1000;
+    if (iat > grenze) throw BindungFehler('iat_zukunft');
     final ausgestellt = DateTime.fromMillisecondsSinceEpoch((iat * 1000).round(), isUtc: true);
-    if (ausgestellt.isAfter(_jetzt().toUtc().add(_uhrSpielraum))) throw BindungFehler('iat_zukunft');
     String? s(Object? x) => x is String && x.isNotEmpty ? x : null;
     return BindungInfo(sub: sub, name: s(p['name']), benutzername: s(p['preferred_username']), email: s(p['email']), iat: ausgestellt.toLocal());
   }

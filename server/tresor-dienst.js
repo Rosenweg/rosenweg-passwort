@@ -153,7 +153,7 @@ function bindungBauen(apiUrl) {
   const issuer = (env.OIDC_ISSUER || 'https://authentik.rosenweg4303.ch/application/o/passwort/').replace(/\/?$/, '/');
   const clientId = env.OIDC_CLIENT_ID || 'passwort';
   const jwksUrl = env.OIDC_JWKS_URL || new URL(`${new URL(issuer).pathname}jwks/`, apiUrl).toString();
-  return bindungPruefer({ issuer, clientId, jwksUrl });
+  return { bindung: bindungPruefer({ issuer, clientId, jwksUrl }), jwksUrl };
 }
 
 function dienstBauen() {
@@ -162,8 +162,15 @@ function dienstBauen() {
   const { apiUrl, apiToken } = { apiUrl: env.AUTHENTIK_API_URL || '', apiToken: env.AUTHENTIK_API_TOKEN || '' };
   if (!apiUrl || !apiToken) throw new Error('AUTHENTIK_API_URL und AUTHENTIK_API_TOKEN fehlen (nur lesendes Token, siehe AUSROLLEN.md).');
   const adminGruppen = (env.ADMIN_GRUPPEN || 'technik,präsident,praesident').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const { bindung, jwksUrl } = bindungBauen(apiUrl);
+  // Siebte Prüfung (P7-2): authentik nur über https: (normale TLS-Prüfung). http: nur mit
+  // AUTHENTIK_UNSICHER=1, dann dauerhaft ALARM «authentik_http» (Healthcheck rot).
+  const unsicher = env.AUTHENTIK_UNSICHER === '1';
+  const http = [['AUTHENTIK_API_URL', apiUrl], [env.OIDC_JWKS_URL ? 'OIDC_JWKS_URL' : 'JWKS-URL (aus AUTHENTIK_API_URL)', jwksUrl]]
+    .filter(([name, url]) => authentik.transportPruefen(name, url, { unsicher }));
   const d = dienst({
-    api: a, authentik: authentik.klient({ apiUrl, apiToken }), bindung: bindungBauen(apiUrl), konto, kontoId, adminGruppen, lokal: lokalerStand(ABLAGE_STAND),
+    api: a, authentik: authentik.klient({ apiUrl, apiToken }), bindung, konto, kontoId, adminGruppen, lokal: lokalerStand(ABLAGE_STAND),
+    dauerAlarme: http.length ? [`authentik_http:${http.map(([name]) => name.split(' ')[0]).join(',')}`] : [],
   });
   return { d, a, kontoId };
 }
@@ -266,10 +273,20 @@ async function ersatzQuittieren() {
   const { d } = dienstBauen();
   const liste = await d.ersatzListe();
   if (!liste.length) return console.log('Keine ersetzten Schlüssel offen.');
-  console.log('Ersetzte Schlüssel (Konto zurückgesetzt, von einem Admin mit Bindung bestätigt):\n');
-  for (const x of liste) console.log(`  ${x.sub}  Konto ${x.alt} → ${x.neu}  am ${x.zeit}`);
-  console.log('\nNur quittieren, wenn die Person ihr Konto wirklich selbst zurückgesetzt hat (bei ihr nachfragen).');
-  console.log('Sonst: das neue Konto in der App ablehnen und die authentik-Anmeldung der Person prüfen (Passwort, Sitzungen).');
+  const ersetzt = liste.filter((x) => x.art === 'pin');
+  const zurueck = liste.filter((x) => x.art === 'zurueck');
+  if (ersetzt.length) {
+    console.log('Ersetzte Schlüssel (Konto zurückgesetzt, ohne Bindung+Bestätigung oder mit einer nicht neueren Bindung):\n');
+    for (const x of ersetzt) console.log(`  ${x.sub}  Konto ${x.alt} → ${x.neu}  am ${x.zeit}`);
+    console.log('\nNur quittieren, wenn die Person ihr Konto wirklich selbst zurückgesetzt hat (bei ihr nachfragen).');
+    console.log('Sonst: das neue Konto in der App ablehnen und die authentik-Anmeldung der Person prüfen (Passwort, Sitzungen).\n');
+  }
+  if (zurueck.length) {
+    console.log('Wieder aufgetauchte ERSETZTE Konten (ALARM pin_zurueck – der Server liefert ein altes Konto/einen alten Schlüssel):\n');
+    for (const x of zurueck) console.log(`  ${x.sub}  Konto ${x.konto} (ersetzt war ${x.alt})  seit ${x.zeit}`);
+    console.log('\nDas alte Konto bekommt so oder so nie wieder Zugang. Quittieren nimmt nur den ALARM weg. Vorher klären,');
+    console.log('warum der Server es liefert (DB-Rücksicherung? Angriff?) – wer den alten Schlüssel hat, könnte es versuchen.\n');
+  }
   if ((await frage('Alle quittieren? (ja/nein) ')) !== 'ja') return console.log('Nichts geändert.');
   const r = await d.ersatzQuittieren(liste.map((x) => x.sub));
   console.log(`Quittiert: ${r.quittiert}.`);
