@@ -417,3 +417,13 @@ fragt die App in verwalteten Tresoren nicht).
   `apps` hält je Paket die SHA-256 der Signierzertifikate (Hex, klein), z. B.
   `{"apps": {"ch.bank.app": ["ab12…"]}}`. Es ist ein «unbekanntes Feld» im Sinn von Version 1
   (ältere Clients behalten es); `v` bleibt 1.
+- Einmalcodes (Etappe 4a): Das Feld `totp` (seit Format 1 vorhanden) hält den Text, wie er
+  eingelesen wurde: eine Adresse `otpauth://totp/<Aussteller>:<Konto>?secret=<Base32>&issuer=…&algorithm=SHA1|SHA256|SHA512&digits=6..8&period=<s>`
+  oder nur das Geheimnis in Base32 (RFC 4648; Gross/Klein, Leerzeichen, Striche und `=` egal;
+  dann SHA-1, 6 Stellen, 30 s). Leer = keine Einmalcodes. Der Code entsteht nur im Client nach
+  RFC 6238 (HMAC aus `package:crypto`, nicht libsodium: dort gibt es kein HMAC-SHA-1; das ist kein
+  Teil der Tresor-Verschlüsselung). Testvektoren: RFC 6238 Anhang B (`app/test/totp_test.dart`).
+- `passwortSeit` (Etappe 4a): zusätzliches Feld wie `apps`, ISO 8601 in UTC, seit wann das aktuelle
+  Passwort gilt. Die App setzt es beim Anlegen und bei jeder Änderung des Passworts; die
+  Passwort-Gesundheit nimmt es für «alt». Fehlt es, zählt die letzte Änderung des Eintrags.
+  `verlauf[].bis` ist seit App 0.6.0 der Zeitpunkt, an dem das Passwort ersetzt wurde.

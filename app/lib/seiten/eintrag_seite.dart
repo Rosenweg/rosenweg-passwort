@@ -4,8 +4,11 @@ import 'package:passwort_krypto/passwort_krypto.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
 
 import '../dienste/api.dart';
+import '../dienste/totp.dart';
 import '../dienste/tresor_dienst.dart';
 import '../werkzeuge.dart';
+import 'generator_dialog.dart';
+import 'totp_anzeige.dart';
 
 /// Eintrag ansehen und bearbeiten (neu: [zustand] == null). Mit der Rolle
 /// «Lesen» nur ansehen ([nurLesen]).
@@ -26,7 +29,9 @@ class _EintragSeiteState extends State<EintragSeite> {
   late final _passwort = TextEditingController(text: _e.passwort);
   late final _url = TextEditingController(text: _e.urls.join('\n'));
   late final _notiz = TextEditingController(text: _e.notiz);
+  late final _totp = TextEditingController(text: _e.totp);
   bool _zeigen = false;
+  bool _totpZeigen = false;
   bool _arbeitet = false;
   final _form = GlobalKey<FormState>();
 
@@ -34,7 +39,7 @@ class _EintragSeiteState extends State<EintragSeite> {
 
   @override
   void dispose() {
-    for (final c in [_titel, _benutzer, _passwort, _url, _notiz]) {
+    for (final c in [_titel, _benutzer, _passwort, _url, _notiz, _totp]) {
       c.dispose();
     }
     super.dispose();
@@ -47,7 +52,8 @@ class _EintragSeiteState extends State<EintragSeite> {
       ..benutzer = _benutzer.text.trim()
       ..passwort = _passwort.text
       ..urls = _url.text.split('\n').map((s) => s.trim()).where((s) => s.isNotEmpty).toList()
-      ..notiz = _notiz.text;
+      ..notiz = _notiz.text
+      ..totp = _totp.text.trim();
     setState(() => _arbeitet = true);
     try {
       final r = await widget.dienst.speichern(widget.zustand, _e);
@@ -89,9 +95,41 @@ class _EintragSeiteState extends State<EintragSeite> {
     }
   }
 
+  /// QR-Code der Zwei-Faktor-Einrichtung lesen (Android: Kamera; Computer und
+  /// Browser: Bild wählen oder otpauth-Adresse einfügen).
+  Future<void> _totpScannen() async {
+    final w = await codeScannen(
+      context,
+      titel: 'QR-Code für Einmalcodes',
+      hinweis: scannerMitKamera
+          ? 'Den QR-Code aus der Zwei-Faktor-Einrichtung des Dienstes in den Rahmen halten.'
+          : 'Die otpauth://-Adresse oder das Geheimnis einfügen – oder den QR-Code aus einem Bildschirmfoto lesen.',
+      pruefen: Totp.pruefen,
+    );
+    if (w == null || !mounted) return;
+    final t = Totp.versuchen(w);
+    setState(() {
+      _totp.text = w.trim();
+      // Titel und Benutzername aus der Adresse, wenn noch leer
+      if (t != null && _titel.text.trim().isEmpty && t.aussteller.isNotEmpty) _titel.text = t.aussteller;
+      if (t != null && _benutzer.text.trim().isEmpty && t.konto.isNotEmpty) _benutzer.text = t.konto;
+    });
+    zeigeMeldung(context, 'Einmalcodes eingerichtet. Speichern nicht vergessen.');
+  }
+
+  Future<void> _erzeugen() async {
+    final p = await generatorZeigen(context, sodiumZufall(widget.dienst.krypto), uebernehmen: true);
+    if (p == null || !mounted) return;
+    setState(() {
+      _passwort.text = p;
+      _zeigen = true;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final z = widget.zustand;
+    final totp = Totp.versuchen(_totp.text);
     return Scaffold(
       appBar: AppBar(
         title: Text(_neu ? 'Neuer Eintrag' : _e.titel.isEmpty ? 'Eintrag' : _e.titel),
@@ -131,23 +169,55 @@ class _EintragSeiteState extends State<EintragSeite> {
               obscureText: !_zeigen,
               autocorrect: false,
               enableSuggestions: false,
+              onChanged: (_) => setState(() {}),
               style: const TextStyle(fontFamily: 'monospace'),
               decoration: InputDecoration(
                 labelText: 'Passwort',
                 suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
                   IconButton(tooltip: _zeigen ? 'Verbergen' : 'Zeigen', icon: Icon(_zeigen ? Icons.visibility_off : Icons.visibility),
                       onPressed: () => setState(() => _zeigen = !_zeigen)),
-                  if (!widget.nurLesen) IconButton(tooltip: 'Neues Passwort erzeugen', icon: const Icon(Icons.casino_outlined), onPressed: () {
-                    setState(() {
-                      _passwort.text = passwortErzeugen(widget.dienst.krypto);
-                      _zeigen = true;
-                    });
-                  }),
+                  if (!widget.nurLesen)
+                    IconButton(key: const Key('passwort-erzeugen'), tooltip: 'Neues Passwort erzeugen', icon: const Icon(Icons.casino_outlined), onPressed: _erzeugen),
                   IconButton(tooltip: 'Passwort kopieren', icon: const Icon(Icons.copy),
                       onPressed: () => kopieren(context, _passwort.text, 'Passwort')),
                 ]),
               ),
             ),
+            if (!widget.nurLesen && _passwort.text.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+                child: StaerkeAnzeige(passwort: _passwort.text, eigene: [_titel.text, _benutzer.text, _url.text]),
+              ),
+            if (!widget.nurLesen || _totp.text.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              TextFormField(
+                key: const Key('feld-totp'),
+                readOnly: widget.nurLesen,
+                controller: _totp,
+                obscureText: !_totpZeigen,
+                autocorrect: false,
+                enableSuggestions: false,
+                onChanged: (_) => setState(() {}),
+                validator: (v) => Totp.pruefen(v ?? ''),
+                autovalidateMode: AutovalidateMode.onUserInteraction,
+                decoration: InputDecoration(
+                  labelText: 'Einmalcodes (TOTP)',
+                  hintText: 'otpauth://totp/… oder Geheimnis (Base32)',
+                  helperText: _totp.text.isEmpty && !widget.nurLesen ? 'Für die Zwei-Faktor-Anmeldung: QR-Code scannen oder Geheimnis einfügen.' : null,
+                  suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (_totp.text.isNotEmpty)
+                      IconButton(tooltip: _totpZeigen ? 'Verbergen' : 'Zeigen', icon: Icon(_totpZeigen ? Icons.visibility_off : Icons.visibility),
+                          onPressed: () => setState(() => _totpZeigen = !_totpZeigen)),
+                    if (!widget.nurLesen)
+                      IconButton(key: const Key('totp-scannen'), tooltip: 'QR-Code lesen', icon: const Icon(Icons.qr_code_scanner), onPressed: _totpScannen),
+                  ]),
+                ),
+              ),
+              if (totp != null) ...[
+                const SizedBox(height: 8),
+                TotpAnzeige(key: ValueKey(_totp.text), totp: totp),
+              ],
+            ],
             const SizedBox(height: 12),
             TextFormField(
               key: const Key('feld-url'),

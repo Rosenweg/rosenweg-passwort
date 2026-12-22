@@ -39,6 +39,7 @@ class FakeBruecke implements AutofillBruecke {
   final Set<String> bestaetigt;
   final gefragt = <String>[];
   ({String benutzer, String passwort, String titel})? gefuellt;
+  String? einmalcode;
   int geschlossen = 0;
 
   @override
@@ -50,8 +51,10 @@ class FakeBruecke implements AutofillBruecke {
   }
 
   @override
-  Future<void> fuellen({required String benutzer, required String passwort, required String titel}) async =>
-      gefuellt = (benutzer: benutzer, passwort: passwort, titel: titel);
+  Future<void> fuellen({required String benutzer, required String passwort, required String titel, String einmalcode = ''}) async {
+    gefuellt = (benutzer: benutzer, passwort: passwort, titel: titel);
+    this.einmalcode = einmalcode;
+  }
   @override
   Future<void> schliessen() async => geschlossen++;
 }
@@ -233,10 +236,11 @@ void main() {
     }
 
     /// Autofill-Seite (eigene Instanz wie in der AutofillActivity).
-    AutofillAblauf ablauf(String sub, TestAppSchluessel s, FakeBruecke b, {Anmeldung? anmeldung}) => AutofillAblauf(
+    AutofillAblauf ablauf(String sub, TestAppSchluessel s, FakeBruecke b, {Anmeldung? anmeldung, DateTime Function()? uhr}) => AutofillAblauf(
       dienst: TresorDienst(krypto: k, api: server.als(sub), anmeldung: anmeldung ?? AppTestAnmeldung(), passkeys: Passkeys(),
           appSchluessel: s, nurAutofill: true),
       bruecke: b,
+      uhr: uhr,
     );
 
     Future<String> anlegen() async {
@@ -282,6 +286,21 @@ void main() {
       await a.waehlen(a.treffer.single);
       expect(b.gefuellt?.benutzer, '');
       expect(b.gefuellt?.passwort, 'bank-pw');
+      expect(b.einmalcode, '', reason: 'Eintrag ohne TOTP');
+    });
+
+    test('Eintrag mit TOTP: der aktuelle Einmalcode geht mit (für die Zwischenablage)', () async {
+      final h = await handy('anna', admin: true);
+      // RFC 6238, Geheimnis «12345678901234567890», SHA1, 8 Stellen: 59 s → 94287082
+      await h.d.speichern(null, Eintrag(titel: 'Bank', benutzer: 'anna', passwort: 'bank-pw', urls: ['https://bank.ch'],
+          totp: 'otpauth://totp/Bank:anna?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8'));
+      _handys['anna'] = h.s;
+      final b = FakeBruecke(AutofillAnfrage(modus: AutofillModus.fuellen, herkunft: const AutofillHerkunft.web('bank.ch')));
+      final a = ablauf('anna', h.s, b, uhr: () => DateTime.fromMillisecondsSinceEpoch(59 * 1000, isUtc: true));
+      await a.starten();
+      await a.waehlen(a.treffer.single);
+      expect(b.gefuellt?.passwort, 'bank-pw');
+      expect(b.einmalcode, '94287082');
     });
 
     test('App: Signatur, Paketname mit Warnung, nachgebaute App, Digital Asset Links', () async {
