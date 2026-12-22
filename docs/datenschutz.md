@@ -25,6 +25,10 @@ Rosenwegs lesen kann (in der App als «Verwaltet durch Rosenweg» gekennzeichnet
 - **Konto:** Name und E-Mail-Adresse aus dem Rosenweg-Konto (authentik), eine zufällige Konto-ID,
   öffentliche Schlüssel, Gruppenzugehörigkeit und Rollen in Gruppentresoren.
 - **Tresore und Einträge:** nur verschlüsselt; dazu Zeitpunkte, Version und ungefähre Grösse.
+- **Anhänge:** nur verschlüsselt (Inhalt, Dateiname und Typ); dazu Eintrag, wer und wann
+  hochgeladen hat und die auf 4 KiB gerundete Grösse. Öffnest du eine Datei in einer anderen App,
+  liegt eine entschlüsselte Kopie im Cache der App, bis du sperrst.
+  Gelöschte Anhänge bleiben 30 Tage im Papierkorb, dann löscht der Server sie.
 - **Geräte:** Gerätename (z. B. «Google Pixel 8»), Art, zuletzt benutzt; auf dem Handy ein
   Geräteschlüssel im Android-Keystore, der nur nach der Bildschirmsperre benutzt werden kann.
 - **Protokoll:** wer wann was getan hat (z. B. Eintrag angelegt, Gerät hinzugefügt) – ohne Inhalte.

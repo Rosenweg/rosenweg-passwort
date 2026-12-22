@@ -23,6 +23,7 @@
 // Bestätigung – nie durch die Person selbst. Ein Konto, das der Dienst schon
 // einer anderen Person (authentik-sub) zugeordnet hat, bekommt nie Zugang.
 'use strict';
+const crypto = require('node:crypto');
 const K = require('./krypto');
 
 const B = (x) => Buffer.from(x, 'base64');
@@ -51,11 +52,29 @@ function apiKlient({ basis, token, holen = fetch }) {
     if (r.status >= 400) throw new ApiFehler(r.status, j, pfad);
     return j;
   }
+  /** Rohdaten (Anhänge): GET liefert einen Buffer, POST sendet einen. */
+  async function roh(methode, pfad, body) {
+    const r = await holen(basis + pfad, {
+      method: methode,
+      headers: { authorization: `Dienst ${token}`, ...(body ? { 'content-type': 'application/octet-stream' } : {}) },
+      body,
+      signal: AbortSignal.timeout(300_000),
+    });
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (r.status >= 400) {
+      let j = {};
+      try { j = JSON.parse(buf.toString()); } catch { /* kein JSON */ }
+      throw new ApiFehler(r.status, j, pfad);
+    }
+    return buf;
+  }
   return {
     get: (p) => anfrage('GET', p),
     post: (p, b) => anfrage('POST', p, b ?? {}),
     put: (p, b) => anfrage('PUT', p, b),
     del: (p, b) => anfrage('DELETE', p, b),
+    holenRoh: (p) => roh('GET', p),
+    sendenRoh: async (p, b) => JSON.parse((await roh('POST', p, b)).toString()),
   };
 }
 
@@ -201,6 +220,17 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console })
         })),
       };
     });
+    // Anhänge (Etappe 4b): nur den Kopf mit dem Dateischlüssel neu verschlüsseln, die Dateien bleiben.
+    const { anhaenge } = await api.get(`/tresore/${t.id}/anhaenge`);
+    const koepfe = anhaenge.map((a) => {
+      if (a.schluesselVersion !== alt.version) throw new Error(`Anhang ${a.id} mit fremder Schlüsselversion`);
+      return {
+        id: a.id,
+        kopf: b64(K.anhangKopfUmschluesseln({
+          tresorId: t.id, eintragId: a.eintragId, anhangId: a.id, alt: alt.schluessel, altVersion: alt.version, neu, neuVersion: neuV, kopf: B(a.kopf),
+        })),
+      };
+    });
     // Den neuen Schlüssel bekommen nur der Dienst selbst und Konten aus seiner
     // Freigabeliste mit genau dem Schlüssel, dem er Zugang gab. Wen der Server
     // sonst als aktiv meldet, lässt er aus: Diese Mitglieder warten danach wieder
@@ -231,11 +261,49 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console })
       zugaenge,
       ausgelassen,
       eintraege: umgeschluesselt,
+      anhaenge: koepfe,
     });
     log.log(`Tresor-Dienst: Schlüssel von «${t.adGruppe}» gewechselt (Version ${neuV}, ${r.zuAendern.length} Passwörter zu ändern)`);
     // Die Ausgelassenen warten jetzt (für den Rest dieses Laufs).
     for (const m of t.mitglieder) if (ausgelassen.includes(m.kontoId)) m.status = 'ausstehend';
     return { version: neuV, schluessel: neu, ausgelassen };
+  }
+
+  /**
+   * Anhänge, die der Server nach dem Entfernen eines Mitglieds markiert hat, mit neuem
+   * Dateischlüssel ersetzen (auch im Papierkorb). Läuft bei jedem Lauf, setzt also
+   * nach einer Unterbrechung fort. Liefert die Zahl der ersetzten.
+   */
+  async function anhaengeNeuVerschluesseln(t, s) {
+    const { anhaenge } = await api.get(`/tresore/${t.id}/anhaenge`);
+    let n = 0;
+    for (const a of anhaenge.filter((x) => x.neuVerschluesseln && x.schluesselVersion === s.version)) {
+      let k;
+      try {
+        k = K.anhangKopfOeffnen({ schl: s.schluessel, tresorId: t.id, version: s.version, eintragId: a.eintragId, anhangId: a.id, kopf: B(a.kopf) });
+      } catch {
+        log.warn(`Tresor-Dienst: Anhang ${a.id} in «${t.adGruppe}» nicht lesbar – nicht neu verschlüsselt`);
+        continue;
+      }
+      try {
+        const inhalt = await api.holenRoh(`/tresore/${t.id}/anhaenge/${a.id}`);
+        const datei = K.anhangInhaltOeffnen({ dateiSchluessel: k.schluessel, tresorId: t.id, eintragId: a.eintragId, anhangId: a.id, inhalt });
+        const id = crypto.randomUUID();
+        const neu = K.anhangErstellen({ schl: s.schluessel, tresorId: t.id, version: s.version, eintragId: a.eintragId, anhangId: id, name: k.name, typ: k.typ, datei });
+        datei.fill(0);
+        const laenge = Buffer.alloc(4);
+        laenge.writeUInt32BE(neu.kopf.length);
+        await api.sendenRoh(`/tresore/${t.id}/anhaenge/${a.id}/ersetzen/${id}?schluesselVersion=${s.version}`, Buffer.concat([laenge, neu.kopf, neu.inhalt]));
+        n++;
+      } catch (f) {
+        if (f instanceof ApiFehler && f.status === 404) continue; // inzwischen gelöscht oder schon ersetzt
+        throw f;
+      } finally {
+        k.schluessel.fill(0);
+      }
+    }
+    if (n) log.log(`Tresor-Dienst: ${n} Anhänge in «${t.adGruppe}» neu verschlüsselt`);
+    return n;
   }
 
   /** Einen verwalteten Tresor abgleichen. */
@@ -319,13 +387,19 @@ function dienst({ api, authentik, konto, kontoId, adminGruppen, log = console })
       }
     }
     if ((entfernt || t.wechselNoetig) && s) {
-      if (await schluesselWechseln(t, s, ctx)) e.gewechselt++;
+      const neu = await schluesselWechseln(t, s, ctx);
+      if (neu) {
+        e.gewechselt++;
+        s = neu;
+      }
     }
+    // Nach dem Entfernen: Anhänge mit neuem Dateischlüssel (auch eine unterbrochene Runde fortsetzen).
+    if (s && !s.fremd && (t.anhaengeNeuVerschluesseln > 0 || entfernt)) e.neuVerschluesselt += await anhaengeNeuVerschluesseln(t, s);
   }
 
   /** Ein ganzer Lauf. */
   async function lauf() {
-    const e = { tresore: 0, eingerichtet: 0, freigegeben: 0, entfernt: 0, gewechselt: 0, wartet: [], uebersprungen: [], ohneZugang: [], status: '' };
+    const e = { tresore: 0, eingerichtet: 0, freigegeben: 0, entfernt: 0, gewechselt: 0, neuVerschluesselt: 0, wartet: [], uebersprungen: [], ohneZugang: [], status: '' };
     const stand = await api.get('/dienst/stand');
     const status = !stand.ich.bestaetigt ? 'wartet' : stand.ich.widerrufen ? 'widerrufen' : 'bestaetigt';
     e.status = status;

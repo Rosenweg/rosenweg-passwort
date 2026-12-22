@@ -11,6 +11,7 @@
 const P = require('./pruefen');
 const { transaktion } = require('./db');
 const { AuthentikFehler } = require('./authentik');
+const anhaenge = require('./anhaenge');
 
 const RANG = { lesen: 1, bearbeiten: 2, verwalten: 3 };
 const ROLLEN = Object.keys(RANG);
@@ -338,6 +339,8 @@ function einbinden(api, h) {
       basisVersion: P.ganzzahl(e?.basisVersion, `eintraege.${i}.basisVersion`, { min: 1 }),
       umschlag: P.umschlag(e?.umschlag, `eintraege.${i}.umschlag`, 64 * 1024),
     }));
+    // Anhänge (Etappe 4b): nur die Köpfe mit dem Dateischlüssel werden neu verschlüsselt.
+    const neueKoepfe = anhaenge.wechselLesen(b);
 
     // Alle aktiven Mitglieder brauchen einen neuen Zugang – nicht mehr, nicht weniger.
     const { rows: aktive } = await db.query("SELECT konto_id FROM mitglied WHERE tresor_id = $1 AND status = 'aktiv'", [t.id]);
@@ -353,6 +356,8 @@ function einbinden(api, h) {
         || new Set(eintraege.map((e) => e.id)).size !== eintraege.length) {
       return antwort(409, { fehler: 'eintraege_geaendert' });
     }
+    const anhangFehler = await anhaenge.wechselPruefen(db, t.id, neueKoepfe);
+    if (anhangFehler) return anhangFehler;
 
     for (const e of eintraege) {
       await db.query(
@@ -372,6 +377,7 @@ function einbinden(api, h) {
                 schluessel_version = NULL WHERE tresor_id = $1 AND konto_id = $2`, [t.id, id]);
       await protokoll(db, z.konto.id, 'zugang_ausgesetzt', { tresor: t.id }, { konto: id, version: neu, grund: 'nicht_geprueft' });
     }
+    await anhaenge.wechselSchreiben(db, t.id, neueKoepfe, neu);
     await db.query('UPDATE tresor SET schluessel_version = $2, name_umschlag = $3 WHERE id = $1', [t.id, neu, name]);
     // Frühere Fassungen sind mit dem alten Schlüssel verschlüsselt: weg damit.
     await db.query('DELETE FROM eintrag_verlauf WHERE tresor_id = $1', [t.id]);
@@ -381,10 +387,13 @@ function einbinden(api, h) {
       `DELETE FROM tresor_entfernt WHERE tresor_id = $1 RETURNING konto_id, entfernt, grund`, [t.id]);
     const bis = entfernt.reduce((m, e) => (e.entfernt > m ? e.entfernt : m), new Date(0));
     const zuAendern = entfernt.length ? alle.filter((e) => e.erstellt <= bis).map((e) => e.id) : [];
+    // Anhänge, deren Dateischlüssel ein Entfernter kannte: die App bietet an, sie neu zu verschlüsseln.
+    const anhaengeNeu = entfernt.length ? await anhaenge.nachEntfernenMarkieren(db, t.id, bis) : 0;
     await protokoll(db, z.konto.id, 'schluessel_gewechselt', { tresor: t.id }, {
       version: neu,
       entfernt: entfernt.map((e) => ({ konto: e.konto_id, grund: e.grund, entfernt: e.entfernt })),
       eintraege: zuAendern,
+      anhaengeNeuVerschluesseln: anhaengeNeu,
     });
     // Die anderen Mitglieder erfahren es beim nächsten Öffnen der App («diese Passwörter ändern»).
     if (zuAendern.length) {
@@ -395,7 +404,7 @@ function einbinden(api, h) {
           WHERE m.tresor_id = $1 AND m.status = 'aktiv' AND m.konto_id <> $2 AND k.art = 'person'`,
         [t.id, z.konto.id, { version: neu, eintraege: zuAendern, entfernt: [...new Set(namen.map((n) => n.name))] }]);
     }
-    return antwort(200, { schluesselVersion: neu, zuAendern, ausgelassen });
+    return antwort(200, { schluesselVersion: neu, zuAendern, ausgelassen, anhaengeNeuVerschluesseln: anhaengeNeu });
   }));
 
   // ───── Name ändern (Verwalten) ─────

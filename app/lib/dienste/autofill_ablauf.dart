@@ -17,7 +17,9 @@ import 'gruppen.dart';
 import 'totp.dart';
 import 'tresor_dienst.dart';
 
-enum AutofillModus { fuellen, speichern }
+/// [einmalcode]: Android hat ein Feld für einen Einmalcode erkannt (eigener Vorschlag,
+/// Etappe 4b); gefüllt wird nur der aktuelle TOTP-Code des gewählten Eintrags.
+enum AutofillModus { fuellen, speichern, einmalcode }
 
 /// Was der Dienst übergibt.
 class AutofillAnfrage {
@@ -43,7 +45,11 @@ class AutofillAnfrage {
     };
     if (herkunft == null) return null;
     return AutofillAnfrage(
-      modus: m['modus'] == 'speichern' ? AutofillModus.speichern : AutofillModus.fuellen,
+      modus: switch (m['modus']) {
+        'speichern' => AutofillModus.speichern,
+        'einmalcode' => AutofillModus.einmalcode,
+        _ => AutofillModus.fuellen,
+      },
       herkunft: herkunft,
       benutzer: m['benutzer'] as String? ?? '',
       passwort: m['passwort'] as String? ?? '',
@@ -59,8 +65,9 @@ abstract class AutofillBruecke {
   /// Bestätigt die Webseite [domain] die anfragende App (Digital Asset Links)?
   Future<bool> verknuepft(String domain);
 
-  /// Felder füllen und die Seite schliessen. Ist [einmalcode] nicht leer, legt
-  /// Android ihn danach in die Zwischenablage (30 s) und zeigt einen Hinweis.
+  /// Felder füllen und die Seite schliessen. Ist [einmalcode] nicht leer: Hat der
+  /// Bildschirm ein Codefeld, kommt er dort hinein (Vorschlag «Einmalcode»); sonst legt
+  /// Android ihn nach dem Ausfüllen in die Zwischenablage (30 s) und zeigt einen Hinweis.
   Future<void> fuellen({required String benutzer, required String passwort, required String titel, String einmalcode = ''});
 
   /// Seite schliessen (abgebrochen bzw. gespeichert).
@@ -201,7 +208,9 @@ class AutofillAblauf extends ChangeNotifier {
       }
     }
     treffer = auswaehlen(a.herkunft, alle, verknuepft: verknuepft);
-    if (a.modus == AutofillModus.fuellen) return _setze(AutofillPhase.auswahl);
+    // Vorschlag «Einmalcode»: nur Einträge, die einen gültigen Einmalcode haben.
+    if (a.modus == AutofillModus.einmalcode) treffer = [for (final t in treffer) if (Totp.versuchen(t.eintrag.totp) != null) t];
+    if (a.modus != AutofillModus.speichern) return _setze(AutofillPhase.auswahl);
     tresore = dienst.schreibbareTresore;
     if (tresore.isEmpty) return _setze(AutofillPhase.fehler, m: 'Du hast keinen Tresor, in den du schreiben darfst.');
     bestehend = bestehenderEintrag(treffer, a.benutzer);
@@ -212,8 +221,14 @@ class AutofillAblauf extends ChangeNotifier {
   /// Code mit; Android legt ihn nach dem Ausfüllen in die Zwischenablage.
   Future<void> waehlen(Treffer t) async {
     final e = t.eintrag;
-    final benutzer = anfrage!.benutzerFeld ? e.benutzer : '';
     final code = e.totp.isEmpty ? '' : (Totp.versuchen(e.totp)?.code(_uhr()) ?? '');
+    if (anfrage!.modus == AutofillModus.einmalcode) {
+      // Nur der Code ins Codefeld; Benutzer und Passwort bleiben, wo sie sind.
+      _beenden();
+      await bruecke.fuellen(benutzer: '', passwort: '', titel: e.titel, einmalcode: code);
+      return;
+    }
+    final benutzer = anfrage!.benutzerFeld ? e.benutzer : '';
     _beenden();
     await bruecke.fuellen(benutzer: benutzer, passwort: e.passwort, titel: e.titel, einmalcode: code);
   }

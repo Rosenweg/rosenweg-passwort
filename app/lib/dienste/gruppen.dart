@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 
 import 'package:passwort_krypto/passwort_krypto.dart';
+import 'anhaenge.dart';
 
 enum Rolle {
   lesen('Lesen'),
@@ -40,6 +41,7 @@ class TresorInfo {
     this.mitglieder = 0,
     this.wechselNoetig = false,
     this.wartetAuf,
+    this.anhaengeNeuVerschluesseln = 0,
   });
 
   factory TresorInfo.ausJson(Map<String, dynamic> j) => TresorInfo(
@@ -56,6 +58,7 @@ class TresorInfo {
     mitglieder: j['mitglieder'] as int? ?? 0,
     wechselNoetig: j['wechselNoetig'] as bool? ?? false,
     wartetAuf: j['wartetAuf'] as String?,
+    anhaengeNeuVerschluesseln: j['anhaengeNeuVerschluesseln'] as int? ?? 0,
   );
 
   final String id;
@@ -74,6 +77,9 @@ class TresorInfo {
   final int verwalter;
   final int mitglieder;
   final bool wechselNoetig;
+
+  /// Anhänge, die nach dem Entfernen eines Mitglieds noch neu zu verschlüsseln sind (Etappe 4b).
+  final int anhaengeNeuVerschluesseln;
 
   /// Verwaltete Tresore, noch nicht aktiv: 'dienst' (Dienst gibt gleich Zugang)
   /// oder 'admin' (eigener Schlüssel geändert, ein Admin muss bestätigen).
@@ -422,6 +428,7 @@ Schluesselwechsel schluesselwechselVorbereiten({
   required Kontoschluessel ich,
   required String meinKonto,
   List<String> ausgelassen = const [],
+  List<AnhangRoh>? anhaenge,
 }) {
   final neu = k.neuerTresorschluessel(alt.tresorId, alt.version + 1);
   try {
@@ -442,12 +449,18 @@ Schluesselwechsel schluesselwechselVorbereiten({
           return {'kontoId': o.kontoId, 'versiegelt': b64(z.versiegelt), 'signatur': b64(z.signatur)};
         }(),
     ];
+    // Anhänge (Etappe 4b): nur der Kopf mit dem Dateischlüssel, die Dateien bleiben.
+    final ak = AnhangKrypto(k);
+    final koepfe = anhaenge == null
+        ? null
+        : [for (final a in anhaenge) {'id': a.id, 'kopf': b64(ak.kopfUmschluesseln(alt, neu, a))}];
     return Schluesselwechsel(neu, {
       'basisVersion': alt.version,
       'name': b64(k.tresornameVerschluesseln(neu, name)),
       'zugaenge': zugaenge,
       if (ausgelassen.isNotEmpty) 'ausgelassen': ausgelassen,
       'eintraege': umgeschluesselt,
+      'anhaenge': ?koepfe,
     });
   } catch (_) {
     neu.vernichten();

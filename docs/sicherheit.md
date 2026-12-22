@@ -381,6 +381,45 @@ mit Migration 007). Jeder Fund hat einen Regressionstest, der vor dem Fix fehlsc
 | T6 | Der Rücksprung der Android-Anmeldung lief über ein eigenes Schema, das jede App anmelden kann (PKCE schützt den Code, nicht die Rückkehr) | geprüfter App-Link `https://passwort.rosenweg4303.ch/app-anmeldung` (`assetlinks.json` mit dem Rosenweg-Zertifikat, `autoVerify`), sobald der Server `OIDC_APP_RUECKSPRUNG` meldet; das alte Schema bleibt als Rückfall |
 | Betrieb | Port 3000 auf allen Adressen von CT 152 | nur auf der Adresse, über die edge-traefik ihn erreicht (`PASSWORT_BIND`, Vorgabe 100.64.2.65) |
 
+## Anhänge und Einmalcode beim Ausfüllen (Etappe 4b)
+
+**Anhänge** sind Ende-zu-Ende verschlüsselt wie die Einträge (Format in
+[krypto.md](krypto.md#anhänge-etappe-4b)). Rechte wie beim Eintrag: alle aktiven Mitglieder lesen,
+*Bearbeiten* und *Verwalten* laden hoch und löschen.
+
+| Fall | Was geschieht | Schutz |
+|---|---|---|
+| Datenbank, Backup, Server | sehen Inhalt, Name und Typ nicht | Kopf mit dem Tresorschlüssel, Inhalt mit eigenem Dateischlüssel verschlüsselt |
+| Grösse und Zeit | der Server sieht die Grösse (auf 4 KiB gerundet), Anzahl je Eintrag, wer wann hochlädt | Auffüllen; Name höchstens auf 256 Byte genau (Kopf aufgefüllt) |
+| Server löscht oder spielt alte Stände ein | ein Anhang kann verschwinden oder ein früher gelöschter wieder auftauchen | kein Schutz vor Rollback (wie bei Einträgen, siehe offene Punkte); vertauschen zwischen Einträgen/Tresoren verhindert die AAD |
+| Mitglied entfernt | das frühere Mitglied kannte alle Dateischlüssel | nach dem Schlüsselwechsel verschlüsselt das wechselnde Gerät (verwaltete Tresore: der Tresor-Dienst) alle Anhänge mit neuen Dateischlüsseln neu, auch im Papierkorb; der Server löscht die alten Chiffrate je Anhang beim Ersetzen. Unterbrochen: jedes Gerät mit Schreibrecht setzt beim nächsten Entsperren fort |
+| Öffnen in einer anderen App | entschlüsselte Kopie in `rosenweg-oeffnen/` im temporären Verzeichnis der App | Bilder zeigt die App selbst (keine Kopie); Sperren löscht den Ordner; die andere App kann die Datei behalten oder weitergeben |
+| «Speichern unter» | ungeschützte Kopie am gewählten Ort | bewusst; steht im Dialog |
+| Grosse Dateien | Speicher und Bandbreite des Servers | 10 MiB je Datei, 100 MiB je Tresor, 20 je Eintrag (einstellbar); Grenze vor dem Lesen des Körpers, erst nach der Anmeldung |
+
+**Restrisiko beim Neu-Verschlüsseln:** Bis es abgeschlossen ist, liegen beim Server noch alte
+Chiffrate. Ein Ex-Mitglied, das Dateischlüssel behalten hat, könnte diese lesen, wenn es an sie
+herankommt (Zugriff auf Server oder Backup; über die API sieht es nichts mehr). Nach dem Ersetzen
+sind die alten Chiffrate in der Datenbank gelöscht; in Backups von vorher bleiben sie, bis diese
+ablaufen (30 Tage). Eine Kopie, die das Ex-Mitglied früher geöffnet oder gespeichert hat, schützt
+nichts mehr. Das Neu-Verschlüsseln läuft auch über Mobilfunk (höchstens die Quote, 100 MB je Tresor).
+
+**Papierkorb:** Gelöschte Anhänge bleiben 30 Tage beim Server (für alle Mitglieder sichtbar und
+zurückholbar), dann löscht der Server sie selbst. Wer eine Datei sofort loswerden will, löscht sie
+im Papierkorb endgültig (am geteilten Telefon nicht möglich).
+
+**Einmalcode als eigener Vorschlag.** Erkennt der Autofill-Dienst ein Feld für den Einmalcode,
+bietet er «Einmalcode» an. Es gelten dieselben Regeln wie beim Ausfüllen (passende Seite bzw. App,
+Auswahl in der entsperrten App, Browserliste). Der Code geht direkt ins Feld, nicht in die
+Zwischenablage; die Zwischenablage nach dem Passwort bleibt der Rückfall, wenn die Seite das Feld
+nicht erkennen lässt. Ein falsch erkanntes Feld bekäme höchstens einen Code, der 30 s gilt und ohne
+Passwort nichts öffnet; Postleitzahl, Gutschein, Captcha und Suchfelder schliesst die Erkennung aus.
+
+**Hinweis bei verwalteten AD-Tresoren.** Dort sehen alle Mitglieder der AD-Gruppe Passwort und
+Einmalcode – beide Faktoren in einer Hand. Die Passwort-Gesundheit zeigt dafür den Hinweis «Code
+und Passwort im selben Tresor» (kein Mangel). In persönlichen und eigenen Gruppentresoren entscheidet
+man selbst und sieht ihn nicht.
+
 ## Web-Oberfläche
 
 - CSP: `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline';
@@ -414,7 +453,7 @@ mit Migration 007). Jeder Fund hat einen Regressionstest, der vor dem Fix fehlsc
   Signal an Android-Handys der Admins).
 - Geteilte Telefone: Die App kann die eingegebene PIN nicht gegen Rosenweg Gerät prüfen; tippt die
   Person beim Einrichten eine andere als die aus Rosenweg Gerät, gilt hier eben diese.
-- Anhänge (Etappe 4) müssen beim Schlüsselwechsel mit umgeschlüsselt werden.
+- Anhänge: Nach dem Entfernen eines Mitglieds bleiben alte Chiffrate bis zum Ende des Neu-Verschlüsselns beim Server und in Backups bis zu deren Ablauf (siehe oben).
 - Einmalcodes: Ein Code, der in der Zwischenablage liegt, gilt bis zum Ende seiner Periode; ein
   Lesen durch andere Apps ist auf Android 8–9 und am Computer möglich.
 - Autofill: Browserliste vor Veröffentlichungen nachführen; die Public Suffix List führt der Workflow

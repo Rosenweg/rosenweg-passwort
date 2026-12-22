@@ -462,3 +462,40 @@ nonce = base64url(SHA-256('rwpw1|konto-zuruecksetzen|<zufall>'))   (ohne «=»)
   (gleiche AAD mit der damaligen Version des Tresorschlüssels; nur Fassungen der aktuellen
   Schlüsselversion) und speichert eine gewählte als neue Fassung. Ein Schlüsselwechsel löscht den
   Verlauf des Tresors.
+
+## Anhänge (Etappe 4b)
+
+Umsetzung: `app/lib/dienste/anhaenge.dart` (App) und `server/lib/krypto.js` (`anhangErstellen`,
+`anhangKopfOeffnen`, `anhangInhaltOeffnen`, `anhangKopfUmschluesseln`, für den Tresor-Dienst).
+Das Paket `passwort_krypto` ändert sich nicht; Format 1 bleibt.
+
+- Je Anhang ein neuer Zufallsschlüssel `F` (32 Byte) und eine Anhang-ID (UUID v4, vom Client).
+- **Kopf:** JSON (UTF-8) `{"v":1,"schluessel":"<F, Base64>","name":…,"typ":…,"groesse":<Bytes>}`,
+  `sodium_pad` auf 256 Byte, Umschlag mit dem Tresorschlüssel `T`,
+  AAD `anhang|<tresorId>|<eintragId>|<anhangId>|<schlüsselversion>`. Höchstens 4096 Byte.
+- **Inhalt:** die Datei, `sodium_pad` auf 4096 Byte, Umschlag mit `F`,
+  AAD `anhang-datei|<tresorId>|<eintragId>|<anhangId>` (ohne Schlüsselversion, weil der Inhalt
+  beim Wechsel bleibt).
+- Ein Kopf oder Inhalt lässt sich so nicht zu einem anderen Eintrag, Tresor oder Anhang
+  verschieben; ein vertauschter Inhalt scheitert an der AAD, ein Kopf einer alten
+  Schlüsselversion an der Version.
+- **Hochladen:** Rohdaten `u32 (Big Endian) Länge des Kopfs ‖ Kopf ‖ Inhalt` mit
+  `?schluesselVersion=v`; der Server prüft nur Längen, Version, Grenzen und Rechte.
+- **Schlüsselwechsel:** Jeder Kopf wird mit `T`, AAD `…|<v>`, geöffnet und der aufgefüllte
+  Klartext unverändert mit `T'`, AAD `…|<v+1>`, neu verschlüsselt (Feld `anhaenge: [{id, kopf}]`
+  im Schlüsselwechsel). Der Inhalt und `F` bleiben. Der Server nimmt den Wechsel nur an, wenn
+  `anhaenge` genau die Anhänge des Tresors abdeckt (sonst 409 `anhaenge_geaendert`).
+- **Neu verschlüsseln nach dem Entfernen:** Ein früheres Mitglied kannte `T` und damit jedes `F`.
+  Der Server markiert beim Schlüsselwechsel mit Entfernten alle Anhänge mit `erstellt` ≤ Zeitpunkt
+  des Entfernens (`neu_verschluesseln`). Das wechselnde Gerät (bzw. bei verwalteten Tresoren der
+  Tresor-Dienst) lädt jeden markierten Anhang, öffnet ihn mit dem alten `F`, erzeugt mit `T'` und
+  neuem `F'` einen neuen Anhang mit neuer ID (gleiches Format, gleicher Eintrag) und schickt ihn an
+  `…/anhaenge/<alt>/ersetzen/<neu>`. Der Server fügt den neuen ein (mit dem Stand im Papierkorb des
+  alten) und löscht den alten in einer Transaktion. Danach gibt es beim Server kein Chiffrat mehr,
+  das sich mit einem alten `F` öffnen liesse.
+- **Testvektor** (App `app/test/anhaenge_test.dart` und Server `server/test/anhaenge.test.js`):
+  tresorId `11111111-1111-4111-8111-111111111111`, eintragId `22222222-…`, anhangId
+  `33333333-…`, Version 3, `T = 0x44 × 32`, `F = 0x55 × 32`, Nonce Kopf `0x66 × 24`, Nonce Inhalt
+  `0x77 × 24`, Name `notiz.txt`, Typ `text/plain`, Datei `Hallo Anhang` →
+  BLAKE2b-256(Kopf) `2946ace5643615da7c63805d48c5410692b689034562035feb6aa70c3f716712`,
+  BLAKE2b-256(Inhalt) `7f09d2cce020928d40fe2e618c8b0b39fd4d5f21f7df7a55a4963f71824dbc5e`.

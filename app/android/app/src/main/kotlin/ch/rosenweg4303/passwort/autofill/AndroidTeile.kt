@@ -141,6 +141,7 @@ object Zwischenspeicher {
         val benutzerIds: List<AutofillId> = emptyList(),
         val passwortIds: List<AutofillId> = emptyList(),
         val speichern: Speicherwerte.Werte? = null,
+        val einmalcodeIds: List<AutofillId> = emptyList(),
     ) {
         val zeit = System.currentTimeMillis()
     }

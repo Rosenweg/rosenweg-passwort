@@ -2,6 +2,7 @@
 //
 // Client der API /api/v1. Transportiert nur Umschläge (Base64) und IDs.
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -57,6 +58,34 @@ class PasswortApi {
     return j;
   }
 
+  /// Rohe Bytes hin bzw. zurück (Anhänge); Fehler wie bei [_anfrage].
+  Future<Uint8List> _roh(String methode, String pfad, [Uint8List? body]) async {
+    final t = await token();
+    if (t == null) throw AnmeldungAbgelaufen();
+    final req = http.Request(methode, Uri.parse('$basis$pfad'))..headers['authorization'] = 'Bearer $t';
+    if (body != null) {
+      req.headers['content-type'] = 'application/octet-stream';
+      req.bodyBytes = body;
+    }
+    late http.Response r;
+    try {
+      r = await http.Response.fromStream(await _http.send(req));
+    } catch (e) {
+      throw ServerWeg(e);
+    }
+    if (r.statusCode == 401) throw AnmeldungAbgelaufen();
+    if (r.statusCode >= 400) {
+      Map<String, dynamic> j;
+      try {
+        j = jsonDecode(r.body) as Map<String, dynamic>;
+      } catch (_) {
+        j = const {};
+      }
+      throw AntwortFehler(r.statusCode, j);
+    }
+    return r.bodyBytes;
+  }
+
   Future<Map<String, dynamic>> ich() => _anfrage('GET', '/ich');
   Future<void> kontoEinrichten(Map<String, Object?> daten) => _anfrage('POST', '/konto', daten);
   Future<void> wiederherstellungErsetzen(Map<String, Object?> daten) => _anfrage('PUT', '/konto/wiederherstellung', daten);
@@ -81,6 +110,37 @@ class PasswortApi {
       _anfrage('POST', '/tresore/$tresor/eintraege/$id/wiederherstellen', {'basisVersion': basisVersion});
   /// Frühere Fassungen eines Eintrags (die letzten fünf, neueste zuerst).
   Future<Map<String, dynamic>> eintragVerlauf(String tresor, String id) => _anfrage('GET', '/tresore/$tresor/eintraege/$id/verlauf');
+
+  // ───── Anhänge (Etappe 4b) ─────
+
+  /// Köpfe aller Anhänge eines Tresors (oder eines Eintrags) mit Belegung, Quote und Höchstgrösse.
+  Future<Map<String, dynamic>> anhaenge(String tresor, {String? eintrag}) =>
+      _anfrage('GET', '/tresore/$tresor/anhaenge${eintrag == null ? '' : '?eintrag=$eintrag'}');
+
+  /// Hochladen: Body = Kopflänge (u32 BE) ‖ Kopf ‖ Inhalt.
+  Future<Map<String, dynamic>> anhangHochladen(String tresor, String eintrag, String id, int schluesselVersion, Uint8List kopf, Uint8List inhalt) =>
+      _anhangSenden('/tresore/$tresor/eintraege/$eintrag/anhaenge/$id?schluesselVersion=$schluesselVersion', kopf, inhalt);
+
+  /// Neu verschlüsselt hochladen: [id] ersetzt [alt] (gleicher Eintrag, gleicher Stand im Papierkorb).
+  Future<Map<String, dynamic>> anhangErsetzen(String tresor, String alt, String id, int schluesselVersion, Uint8List kopf, Uint8List inhalt) =>
+      _anhangSenden('/tresore/$tresor/anhaenge/$alt/ersetzen/$id?schluesselVersion=$schluesselVersion', kopf, inhalt);
+
+  Future<Map<String, dynamic>> _anhangSenden(String pfad, Uint8List kopf, Uint8List inhalt) async {
+    final body = Uint8List(4 + kopf.length + inhalt.length);
+    ByteData.sublistView(body).setUint32(0, kopf.length);
+    body.setRange(4, 4 + kopf.length, kopf);
+    body.setRange(4 + kopf.length, body.length, inhalt);
+    final r = await _roh('POST', pfad, body);
+    return jsonDecode(utf8.decode(r)) as Map<String, dynamic>;
+  }
+
+  Future<Uint8List> anhangHerunterladen(String tresor, String id) => _roh('GET', '/tresore/$tresor/anhaenge/$id');
+
+  /// In den Papierkorb bzw. ([endgueltig]) aus dem Papierkorb endgültig löschen.
+  Future<Map<String, dynamic>> anhangLoeschen(String tresor, String id, {bool endgueltig = false}) =>
+      _anfrage('DELETE', '/tresore/$tresor/anhaenge/$id${endgueltig ? '?endgueltig=1' : ''}');
+  Future<Map<String, dynamic>> anhangWiederherstellen(String tresor, String id) =>
+      _anfrage('POST', '/tresore/$tresor/anhaenge/$id/wiederherstellen', const {});
 
   Future<List<Map<String, dynamic>>> protokoll() async =>
       ((await _anfrage('GET', '/protokoll'))['protokoll'] as List).cast<Map<String, dynamic>>();

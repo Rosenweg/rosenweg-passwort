@@ -187,6 +187,15 @@ test('Verwalteter Tresor: Bestätigen, automatische Freigabe, Rechte, Austritt m
   const eId = uuid();
   r = await anna.api.post(`/tresore/${tId}/eintraege`, { id: eId, umschlag: anna.c.eintragMit(tId, a.schl, 1, eId, { titel: 'Kopierer' }), schluesselVersion: 1 });
   assert.equal(r.status, 201);
+  // Anhang (Etappe 4b): beim Schlüsselwechsel des Dienstes wird nur sein Kopf neu verschlüsselt
+  const aId = uuid();
+  const anh = KR.anhangErstellen({ schl: Buffer.from(a.schl), tresorId: tId, version: 1, eintragId: eId, anhangId: aId, name: 'plan.pdf', typ: 'application/pdf', datei: Buffer.from('Kopierer-Code') });
+  const kl = Buffer.alloc(4);
+  kl.writeUInt32BE(anh.kopf.length);
+  r = await fetch(`${u.basis}/tresore/${tId}/eintraege/${eId}/anhaenge/${aId}?schluesselVersion=1`, {
+    method: 'POST', headers: { authorization: `Bearer ${await u.token(anna.sub)}` }, body: Buffer.concat([kl, anh.kopf, anh.inhalt]),
+  });
+  assert.equal(r.status, 201);
   for (const [m, p, body] of [
     ['post', `/tresore/${tId}/mitglieder`, { kontoId: clara.id }],
     ['put', `/tresore/${tId}/mitglieder/${bert.id}`, { rolle: 'lesen' }],
@@ -206,19 +215,33 @@ test('Verwalteter Tresor: Bestätigen, automatische Freigabe, Rechte, Austritt m
   // bert verlässt die AD-Gruppe → entfernt, Schlüsselwechsel, Hinweis an anna
   benutzer(bert.sub, []);
   e = await d.lauf();
-  assert.deepEqual([e.entfernt, e.gewechselt], [1, 1]);
+  assert.deepEqual([e.entfernt, e.gewechselt, e.neuVerschluesselt], [1, 1, 1]);
   assert.equal(await tresorVon(bert, tId), undefined);
   const a2 = await oeffnen(anna, tId);
   assert.equal(a2.version, 2);
   const { body: { eintraege } } = await anna.api.get(`/tresore/${tId}/eintraege`);
   assert.equal(anna.c.eintragLesenMit(tId, a2.schl, 2, eId, eintraege[0].umschlag).titel, 'Kopierer');
+  const { body: { anhaenge } } = await anna.api.get(`/tresore/${tId}/anhaenge`);
+  // Nach dem Entfernen hat der Dienst den Anhang gleich mit neuem Dateischlüssel ersetzt.
+  assert.equal(anhaenge.length, 1);
+  assert.notEqual(anhaenge[0].id, aId, 'neuer Anhang');
+  assert.equal(anhaenge[0].neuVerschluesseln, false);
+  const kopf2 = KR.anhangKopfOeffnen({ schl: Buffer.from(a2.schl), tresorId: tId, version: 2, eintragId: eId, anhangId: anhaenge[0].id, kopf: B(anhaenge[0].kopf) });
+  assert.deepEqual([anhaenge[0].schluesselVersion, kopf2.name], [2, 'plan.pdf']);
+  assert.ok(!kopf2.schluessel.equals(anh.dateiSchluessel), 'neuer Dateischlüssel');
+  r = await fetch(`${u.basis}/tresore/${tId}/anhaenge/${anhaenge[0].id}`, { headers: { authorization: `Bearer ${await u.token(anna.sub)}` } });
+  const inhalt2 = Buffer.from(await r.arrayBuffer());
+  assert.equal(KR.anhangInhaltOeffnen({ dateiSchluessel: kopf2.schluessel, tresorId: tId, eintragId: eId, anhangId: anhaenge[0].id, inhalt: inhalt2 }).toString(), 'Kopierer-Code');
+  r = await fetch(`${u.basis}/tresore/${tId}/anhaenge/${aId}`, { headers: { authorization: `Bearer ${await u.token(anna.sub)}` } });
+  assert.equal(r.status, 404, 'altes Chiffrat beim Server gelöscht');
   const h = (await anna.api.get('/hinweise')).body.hinweise;
   assert.equal(h.length, 1);
   assert.deepEqual([h[0].art, h[0].tresorId, h[0].details.eintraege, h[0].details.entfernt], ['passwoerter_aendern', tId, [eId], ['Person v-bert']]);
   assert.equal((await bert.api.del(`/hinweise/${h[0].id}`)).status, 404, 'fremde Hinweise nicht');
   assert.equal((await anna.api.del(`/hinweise/${h[0].id}`)).status, 200);
   assert.deepEqual((await anna.api.get('/hinweise')).body.hinweise, []);
-  assert.equal((await d.lauf()).gewechselt, 0);
+  e = await d.lauf();
+  assert.deepEqual([e.gewechselt, e.neuVerschluesselt], [0, 0]);
 
   // Geänderter Schlüssel: bert kommt mit zurückgesetztem Konto zurück → wartet auf Admin
   benutzer(bert.sub, ['verwaltung']);

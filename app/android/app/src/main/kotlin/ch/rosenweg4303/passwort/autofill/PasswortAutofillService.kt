@@ -16,6 +16,7 @@ import android.service.autofill.InlinePresentation
 import android.service.autofill.SaveCallback
 import android.service.autofill.SaveInfo
 import android.service.autofill.SaveRequest
+import android.view.autofill.AutofillId
 import android.widget.RemoteViews
 import android.widget.inline.InlinePresentationSpec
 import androidx.annotation.RequiresApi
@@ -42,6 +43,7 @@ class PasswortAutofillService : AutofillService() {
         const val EXTRA_SCHLUESSEL = "ch.rosenweg4303.passwort.autofill.SCHLUESSEL"
         const val MODUS_FUELLEN = "fuellen"
         const val MODUS_SPEICHERN = "speichern"
+        const val MODUS_EINMALCODE = "einmalcode"
 
         private val nummer = AtomicInteger(1)
     }
@@ -66,36 +68,51 @@ class PasswortAutofillService : AutofillService() {
 
         val benutzerIds = formular.benutzer.mapNotNull { it.id }
         val passwortIds = formular.passwort.mapNotNull { it.id }
-        val schluessel = Zwischenspeicher.ablegen(Zwischenspeicher.Anfrage(herkunft, benutzerIds, passwortIds))
-        val intent = Intent(this, AutofillActivity::class.java)
-            .putExtra(EXTRA_MODUS, MODUS_FUELLEN)
-            .putExtra(EXTRA_SCHLUESSEL, schluessel)
-        // Android ergaenzt den Intent (Struktur, Client-Zustand): ab Android 12 ausdruecklich veraenderbar.
-        val flags = PendingIntent.FLAG_CANCEL_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
-        val pi = PendingIntent.getActivity(this, nummer.getAndIncrement(), intent, flags)
+        val einmalcodeIds = formular.einmalcode.mapNotNull { it.id }
+        val schluessel = Zwischenspeicher.ablegen(Zwischenspeicher.Anfrage(herkunft, benutzerIds, passwortIds, einmalcodeIds = einmalcodeIds))
 
         val untertitel = when (herkunft) {
             is Herkunft.Web -> if (herkunft.sicher) herkunft.domain else "${herkunft.domain} (ohne https)"
             is Herkunft.App -> Zertifikate.appName(this, herkunft.paket)
             else -> ""
         }
-        @Suppress("DEPRECATION")
-        val ds = Dataset.Builder(Darstellung.ansicht(this, getString(R.string.autofill_vorschlag), untertitel))
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            request.inlineSuggestionsRequest?.inlinePresentationSpecs?.firstOrNull()?.let { spec ->
-                Darstellung.inline(this, spec, getString(R.string.autofill_vorschlag), untertitel)?.let {
+        val specs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) request.inlineSuggestionsRequest?.inlinePresentationSpecs.orEmpty() else emptyList()
+
+        /** Ein Vorschlag, der erst nach dem Entsperren in der AutofillActivity gefuellt wird. */
+        fun vorschlag(modus: String, titel: String, ids: List<AutofillId>, nr: Int): Dataset {
+            val intent = Intent(this, AutofillActivity::class.java)
+                .putExtra(EXTRA_MODUS, modus)
+                .putExtra(EXTRA_SCHLUESSEL, schluessel)
+            // Android ergaenzt den Intent (Struktur, Client-Zustand): ab Android 12 ausdruecklich veraenderbar.
+            val flags = PendingIntent.FLAG_CANCEL_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
+            val pi = PendingIntent.getActivity(this, nummer.getAndIncrement(), intent, flags)
+            @Suppress("DEPRECATION")
+            val ds = Dataset.Builder(Darstellung.ansicht(this, titel, untertitel))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && specs.isNotEmpty()) {
+                // Je Vorschlag eine Vorgabe der Tastatur; gibt es weniger, gilt die letzte.
+                Darstellung.inline(this, specs[minOf(nr, specs.size - 1)], titel, untertitel)?.let {
                     @Suppress("DEPRECATION")
                     ds.setInlinePresentation(it)
                 }
             }
+            for (id in ids) {
+                @Suppress("DEPRECATION")
+                ds.setValue(id, null)
+            }
+            ds.setAuthentication(pi.intentSender)
+            return ds.build()
         }
-        for (id in benutzerIds + passwortIds) {
-            @Suppress("DEPRECATION")
-            ds.setValue(id, null)
-        }
-        ds.setAuthentication(pi.intentSender)
 
-        val r = FillResponse.Builder().addDataset(ds.build())
+        val r = FillResponse.Builder()
+        var nr = 0
+        // Benutzer und Passwort (die Codefelder nicht: dort erscheint nur der Vorschlag «Einmalcode»).
+        if (benutzerIds.isNotEmpty() || passwortIds.isNotEmpty()) {
+            r.addDataset(vorschlag(MODUS_FUELLEN, getString(R.string.autofill_vorschlag), benutzerIds + passwortIds, nr++))
+        }
+        // Etappe 4b: Codefeld erkannt → eigener Vorschlag mit dem aktuellen Einmalcode des passenden Eintrags.
+        if (einmalcodeIds.isNotEmpty()) {
+            r.addDataset(vorschlag(MODUS_EINMALCODE, getString(R.string.autofill_einmalcode), einmalcodeIds, nr))
+        }
         if (passwortIds.isNotEmpty()) {
             val typ = SaveInfo.SAVE_DATA_TYPE_PASSWORD or (if (benutzerIds.isNotEmpty()) SaveInfo.SAVE_DATA_TYPE_USERNAME else 0)
             val si = SaveInfo.Builder(typ, passwortIds.toTypedArray())

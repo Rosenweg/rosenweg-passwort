@@ -368,6 +368,26 @@ class _TresorSeiteState extends State<TresorSeite> {
             child: const Text('Liste ansehen'),
           ),
         )),
+      if (d.umschluesselung case final u?)
+        abstand(WarnKarte(
+          art: u.fehler == null ? HinweisArt.info : HinweisArt.warnung,
+          symbol: Icons.lock_reset,
+          titel: u.fehler == null
+              ? 'Anhänge in «${u.tresorName}» werden neu verschlüsselt'
+              : 'Anhänge in «${u.tresorName}» noch nicht neu verschlüsselt',
+          text: [
+            'Ein früheres Mitglied kannte die Schlüssel dieser Dateien. Die App lädt sie mit neuen Schlüsseln hoch '
+                'und löscht die alten (${u.fertig} von ${u.alle}).',
+            if (u.fehler != null) u.fehler!,
+          ].join(' '),
+          aktion: u.fehler == null
+              ? SizedBox(width: 120, child: LinearProgressIndicator(key: const Key('anhaenge-fortschritt'), value: u.alle == 0 ? null : u.fertig / u.alle))
+              : TextButton(
+                  key: const Key('anhaenge-erneut'),
+                  onPressed: d.anhaengeNeuVerschluesselnStarten,
+                  child: const Text('Erneut versuchen'),
+                ),
+        )),
       if (eigeneWarten > 0)
         abstand(Hinweis(eigeneWarten == 1
             ? '1 Gruppentresor wartet auf Freischaltung durch ein anderes Mitglied.'

@@ -734,6 +734,55 @@ weiter, ausser «Konto zurücksetzen» (braucht jetzt eine frische Anmeldung, nu
      `passwort.rosenweg4303.ch: verified`.
 5. **App 0.6.1** wie gewohnt verteilen (Katalog, Desktop-Pakete).
 
+## 17. Anhänge und Einmalcode beim Ausfüllen (Etappe 4b, App 0.7.0)
+
+Verschlüsselte Dateien an Einträgen (README «Anhänge») und der Einmalcode als
+eigener Autofill-Vorschlag. Keine neuen Geheimnisse, nichts an authentik.
+
+1. **Dump ziehen** (Migration 008 ersetzt die leere Platzhalter-Tabelle
+   `anhang` aus 001 und bricht ab, falls sie wider Erwarten Zeilen hat):
+   `pct exec 152 -- sh -c 'cd /opt/rosenweg-passwort && docker compose exec -T db pg_dump -U passwort -Fc passwort > sicherung/vor-008-$(date +%F).dump'`
+2. **Optional** in `/opt/rosenweg-passwort/.env`: `ANHANG_MAX_MB` (Standard 10,
+   je Datei), `ANHANG_QUOTE_MB` (Standard 100, je Tresor; gezählt wird die
+   verschlüsselte Grösse, Papierkorb inklusive) und `ANHANG_PAPIERKORB_TAGE`
+   (Standard 30; der Server räumt stündlich auf).
+3. **Update** wie unten; **Migration 008** (`008_anhaenge.sql`) läuft beim
+   Start. Prüfen: `SELECT max(version) FROM schema_version;` → 8.
+4. **Proxy (edge-traefik, CT 245):** Uploads sind bis gut 10 MiB gross. Eine
+   `buffering`-Middleware mit kleinerem `maxRequestBodyBytes` würde sie mit 413
+   abweisen; ohne Middleware gibt es keine Grenze. Cloudflare (falls die Route
+   über Cloudflare läuft) erlaubt 100 MB.
+5. **Sicherung:** Die Dumps wachsen mit den Anhängen (höchstens die Quote je
+   Tresor). Platz in `sicherung/` (30 Tage) im Auge behalten.
+6. **App 0.7.0** über /apps bzw. den Katalog; Desktop und Web kommen mit dem
+   Server-Image bzw. dem Release.
+
+Prüfen:
+
+1. Eintrag öffnen → *Datei anhängen* → Bild und PDF hochladen; auf einem
+   zweiten Gerät erscheinen sie ohne Neuladen (Signal). Bild öffnet in der App,
+   PDF im Systemprogramm; nach dem Sperren ist `rosenweg-oeffnen/` im Cache leer.
+2. Datenbank: `SELECT eintrag_id, schluessel_version, groesse FROM anhang;`
+   (Grösse in 4-KiB-Schritten, kein Name) und im Protokoll `anhang_angelegt`,
+   `anhang_geloescht`.
+3. Gruppentresor mit Anhang: Mitglied entfernen → Schlüsselwechsel → oben in
+   der Tresorliste «Anhänge … werden neu verschlüsselt», danach weg; der Anhang
+   öffnet weiter, in der Datenbank hat er eine neue ID
+   (`SELECT count(*) FROM anhang WHERE neu_verschluesseln;` → 0). Verwalteter
+   Tresor: nach dem Entfernen über AD erledigt das der Tresor-Dienst (Log
+   «Anhänge in «…» neu verschlüsselt»); dafür den Dienst mit demselben Image
+   neu starten.
+3a. Anhang löschen → Papierkorb im Eintrag → zurückholen; endgültig löschen.
+4. Rolle *Lesen*: Anhänge öffnen geht, Hinzufügen und Löschen fehlen.
+5. **Einmalcode auf dem Handy** (noch nicht auf einem Gerät getestet): Eintrag
+   mit Einmalcode; in Chrome eine Seite mit `autocomplete="one-time-code"`
+   (z. B. die zweite Seite einer 2FA-Anmeldung) → Vorschlag «Einmalcode –
+   Rosenweg Passwort» → entsperren → Code steht im Feld. Bei sechs einzelnen
+   Ziffernfeldern je eine Ziffer. Auf der Passwort-Seite bleibt der Code nach
+   dem Ausfüllen wie bisher in der Zwischenablage.
+6. Passwort-Gesundheit in einem verwalteten AD-Tresor mit Passwort und
+   Einmalcode: Hinweis «Code und Passwort im selben Tresor».
+
 ## Update / Zurückrollen
 
 ```bash
