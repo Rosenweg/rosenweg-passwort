@@ -215,8 +215,8 @@ async function laufen() {
   while (weiter) {
     try {
       const e = await d.lauf();
-      // Bei Ablage-Alarm nicht «gesund» melden: der Healthcheck schlägt an.
-      if (e.status !== 'ablage_alarm') fs.writeFileSync(LEBT, new Date().toISOString());
+      // Bei Ablage-Alarm oder Zweifel an authentik nicht «gesund» melden: der Healthcheck schlägt an.
+      if (e.status !== 'ablage_alarm' && e.status !== 'authentik_zweifel') fs.writeFileSync(LEBT, new Date().toISOString());
       if (e.eingerichtet || e.freigegeben || e.entfernt || e.gewechselt || e.wartet.length) {
         console.log(`Tresor-Dienst: ${e.tresore} Tresore, ${e.eingerichtet} eingerichtet, ${e.freigegeben} freigegeben, `
           + `${e.entfernt} entfernt, ${e.gewechselt} Schlüsselwechsel${e.wartet.length ? `, warten auf Admin: ${e.wartet.join(', ')}` : ''}`);

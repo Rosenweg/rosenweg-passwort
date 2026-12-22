@@ -79,11 +79,12 @@ function wechselLesen(b) {
  * jeder Anhang des Tresors genau einmal mit neuem Kopf. Liefert eine Antwort
  * 409, wenn nicht; sonst null.
  */
-async function wechselPruefen(db, tresorId, liste) {
+async function wechselPruefen(db, tresorId, liste, { verwerfen = [] } = {}) {
   const { rows } = await db.query('SELECT id FROM anhang WHERE tresor_id = $1 FOR UPDATE', [tresorId]);
+  // Verworfene (unlesbare) Köpfe zählen wie neue (P4-4); sie werden danach gelöscht.
   const soll = new Set(rows.map((r) => r.id));
-  const ist = liste || [];
-  if (soll.size !== ist.length || new Set(ist.map((a) => a.id)).size !== ist.length || ist.some((a) => !soll.has(a.id))) {
+  const ist = [...(liste || []).map((a) => a.id), ...verwerfen];
+  if (soll.size !== ist.length || new Set(ist).size !== ist.length || ist.some((id) => !soll.has(id))) {
     return antwort(409, { fehler: 'anhaenge_geaendert', anhaenge: soll.size });
   }
   return null;
