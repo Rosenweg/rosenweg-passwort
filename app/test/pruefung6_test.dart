@@ -233,6 +233,7 @@ void main() {
     Future<(TresorDienst, String, BindungsAnmeldung)> altesKonto(String sub, {bool admin = false}) async {
       final (d, code, a) = await person(sub, binden: false, admin: admin);
       expect(server.bindungen[d.kontoId], isNull);
+      server.konten[d.kontoId]!['bindung'] = false; // Server ab 0.8.5
       d.sperren();
       await d.starten();
       a.nonce = null;
@@ -272,6 +273,7 @@ void main() {
       a.nonce = null;
       server.bestaetigungen[bob.kontoId!] = {'zweck': 'konto', 'grund': 'neues_mitglied', 'angefragt': '2026-12-22T09:00:00Z'};
       // Server ab 0.8.5: Konto neu laden.
+      server.konten[anna.kontoId]!['bindung'] = false;
       anna.sperren();
       await anna.starten();
       expect(anna.bindungFehlt, isTrue);
