@@ -230,12 +230,14 @@ void main() {
 
       await tester.pumpWidget(MaterialApp(home: PasskeySeite(ablauf: a, mitLebenslauf: false)));
       await tester.pump();
-      // Vorgewählt: der passende Eintrag im Gruppentresor
-      expect(find.text('Alle Mitglieder dieses Tresors können sich damit anmelden.'), findsOneWidget);
-      // «Neuer Eintrag» im persönlichen Tresor (Vorgabe): kein Hinweis
+      // «Neuer Eintrag» im persönlichen Tresor: kein Hinweis
       await tester.tap(find.byKey(const Key('passkey-ziel-neu')));
       await tester.pump();
       expect(find.byKey(const Key('passkey-gemeinsam')), findsNothing);
+      // Der passende Eintrag im Gruppentresor: Hinweis
+      await tester.tap(find.byKey(Key('passkey-ziel-${a.eintraege.single.zustand.id}')));
+      await tester.pump();
+      expect(find.text('Alle Mitglieder dieses Tresors können sich damit anmelden.'), findsOneWidget);
       await tester.runAsync(a.abbrechen);
     });
   });
