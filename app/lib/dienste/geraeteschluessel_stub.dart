@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import 'dart:typed_data';
 
+import 'ablage_stand.dart';
 import 'geraeteschluessel.dart';
 
 GeraeteSchluessel erstellen() => _Keiner();
+
+/// Ausserhalb des Browsers wählt main.dart den Speicher (Keystore, Schlüsselbund).
+AblageStandSpeicher? ablageStandSpeicher() => null;
 
 /// Ohne Browser (Tests, Etappe 3 folgt mit Keystore/Schlüsselbund): keine Konto-Hülle.
 class _Keiner implements GeraeteSchluessel {

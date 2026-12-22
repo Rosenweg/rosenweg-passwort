@@ -8,7 +8,9 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 
 import 'package:passwort_krypto/passwort_krypto.dart';
+
 import 'anhaenge.dart';
+import 'dienst_pin.dart';
 
 enum Rolle {
   lesen('Lesen'),
@@ -146,6 +148,7 @@ class Mitglied {
     this.zugangVon,
     this.zugangVersiegelt,
     this.zugangSignatur,
+    this.zugangBindung,
   });
 
   factory Mitglied.ausJson(Map<String, dynamic> j) {
@@ -161,6 +164,7 @@ class Mitglied {
       zugangVon: j['zugangVon'] as String?,
       zugangVersiegelt: (j['zugang'] as Map?)?['versiegelt'] == null ? null : ausB64((j['zugang'] as Map)['versiegelt'] as String),
       zugangSignatur: (j['zugang'] as Map?)?['signatur'] == null ? null : ausB64((j['zugang'] as Map)['signatur'] as String),
+      zugangBindung: (j['zugang'] as Map?)?['bindung'] == null ? null : ausB64((j['zugang'] as Map)['bindung'] as String),
       schluessel: OeffentlicheSchluessel(
         kontoId: id,
         box: ausB64(s['boxPublic'] as String),
@@ -188,6 +192,10 @@ class Mitglied {
   /// Schlüsselwechsel, ob ein ihr vertrauter Schlüssel diesem Mitglied Zugang gab.
   final Uint8List? zugangVersiegelt;
   final Uint8List? zugangSignatur;
+
+  /// Empfängerbindung (Format 2, N1): Signatur des Ausstellers auch über die
+  /// öffentlichen Schlüssel des Empfängers. Fehlt bei alten Zugängen.
+  final Uint8List? zugangBindung;
 
   bool get ausAd => quelle == 'ad';
   bool get istDienst => quelle == 'dienst';
@@ -329,23 +337,26 @@ class Aussteller {
   final String name;
 }
 
-/// Prüft nur die Signatur eines Tresorzugangs (ohne ihn zu öffnen): Hat
-/// [signierer] den Zugang [versiegelt] für [kontoId] in Version [version]
-/// unterschrieben? (`tresorzugang|<tresor>|<version>|<konto>` ‖ versiegelt)
-bool zugangSigniertVon(Krypto k,
+/// Zugang für den Server: v1-Signatur (alte Apps) plus Empfängerbindung (Format 2).
+Map<String, String> zugangJson(TresorZugang z) => {
+      'versiegelt': b64(z.versiegelt),
+      'signatur': b64(z.signatur),
+      if (z.bindung != null) 'bindung': b64(z.bindung!),
+    };
+
+/// Format 2 (N1): Hat [signierer] den Zugang [versiegelt] genau für die
+/// Schlüssel [empfaenger] (box ‖ sign) ausgestellt? Ohne Bindung → false.
+bool zugangGebundenVon(Krypto k,
     {required String tresorId,
     required int version,
-    required String kontoId,
+    required OeffentlicheSchluessel empfaenger,
     required Uint8List versiegelt,
-    required Uint8List signatur,
+    required Uint8List? bindung,
     required OeffentlicheSchluessel signierer}) {
-  if (signatur.length != 64 || signierer.sign.length != 32) return false;
+  if (bindung == null || bindung.length != 64 || signierer.sign.length != 32) return false;
   try {
-    return k.sodium.crypto.sign.verifyDetached(
-      message: Krypto.signText('tresorzugang', [tresorId, version, kontoId], [versiegelt]),
-      signature: signatur,
-      publicKey: signierer.sign,
-    );
+    return k.zugangBindungPruefen(
+        tresorId: tresorId, version: version, empfaenger: empfaenger, versiegelt: versiegelt, bindung: bindung, signierer: signierer);
   } on Exception {
     return false;
   }
@@ -446,7 +457,7 @@ Schluesselwechsel schluesselwechselVorbereiten({
       for (final o in aktive)
         () {
           final z = k.zugangErstellen(tresor: neu, fuer: o, von: ich, vonKonto: meinKonto);
-          return {'kontoId': o.kontoId, 'versiegelt': b64(z.versiegelt), 'signatur': b64(z.signatur)};
+          return {'kontoId': o.kontoId, ...zugangJson(z)};
         }(),
     ];
     // Anhänge (Etappe 4b): nur der Kopf mit dem Dateischlüssel, die Dateien bleiben.
@@ -500,28 +511,32 @@ class WechselErgebnis {
 /// Fingerabdruck öffentlicher Schlüssel zum Vergleichen (wie der Prüfcode).
 String fingerabdruck(Krypto k, OeffentlicheSchluessel o) => k.pruefcodeVon(o);
 
-/// Darf die App Zugänge von diesem Dienstschlüssel annehmen? Kette:
-/// Admin-Kontoschlüssel (der App bekannt) → Signatur über den Dienstschlüssel.
-/// Liefert null, wenn alles stimmt, sonst den Grund.
+/// Darf die App Zugänge von diesem Dienstschlüssel annehmen? (N2) Nur, wenn
+/// er genau der in die App eingebaute Schlüssel des Tresor-Dienstes ist
+/// ([DienstPin]). Die Bestätigung durch einen Admin bleibt ein Betriebsschritt
+/// (der Dienst arbeitet erst danach), ist aber kein Vertrauensanker mehr: Die
+/// App kennt den Admin-Schlüssel nicht sicher. Widerruf und Ersatz meldet der
+/// Server; ein böser Server kann sie verschweigen, aber keinen anderen
+/// Schlüssel unterschieben.
 ///
-/// [schluessel] ist die Antwort von GET /konten/:id/schluessel des Dienstes,
-/// [admin] die (von der App verankerten) Schlüssel des bestätigenden Admins.
-String? dienstKetteFehler(Krypto k, OeffentlicheSchluessel dienst, Map<String, dynamic> schluessel, OeffentlicheSchluessel? admin) {
+/// [schluessel] ist die Antwort von GET /konten/:id/schluessel des Dienstes.
+/// Liefert null, wenn alles stimmt, sonst den Grund.
+String? dienstKetteFehler(Krypto k, OeffentlicheSchluessel dienst, Map<String, dynamic> schluessel, DienstPin pin) {
   if (schluessel['art'] != 'dienst') return 'Das ist nicht der Tresor-Dienst.';
-  if (schluessel['ersetzt'] == true) return 'Dieser Schlüssel des Tresor-Dienstes wurde ersetzt.';
-  final b = schluessel['bestaetigung'] as Map<String, dynamic>?;
-  if (b == null || b['zweck'] != 'dienst' || b['bestaetigt'] == null || b['signatur'] == null || b['vonKonto'] == null) {
-    return 'Der Tresor-Dienst ist noch von keinem Admin bestätigt.';
-  }
-  if (b['widerrufen'] != null) return 'Ein Admin hat den Tresor-Dienst widerrufen.';
-  if (admin == null || admin.kontoId != b['vonKonto']) return 'Der bestätigende Admin ist nicht bekannt.';
   try {
     k.oeffentlichePruefen(dienst);
   } on KryptoFehler {
     return 'Der Schlüssel des Tresor-Dienstes ist ungültig.';
   }
-  if (!k.bestaetigungPruefen(admin, dienst, ausB64(b['signatur'] as String), zweck: Krypto.zweckDienst)) {
-    return 'Die Bestätigung des Tresor-Dienstes stimmt nicht.';
+  if (!pin.passt(k, dienst)) {
+    return 'Dieser Schlüssel ist nicht der in die App eingebaute Schlüssel des Tresor-Dienstes. '
+        'Ein neuer Tresor-Dienst braucht eine neue App-Version.';
+  }
+  if (schluessel['ersetzt'] == true) return 'Dieser Schlüssel des Tresor-Dienstes wurde ersetzt.';
+  final b = schluessel['bestaetigung'] as Map<String, dynamic>?;
+  if (b != null && b['widerrufen'] != null) return 'Ein Admin hat den Tresor-Dienst widerrufen.';
+  if (b == null || b['zweck'] != 'dienst' || b['bestaetigt'] == null) {
+    return 'Der Tresor-Dienst ist noch von keinem Admin bestätigt.';
   }
   return null;
 }

@@ -22,6 +22,13 @@ private data class K(
     override val ausgeschlossen: Boolean = false,
     override val text: String? = null,
     override val kinder: List<Knoten<String>> = emptyList(),
+    override val links: Int = 0,
+    override val oben: Int = 0,
+    override val breite: Int = -1,
+    override val hoehe: Int = -1,
+    override val scrollX: Int = 0,
+    override val scrollY: Int = 0,
+    override val deckkraft: Float = 1f,
 ) : Knoten<String>
 
 private fun gruppe(vararg kinder: Knoten<String>, domain: String? = null, schema: String? = null, sichtbar: Boolean = true) =
@@ -245,6 +252,43 @@ class FelderkennungTest {
             domain = "bank.ch",
         )), nurSichtbare = false)
         assertEquals(listOf("p"), speichern.ids)
+    }
+
+    @Test
+    fun `T4 - per CSS versteckte Felder (Groesse, Lage, Deckkraft, Attribute) werden nicht gefuellt`() {
+        fun pw(id: String, extra: Map<String, String> = emptyMap(), breite: Int = 200, hoehe: Int = 40, links: Int = 10, deckkraft: Float = 1f) =
+            K(id, htmlTag = "input", htmlAttribute = mapOf("type" to "password", "name" to id) + extra,
+                breite = breite, hoehe = hoehe, links = links, deckkraft = deckkraft)
+        val f = Felderkennung.erkennen(listOf(gruppe(
+            K("u", htmlTag = "input", htmlAttribute = mapOf("type" to "email", "name" to "login"), breite = 200, hoehe = 40),
+            pw("p"),
+            pw("p-1px", breite = 1, hoehe = 1),
+            pw("p-null-hoch", hoehe = 0),
+            pw("p-links-draussen", links = -9999),
+            pw("p-durchsichtig", deckkraft = 0f),
+            pw("p-hidden", mapOf("hidden" to "")),
+            pw("p-aria", mapOf("aria-hidden" to "true")),
+            pw("p-style-none", mapOf("style" to "display: none")),
+            pw("p-style-opacity", mapOf("style" to "opacity:0;")),
+            pw("p-style-visibility", mapOf("style" to "position:absolute; visibility : hidden")),
+            K(null, textFeld = false, deckkraft = 0f, kinder = listOf(pw("p-im-durchsichtigen"))),
+            K(null, textFeld = false, links = -5000, breite = 10, hoehe = 10, kinder = listOf(pw("p-im-verschobenen", links = 20))),
+            domain = "bank.ch",
+            schema = "https",
+        )))
+        assertEquals(listOf("u", "p"), f.ids)
+        // Sichtbar bleibt: halbe Deckkraft, opacity 0.5, unbekannte Groesse, nach rechts gescrollt aber im Bild
+        val g = Felderkennung.erkennen(listOf(gruppe(
+            pw("a", deckkraft = 0.5f),
+            pw("b", mapOf("style" to "opacity: 0.5")),
+            pw("c", breite = -1, hoehe = -1),
+            K(null, textFeld = false, scrollX = 100, kinder = listOf(pw("d", links = 150))),
+            domain = "bank.ch",
+        )))
+        assertEquals(listOf("a", "b", "c", "d"), g.passwort.map { it.id })
+        // Beim Speichern zaehlen auch so versteckte
+        val speichern = Felderkennung.erkennen(listOf(gruppe(pw("p-1px", breite = 1, hoehe = 1), domain = "bank.ch")), nurSichtbare = false)
+        assertEquals(listOf("p-1px"), speichern.ids)
     }
 
     @Test

@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:passwort_krypto/passwort_krypto.dart';
 import 'package:rosenweg_passwort/dienste/anmeldung.dart';
+import 'package:rosenweg_passwort/dienste/dienst_pin.dart';
 import 'package:rosenweg_passwort/dienste/geraeteschluessel.dart';
 import 'package:rosenweg_passwort/dienste/gruppen.dart';
 import 'package:rosenweg_passwort/dienste/konto.dart';
@@ -122,10 +123,10 @@ void main() {
 
   /// Ein Browser einer Person (eigener Geräteschlüssel, eigene Anmeldung).
   /// [persoenlich]: schon beantwortet, ob es ein persönliches Gerät ist (null = die App fragt).
-  ({TresorDienst d, TestAnmeldung a, TestGeraeteSchluessel g}) browser(String sub, {bool? persoenlich = true, TestGeraeteSchluessel? g}) {
+  ({TresorDienst d, TestAnmeldung a, TestGeraeteSchluessel g}) browser(String sub, {bool? persoenlich = true, TestGeraeteSchluessel? g, DienstPin pin = DienstPin.vorgabe}) {
     final a = TestAnmeldung();
     g ??= TestGeraeteSchluessel(k, vorgabe: persoenlich);
-    final d = TresorDienst(krypto: k, api: server.als(sub), anmeldung: a, passkeys: Passkeys(), geraeteSchluessel: g);
+    final d = TresorDienst(krypto: k, api: server.als(sub), anmeldung: a, passkeys: Passkeys(), geraeteSchluessel: g, dienstPin: pin);
     return (d: d, a: a, g: g);
   }
 
@@ -440,11 +441,11 @@ void main() {
 
   test('offene Bestätigung (Tresor-Dienst) überlebt das Entsperren mit dem Konto', () async {
     server.admins.add('admin');
-    final b = browser('admin');
-    await einrichten(b.d);
-    // Dienst mit offener Bestätigung
+    // Dienst mit offener Bestätigung (sein Schlüssel ist in der App eingebaut)
     final ks = k.neueKontoschluessel();
     final o = k.oeffentlich(ks, k.neueId());
+    final b = browser('admin', pin: DienstPin.schluessel(o));
+    await einrichten(b.d);
     server.konten[o.kontoId] = {
       'id': o.kontoId, 'name': 'Rosenweg Tresor-Dienst', 'art': 'dienst',
       'boxPublic': b64(o.box), 'signPublic': b64(o.sign), 'signatur': b64(o.signatur),

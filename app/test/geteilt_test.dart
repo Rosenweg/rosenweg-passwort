@@ -250,6 +250,29 @@ void main() {
       expect(p.d.phase, AppPhase.offen);
     });
 
+    test('N6: PIN-Sitzung zum Schreiben – nach dem Einrichten, beim Entsperren, erneuert, beim Sperren weg', () async {
+      final code = await kontoAnderswo('stefan');
+      final p = telefon();
+      final api = p.d.api as FakeApi;
+      await p.d.starten();
+      await p.d.mitCodeEntsperren(code);
+      expect(api.pinSitzung, isNull, reason: 'mit dem Code allein keine Schreib-Sitzung');
+      await p.d.pinEinrichten('4711');
+      expect(api.pinSitzung, startsWith('sitzung-'), reason: 'gleich nach dem Einrichten');
+      p.d.sperren();
+      expect(api.pinSitzung, isNull);
+      await p.d.mitPinEntsperren('4711');
+      final erste = api.pinSitzung;
+      expect(erste, isNotNull);
+      // Abgelaufen: die App holt mit dem gemerkten Nachweis eine neue (ohne PIN-Eingabe)
+      final neu = await api.sitzungErneuern!();
+      expect(neu, isNot(erste));
+      expect((server.geraete[p.d.kontoId]!.single['pin'] as Map)['fehler'], 0);
+      p.d.sperren();
+      expect(api.pinSitzung, isNull);
+      expect(api.sitzungErneuern, isNull);
+    });
+
     test('Person ohne PIN in Rosenweg Gerät: nur Code, Hinweis', () async {
       final code = await kontoAnderswo('anna');
       final t = TestTelefon(k)

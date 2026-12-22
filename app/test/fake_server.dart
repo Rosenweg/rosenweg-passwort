@@ -66,6 +66,7 @@ class FakeServer {
 
   /// Geteilte Telefone: PIN-Versuche bis zur Sperre (wie PIN_VERSUCHE).
   var pinVersuche = 5;
+  var sitzungen = 0;
 
   /// [telefon]: angemeldet über Rosenweg Gerät am geteilten Telefon (Token der Anlage).
   FakeApi als(String sub, {String? telefon}) => FakeApi(this, sub, telefon: telefon);
@@ -81,6 +82,15 @@ class FakeApi implements PasswortApi {
   final String? telefon;
 
   String get _ich => s.kontoVonSub[sub] ?? (throw _fehler(409, 'kein_konto'));
+
+  /// Geteiltes Telefon (N6): zuletzt gesetzte PIN-Sitzung.
+  String? pinSitzung;
+  Future<String?> Function()? sitzungErneuern;
+  @override
+  void pinSitzungSetzen(String? sitzung, {Future<String?> Function()? erneuern}) {
+    pinSitzung = sitzung;
+    sitzungErneuern = erneuern;
+  }
 
   Map<String, dynamic> _mitglied(String t, {String min = 'lesen'}) {
     final m = s.mitglieder[t]?[_ich];
@@ -133,7 +143,8 @@ class FakeApi implements PasswortApi {
       throw _fehler(403, 'pin_falsch', {'rest': s.pinVersuche - (p['fehler'] as int)});
     }
     p['fehler'] = 0;
-    return {'serverHaelfte': _amTelefon(geraetId)['serverHaelfte']};
+    final sitzung = 'sitzung-${++s.sitzungen}';
+    return {'serverHaelfte': _amTelefon(geraetId)['serverHaelfte'], 'sitzung': sitzung};
   }
 
   @override
@@ -264,7 +275,7 @@ class FakeApi implements PasswortApi {
     final z = t['zugang'] as Map<String, Object?>;
     s.tresore[t['id'] as String] = {'art': 'persoenlich', 'name': t['name'], 'version': 1};
     s.mitglieder[t['id'] as String] = {
-      id: {'rolle': 'verwalten', 'status': 'aktiv', 'quelle': 'besitzer', 'versiegelt': z['versiegelt'], 'signatur': z['signatur'], 'von': id, 'version': 1},
+      id: {'rolle': 'verwalten', 'status': 'aktiv', 'quelle': 'besitzer', 'versiegelt': z['versiegelt'], 'signatur': z['signatur'], 'bindung': z['bindung'], 'von': id, 'version': 1},
     };
   }
 
@@ -314,7 +325,7 @@ class FakeApi implements PasswortApi {
               'wechselNoetig': (s.entfernt[id] ?? const []).isNotEmpty,
               'anhaengeNeuVerschluesseln': (s.anhaenge[id] ?? {}).values.where((a) => a['neuVerschluesseln'] == true).length,
             },
-            'zugang': aktiv ? {'versiegelt': m['versiegelt'], 'signatur': m['signatur'], 'vonKonto': m['von'], 'version': m['version']} : null,
+            'zugang': aktiv ? {'versiegelt': m['versiegelt'], 'signatur': m['signatur'], 'bindung': ?m['bindung'], 'vonKonto': m['von'], 'version': m['version']} : null,
           };
         }(),
   ];
@@ -326,7 +337,7 @@ class FakeApi implements PasswortApi {
     final z = d['zugang'] as Map<String, Object?>;
     s.tresore[id] = {'art': d['art'], 'name': d['name'], 'version': 1, 'adGruppe': d['adGruppe']};
     s.mitglieder[id] = {
-      _ich: {'rolle': 'verwalten', 'status': 'aktiv', 'quelle': 'manuell', 'versiegelt': z['versiegelt'], 'signatur': z['signatur'], 'von': _ich, 'version': 1},
+      _ich: {'rolle': 'verwalten', 'status': 'aktiv', 'quelle': 'manuell', 'versiegelt': z['versiegelt'], 'signatur': z['signatur'], 'bindung': z['bindung'], 'von': _ich, 'version': 1},
     };
   }
 
@@ -343,7 +354,7 @@ class FakeApi implements PasswortApi {
           {
             'kontoId': k, 'name': s.konten[k]!['name'], 'rolle': m['rolle'], 'status': m['status'], 'quelle': m['quelle'],
             'ersetzt': m['ersetzt'], 'zugangVon': m['von'],
-            if (m['status'] == 'aktiv' && m['versiegelt'] != null) 'zugang': {'versiegelt': m['versiegelt'], 'signatur': m['signatur']},
+            if (m['status'] == 'aktiv' && m['versiegelt'] != null) 'zugang': {'versiegelt': m['versiegelt'], 'signatur': m['signatur'], 'bindung': ?m['bindung']},
             'schluessel': {'boxPublic': s.konten[k]!['boxPublic'], 'signPublic': s.konten[k]!['signPublic'], 'signatur': s.konten[k]!['signatur']},
           },
       ],
@@ -372,7 +383,7 @@ class FakeApi implements PasswortApi {
     for (final z in zugaenge) {
       final m = s.mitglieder[t]![z['kontoId']];
       if (m == null || m['status'] != 'ausstehend') throw _fehler(409, 'nicht_ausstehend');
-      m.addAll({'status': 'aktiv', 'versiegelt': z['versiegelt'], 'signatur': z['signatur'], 'von': _ich, 'version': version});
+      m.addAll({'status': 'aktiv', 'versiegelt': z['versiegelt'], 'signatur': z['signatur'], 'bindung': z['bindung'], 'von': _ich, 'version': version});
     }
   }
 
@@ -534,6 +545,7 @@ class FakeApi implements PasswortApi {
         ..['status'] = 'ausstehend'
         ..remove('versiegelt')
         ..remove('signatur')
+        ..remove('bindung')
         ..remove('von');
     }
     for (final e in (s.eintraege[t] ?? {}).keys) {
@@ -555,7 +567,7 @@ class FakeApi implements PasswortApi {
       alle[e['id']]!.addAll({'umschlag': e['umschlag'], 'schluesselVersion': v, 'version': (alle[e['id']]!['version'] as int) + 1, 'aenderung': ++s._aenderung});
     }
     for (final z in zugaenge) {
-      s.mitglieder[t]![z['kontoId']]!.addAll({'versiegelt': z['versiegelt'], 'signatur': z['signatur'], 'von': _ich, 'version': v});
+      s.mitglieder[t]![z['kontoId']]!.addAll({'versiegelt': z['versiegelt'], 'signatur': z['signatur'], 'bindung': z['bindung'], 'von': _ich, 'version': v});
     }
     tr['version'] = v;
     tr['name'] = d['name'];

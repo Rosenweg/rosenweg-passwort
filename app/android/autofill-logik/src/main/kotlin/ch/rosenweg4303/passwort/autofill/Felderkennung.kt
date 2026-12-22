@@ -36,6 +36,18 @@ interface Knoten<I> {
 
     val sichtbar: Boolean
 
+    /**
+     * Lage und Groesse (ViewNode left/top/width/height, scrollX/scrollY, alpha) fuer die Erkennung
+     * per CSS versteckter Felder (T4). Lage relativ zum Elternknoten; Groesse -1 = unbekannt.
+     */
+    val links: Int get() = 0
+    val oben: Int get() = 0
+    val breite: Int get() = -1
+    val hoehe: Int get() = -1
+    val scrollX: Int get() = 0
+    val scrollY: Int get() = 0
+    val deckkraft: Float get() = 1f
+
     /** importantForAutofill «no»: Die App will nicht gefuellt werden. */
     val ausgeschlossen: Boolean
 
@@ -105,16 +117,20 @@ object Felderkennung {
      */
     fun <I> erkennen(wurzeln: List<Knoten<I>>, nurSichtbare: Boolean = true): Formular<I> {
         val felder = mutableListOf<Feld<I>>()
-        fun gehen(k: Knoten<I>, domain: String?, schema: String?) {
-            if (nurSichtbare && !k.sichtbar) return
+        fun gehen(k: Knoten<I>, domain: String?, schema: String?, x: Int, y: Int) {
+            if (nurSichtbare && (!k.sichtbar || k.deckkraft <= 0.01f || cssVersteckt(k))) return
             val neueDomain = k.webDomain?.takeIf { it.isNotBlank() }
             val d = neueDomain ?: domain
             // Das Schema gehoert zur Domain, an der es steht (iframe mit eigener Domain: eigenes Schema).
             val s = if (neueDomain != null) k.webScheme?.lowercase() else (k.webScheme?.lowercase() ?: schema)
-            einordnen(k, d)?.let { felder += Feld(it.knoten, it.domain, it.art, it.ausdruecklich, s) }
-            k.kinder.forEach { gehen(it, d, s) }
+            val kx = x + k.links
+            val ky = y + k.oben
+            if (!nurSichtbare || !winzigOderDraussen(k, kx)) {
+                einordnen(k, d)?.let { felder += Feld(it.knoten, it.domain, it.art, it.ausdruecklich, s) }
+            }
+            k.kinder.forEach { gehen(it, d, s, kx - k.scrollX, ky - k.scrollY) }
         }
-        wurzeln.forEach { gehen(it, null, null) }
+        wurzeln.forEach { gehen(it, null, null, 0, 0) }
 
         val codes = felder.filter { it.art == Art.EINMALCODE }
         val passwoerter = felder.filter { it.art == Art.PASSWORT }
@@ -154,6 +170,27 @@ object Felderkennung {
         if (einmalcodeWoerter.containsMatchIn(namen)) return true
         if (passwortTyp || passwortWoerter.containsMatchIn(namen) || benutzerWoerter.containsMatchIn(namen)) return false
         return codeWort.containsMatchIn(namen)
+    }
+
+    private val cssUnsichtbar = Regex("display\\s*:\\s*none|visibility\\s*:\\s*(hidden|collapse)|opacity\\s*:\\s*0*(\\.0+)?\\s*(;|!|$)")
+
+    /**
+     * T4 (Pruefung 12/2026): per HTML/CSS versteckt, soweit Chrome bzw. die WebView die Attribute
+     * weitergibt (hidden, aria-hidden, style). Klassen aus Stylesheets sieht der Dienst nicht.
+     */
+    private fun <I> cssVersteckt(k: Knoten<I>): Boolean {
+        if (k.htmlAttribute.isEmpty()) return false
+        val html = k.htmlAttribute.mapKeys { it.key.lowercase() }
+        if ("hidden" in html) return true
+        if (html["aria-hidden"]?.trim()?.lowercase() == "true") return true
+        val style = html["style"]?.lowercase() ?: return false
+        return cssUnsichtbar.containsMatchIn(style)
+    }
+
+    /** Hoechstens 1 Pixel breit oder hoch, oder ganz links ausserhalb (left: -9999px). Nur bei bekannter Groesse. */
+    private fun <I> winzigOderDraussen(k: Knoten<I>, x: Int): Boolean {
+        if (k.breite in 0..1 || k.hoehe in 0..1) return true
+        return k.breite > 1 && x + k.breite <= 0
     }
 
     private fun <I> einordnen(k: Knoten<I>, domain: String?): Feld<I>? {

@@ -52,6 +52,25 @@ class _TresorSeiteState extends State<TresorSeite> {
     if (z != null) _oeffnen(z);
   }
 
+  /// Ablage-Alarm (N3): den Stand des Servers nur nach ausdrücklicher Bestätigung annehmen.
+  Future<void> _ablageAnnehmen() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Stand des Servers annehmen?'),
+        content: const Text('Nur annehmen, wenn ein Admin weiss, warum die Liste beim Server leer oder älter ist '
+            '(z. B. Server aus einer Sicherung zurückgeholt). Danach musst du die Prüfcodes der anderen nochmals vergleichen.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
+          FilledButton(key: const Key('ablage-annehmen-ja'), onPressed: () => Navigator.pop(c, true), child: const Text('Annehmen')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await d.ablageAnnehmen();
+    if (mounted) setState(() {});
+  }
+
   Future<void> _unlesbarLoeschen(AnhangUnlesbar u) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -427,6 +446,14 @@ class _TresorSeiteState extends State<TresorSeite> {
             : '$eigeneWarten Gruppentresore warten auf Freischaltung durch ein anderes Mitglied.')),
       if (warnung != null && a!.rolle.darfVerwalten) abstand(Hinweis(warnung, art: HinweisArt.warnung)),
       if (d.gruppenHinweis != null) abstand(Hinweis(d.gruppenHinweis!, art: HinweisArt.warnung)),
+      if (d.ablageAlarm != null)
+        abstand(WarnKarte(
+          art: HinweisArt.warnung,
+          symbol: Icons.gpp_maybe_outlined,
+          titel: 'Gruppentresore bleiben zu',
+          text: d.ablageAlarm!,
+          aktion: TextButton(key: const Key('ablage-annehmen'), onPressed: _ablageAnnehmen, child: const Text('Stand des Servers annehmen')),
+        )),
     ];
   }
 

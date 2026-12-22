@@ -11,6 +11,7 @@ import 'package:rosenweg_basis/rosenweg_basis.dart';
 import 'app.dart';
 import 'app_info.dart';
 import 'desktop/einbau.dart';
+import 'dienste/ablage_stand.dart';
 import 'dienste/anmeldung.dart';
 import 'dienste/api.dart';
 import 'dienste/app_schluessel.dart';
@@ -55,6 +56,17 @@ Future<TresorDienst> _dienstBauen(GeraetKanal? kanal, {bool nurAutofill = false,
     anmeldung: anmeldung,
     passkeys: Passkeys(),
     geteilt: geteilt,
+    // Lokaler Ablage-Stand (N3): Browser IndexedDB, Android Keystore, Computer Schlüsselbund;
+    // geteilte Telefone und Computer ohne Schlüsselbund nur im Arbeitsspeicher.
+    ablageStand: kIsWeb
+        ? AblageStandSpeicher.browser()
+        : geteilt != null
+        ? null
+        : kanal != null
+        ? const AblageStandSicher()
+        : desktop != null && desktop.ablage.dauerhaft
+        ? AblageStandGeheim(desktop.ablage)
+        : null,
     appSchluessel: geteilt != null ? null : kanal != null ? KeystoreSchluessel(kanal) : geraet?.app,
     geraeteSchluessel: geraet?.huelle,
     worte: geraet?.worte,
