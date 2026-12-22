@@ -2294,6 +2294,23 @@ class TresorDienst extends ChangeNotifier {
 
   /// Stand des Neu-Verschlüsselns für die Anzeige (null = nichts offen).
   AnhangUmschluesselung? umschluesselung;
+
+  /// Anhänge, die neu verschlüsselt werden müssten, deren Kopf sich aber nicht öffnen
+  /// lässt: nicht «offen», sondern «unlesbar» mit Löschknopf ([unlesbarenAnhangLoeschen]).
+  final anhaengeUnlesbar = <AnhangUnlesbar>[];
+
+  /// Unlesbaren Anhang endgültig löschen (Papierkorb, dann endgültig). Nur auf Wunsch.
+  Future<void> unlesbarenAnhangLoeschen(AnhangUnlesbar u) async {
+    try {
+      if (!u.imPapierkorb) await api.anhangLoeschen(u.tresorId, u.anhangId);
+      await api.anhangLoeschen(u.tresorId, u.anhangId, endgueltig: true);
+    } on AntwortFehler catch (f) {
+      if (f.status != 404) rethrow;
+    }
+    anhaengeUnlesbar.removeWhere((x) => x.anhangId == u.anhangId);
+    if (u.tresorId == tresorId && _konto != null) await _anhaengeLaden();
+    notifyListeners();
+  }
   Future<void>? _umschluesseln;
 
   /// Fertig, wenn das laufende Neu-Verschlüsseln durch ist (für Tests).
@@ -2337,6 +2354,8 @@ class TresorDienst extends ChangeNotifier {
         if (j['neuVerschluesseln'] == true && j['schluesselVersion'] == t.version) AnhangRoh.ausJson(j),
     ];
     var fertig = 0;
+    var unlesbar = 0;
+    anhaengeUnlesbar.removeWhere((u) => u.tresorId == tId);
     umschluesselung = AnhangUmschluesselung(tresorName: info.anzeigeName, fertig: 0, alle: liste.length);
     notifyListeners();
     for (final roh in liste) {
@@ -2345,7 +2364,12 @@ class TresorDienst extends ChangeNotifier {
       try {
         alt = _ak.kopfOeffnen(t, roh);
       } on Exception {
-        continue; // unlesbar: bleibt markiert, löschen kann man ihn von Hand
+        // Unlesbar: zählt nicht als offen; bleibt markiert, «Löschen» bietet die Oberfläche an.
+        unlesbar++;
+        anhaengeUnlesbar.add(AnhangUnlesbar(tresorId: tId, tresorName: info.anzeigeName, anhangId: roh.id, imPapierkorb: roh.geloescht != null));
+        umschluesselung = AnhangUmschluesselung(tresorName: info.anzeigeName, fertig: fertig, alle: liste.length - unlesbar);
+        notifyListeners();
+        continue;
       }
       try {
         final datei = _ak.inhaltOeffnen(tId, alt, await api.anhangHerunterladen(tId, roh.id));
@@ -2362,7 +2386,7 @@ class TresorDienst extends ChangeNotifier {
         alt.vernichten();
       }
       fertig++;
-      umschluesselung = AnhangUmschluesselung(tresorName: info.anzeigeName, fertig: fertig, alle: liste.length);
+      umschluesselung = AnhangUmschluesselung(tresorName: info.anzeigeName, fertig: fertig, alle: liste.length - unlesbar);
       notifyListeners();
     }
     if (tId == tresorId && _konto != null) await _anhaengeLaden();

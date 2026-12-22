@@ -4,6 +4,7 @@ import 'package:rosenweg_basis/rosenweg_basis.dart';
 
 import '../app_info.dart';
 import '../dienste/desktop_umgebung.dart';
+import '../dienste/anhaenge.dart';
 import '../dienste/gruppen.dart';
 import '../dienste/tresor_dienst.dart';
 import '../werkzeuge.dart';
@@ -49,6 +50,26 @@ class _TresorSeiteState extends State<TresorSeite> {
   void _oeffnenId(String id) {
     final z = d.eintraege().where((e) => e.id == id).firstOrNull;
     if (z != null) _oeffnen(z);
+  }
+
+  Future<void> _unlesbarLoeschen(AnhangUnlesbar u) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Unlesbaren Anhang löschen?'),
+        content: const Text('Der Anhang lässt sich nicht öffnen und wird endgültig gelöscht (auch aus dem Papierkorb).'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
+          FilledButton(key: const Key('anhang-unlesbar-ja'), onPressed: () => Navigator.pop(c, true), child: const Text('Löschen')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await d.unlesbarenAnhangLoeschen(u);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(TresorDienst.fehlerText(e))));
+    }
   }
 
   /// Zugang von einem Mitglied, dessen Schlüssel die App noch nicht kennt:
@@ -366,6 +387,18 @@ class _TresorSeiteState extends State<TresorSeite> {
             key: const Key('zu-aendern'),
             onPressed: () => zuAendernZeigen(context, d, w, oeffnen: _oeffnenId),
             child: const Text('Liste ansehen'),
+          ),
+        )),
+      for (final u in d.anhaengeUnlesbar)
+        abstand(WarnKarte(
+          titel: 'Unlesbarer Anhang in «${u.tresorName}»',
+          text: 'Er müsste neu verschlüsselt werden, lässt sich aber nicht öffnen (beschädigt oder verändert). '
+              'Er zählt nicht als offen und wird nicht automatisch gelöscht.',
+          art: HinweisArt.warnung,
+          aktion: TextButton(
+            key: Key('anhang-unlesbar-loeschen-${u.anhangId}'),
+            onPressed: () => _unlesbarLoeschen(u),
+            child: const Text('Löschen'),
           ),
         )),
       if (d.umschluesselung case final u?)

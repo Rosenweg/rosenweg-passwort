@@ -209,9 +209,10 @@ const sitzungHash = (t) => crypto.createHash('sha256').update(String(t)).digest(
 
 /**
  * Schreibende Anfragen eines Tokens der Anlage, die eine Sitzung nach dem
- * PIN-Nachweis brauchen (N6): Einträge anlegen, ändern, in den Papierkorb und zurück.
+ * PIN-Nachweis brauchen (N6): Einträge und Anhänge anlegen, ändern, in den
+ * Papierkorb und zurück (alles Schreibende unter /tresore/:t/eintraege bzw. /anhaenge).
  */
-const MIT_SITZUNG = /^\/tresore\/[^/]+\/eintraege(\/[^/]+(\/wiederherstellen)?)?$/;
+const MIT_SITZUNG = /^\/tresore\/[^/]+\/(eintraege|anhaenge)(\/|$)/;
 const brauchtSitzung = (methode, pfad) => methode !== 'GET' && MIT_SITZUNG.test(pfad);
 
 module.exports = { einbinden, geteiltNonce, pinLesen, geraetZusatz, brauchtSitzung };
