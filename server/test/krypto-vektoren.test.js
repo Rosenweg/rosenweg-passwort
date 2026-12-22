@@ -205,6 +205,16 @@ test('lib/krypto.js: Zugang, Name, Umschlüsseln, Ablage, Dienst-Bestätigung', 
   assert.ok(!KR.kontoBestaetigungPruefen(o, dOeff, `${ks.sub}x`, h(ks.bestaetigung)), 'anderer sub');
   assert.ok(!KR.kontoBestaetigungPruefen(o, dOeff, '', h(ks.bestaetigung)), 'ohne sub');
   assert.ok(!KR.bestaetigungPruefen(o, dOeff, h(ks.bestaetigung), KR.ZWECK_KONTO), 'neue Form gilt nicht als alte');
+  // Achte Prüfung: Widerruf und Rücknahme
+  for (const [w, zweck] of [[d.widerruf, KR.ZWECK_WIDERRUF], [d.widerrufZurueck, KR.ZWECK_WIDERRUF_ZURUECK]]) {
+    assert.equal(hex(KR.widerrufText(zweck, d.kontoId, v.konto.kontoId, w.zeit, dOeff.box, dOeff.sign)), w.signText);
+    assert.equal(hex(KR.widerrufSignieren(k, v.konto.kontoId, dOeff, w.zeit, zweck)), w.signatur);
+    assert.ok(KR.widerrufPruefen(o, dOeff, w.zeit, h(w.signatur), zweck));
+    assert.ok(!KR.widerrufPruefen(o, dOeff, `${w.zeit}x`, h(w.signatur), zweck), 'andere Zeit');
+    assert.ok(!KR.widerrufPruefen({ ...o, kontoId: d.kontoId }, dOeff, w.zeit, h(w.signatur), zweck), 'anderes Admin-Konto');
+  }
+  assert.ok(!KR.widerrufPruefen(o, dOeff, d.widerruf.zeit, h(d.widerruf.signatur), KR.ZWECK_WIDERRUF_ZURUECK), 'Widerruf ist keine Rücknahme');
+  assert.ok(!KR.bestaetigungPruefen(o, dOeff, h(d.widerruf.signatur)), 'Widerruf ist keine Bestätigung');
 });
 
 test('Einladung in einen Gruppentresor (achte Prüfung, G1)', async () => {

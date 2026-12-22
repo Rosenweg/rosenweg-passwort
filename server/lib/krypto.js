@@ -417,8 +417,34 @@ function einladungPruefen(aussteller, tresorId, o, rolle, zeit, signatur) {
   }
 }
 
+// ───── Widerruf einer Bestätigung (achte Prüfung) ─────
+// 'rwpw1|bestaetigung-widerruf|<Konto>|<Admin-Konto>|<zeit>' ‖ box ‖ sign, Rücknahme mit
+// 'bestaetigung-widerruf-zurueck'. Der Tresor-Dienst prüft sie gegen seine verankerten Admins.
+const ZWECK_WIDERRUF = 'bestaetigung-widerruf';
+const ZWECK_WIDERRUF_ZURUECK = 'bestaetigung-widerruf-zurueck';
+
+function widerrufText(zweck, konto, adminKonto, zeit, box, sign) {
+  if (zweck !== ZWECK_WIDERRUF && zweck !== ZWECK_WIDERRUF_ZURUECK) throw new KryptoFehler('Unbekannter Zweck');
+  if (typeof zeit !== 'string' || !zeit || zeit.includes('|')) throw new KryptoFehler('Widerruf ohne gültige Zeit');
+  return signText(zweck, [konto, adminKonto, zeit], box, sign);
+}
+
+/** Stimmt der Widerruf bzw. die Rücknahme ([zweck]) dieser Schlüssel [o] durch [admin]? */
+function widerrufPruefen(admin, o, zeit, signatur, zweck = ZWECK_WIDERRUF) {
+  try {
+    return signaturOk(admin.sign, widerrufText(zweck, o.kontoId, admin.kontoId, zeit, o.box, o.sign), buf(signatur));
+  } catch {
+    return false;
+  }
+}
+
 /** Nur für Tests: Einladung erzeugen (das macht sonst die App eines Verwalters). */
 const einladungSignieren = (k, tresorId, o, rolle, zeit) => signieren(k, einladungText(tresorId, o.kontoId, rolle, zeit, o.box, o.sign));
+
+/** Nur für Tests: Widerruf bzw. Rücknahme signieren (das macht sonst die App eines Admins). */
+function widerrufSignieren(admin, adminKonto, o, zeit, zweck = ZWECK_WIDERRUF) {
+  return signieren(admin, widerrufText(zweck, o.kontoId, adminKonto, zeit, o.box, o.sign));
+}
 
 // ───── Admin-Liste (verankerte Admin-Schlüssel, für die Apps) ─────
 // Text wie lib/pruefen.js adminListeText (der Server prüft dieselbe Signatur).
@@ -437,7 +463,7 @@ function adminListePruefen(signPublic, liste, signatur) {
 }
 
 module.exports = {
-  laden, KryptoFehler, ZWECK_DIENST, ZWECK_KONTO, ZWECK_KONTO_SUB,
+  laden, KryptoFehler, ZWECK_DIENST, ZWECK_KONTO, ZWECK_KONTO_SUB, ZWECK_WIDERRUF, ZWECK_WIDERRUF_ZURUECK,
   verbinden, u32, uuidBytes, zusatzdaten, signText, neueId,
   verschluesseln, entschluesseln,
   kontoschluesselAus, signieren, oeffentlich, oeffentlichePruefen, signaturOk, pruefcode, gleich,
@@ -446,6 +472,7 @@ module.exports = {
   anhangErstellen, anhangKopfOeffnen, anhangInhaltOeffnen, anhangKopfUmschluesseln, anhangInhaltHash,
   ablageSchluessel, ablageVerschluesseln, ablageEntschluesseln,
   bestaetigungPruefen, schluesselBestaetigen, kontoBestaetigungText, kontoBestaetigungPruefen, kontoBestaetigen,
+  widerrufText, widerrufPruefen, widerrufSignieren,
   adminListeText, adminListeSignieren, adminListePruefen,
   einladungText, einladungPruefen, einladungSignieren,
 };

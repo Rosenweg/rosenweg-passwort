@@ -231,6 +231,26 @@ void main() {
       expect(k.bestaetigungPruefen(adminOeff, o, alt, zweck: Krypto.zweckKonto), isTrue);
     });
 
+    test('Widerruf und Rücknahme (Testvektor, achte Prüfung)', () {
+      final kv = v['konto'], d = v['dienst'];
+      final admin = k.kontoschluesselAus(ausHex(kv['geheimnis']));
+      final adminOeff = k.oeffentlich(admin, kv['kontoId']);
+      final o = k.oeffentlich(k.kontoschluesselAus(ausHex(d['geheimnis'])), d['kontoId']);
+      for (final (w, zurueck) in [(d['widerruf'], false), (d['widerrufZurueck'], true)]) {
+        final zeit = w['zeit'] as String;
+        final zweck = zurueck ? Krypto.zweckWiderrufZurueck : Krypto.zweckWiderruf;
+        expect(hex(Krypto.signText(zweck, [o.kontoId, kv['kontoId'], zeit], [o.box, o.sign])), w['signText']);
+        final sig = k.widerrufSignieren(admin, kv['kontoId'], o, zeit, zurueck: zurueck);
+        expect(hex(sig), w['signatur']);
+        expect(k.widerrufPruefen(adminOeff, o, zeit, sig, zurueck: zurueck), isTrue);
+        expect(k.widerrufPruefen(adminOeff, o, '${zeit}x', sig, zurueck: zurueck), isFalse);
+        expect(k.widerrufPruefen(adminOeff, o, zeit, sig, zurueck: !zurueck), isFalse, reason: 'Widerruf ≠ Rücknahme');
+        expect(k.bestaetigungPruefen(adminOeff, o, sig), isFalse, reason: 'keine Bestätigung');
+      }
+      expect(() => k.widerrufSignieren(admin, kv['kontoId'], o, ''), throwsA(isA<KryptoFehler>()));
+      expect(() => k.widerrufSignieren(admin, kv['kontoId'], o, 'a|b'), throwsA(isA<KryptoFehler>()));
+    });
+
     test('Bestätigung gilt nur für diesen Dienst, diesen Admin und diese Schlüssel', () {
       final admin = k.neueKontoschluessel();
       final adminId = k.neueId();
