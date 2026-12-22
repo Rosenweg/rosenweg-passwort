@@ -71,6 +71,7 @@ void main() {
     final fremd = k.neueKontoschluessel();
     final fo = k.oeffentlich(fremd, clara.kontoId!);
     server.konten[clara.kontoId!]!.addAll({'boxPublic': b64(fo.box), 'signPublic': b64(fo.sign), 'signatur': b64(fo.signatur)});
+    server.mitglieder[tId]![bert.kontoId!]!['rolle'] = 'verwalten'; // V2: freiwilliger Wechsel nur mit «verwalten»
     final w = await bert.schluesselWechseln(tId);
     expect(w.ausgelassen, ['Person clara'], reason: 'die Bindung deckt den unterschobenen Schlüssel nicht');
     final m = server.mitglieder[tId]![clara.kontoId!]!;
@@ -88,6 +89,7 @@ void main() {
     await anna.freischalten(anna.wartende.single);
     // doras Zugang im alten Format (wie von einer App vor 0.7.1): nur die v1-Signatur
     server.mitglieder[tId]![dora.kontoId!]!.remove('bindung');
+    server.mitglieder[tId]![bert.kontoId!]!['rolle'] = 'verwalten'; // V2: freiwilliger Wechsel nur mit «verwalten»
     final w = await bert.schluesselWechseln(tId);
     expect(w.ausgelassen, ['Person dora'], reason: 'alter Zugang zählt nur mit geprüftem Schlüssel');
     final m = server.mitglieder[tId]![clara.kontoId!]!;

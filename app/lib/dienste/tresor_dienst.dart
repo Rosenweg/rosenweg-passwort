@@ -1848,7 +1848,7 @@ class TresorDienst extends ChangeNotifier {
       final ausgelassen = <Mitglied>[];
       final bekannteVorher = bekannte.anzahl;
       final alle = (info['mitglieder'] as List).cast<Map<String, dynamic>>().map(Mitglied.ausJson).where((m) => m.aktiv).toList();
-      final nochDa = alle.where((m) => draussen.contains(m.kontoId)).toList();
+      final nochDa = alle.where((m) => m.kontoId != kontoId && draussen.contains(m.kontoId)).toList();
       if (nochDa.isNotEmpty) {
         throw StateError('Der Server führt ${nochDa.map((m) => m.name).join(', ')} nach dem Entfernen weiter als Mitglied. '
             'Der Schlüssel wurde nicht gewechselt – bitte den Betrieb informieren.');

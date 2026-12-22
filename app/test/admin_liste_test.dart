@@ -237,10 +237,10 @@ void main() {
       expect((await bert.adminPruefungLaden(status)).stand, AdminPruefStand.nichtVerankert);
       // Für bert ist ein anderer Schlüssel verankert (z. B. vom Server untergeschoben, bevor N4 behoben war)
       final falsch = k.oeffentlich(k.neueKontoschluessel(), bert.kontoId!);
-      veroeffentlichen([('anna', schluessel(anna)), ('bert', falsch)]);
+      veroeffentlichen([('anna', schluessel(anna)), ('bert', falsch)], version: 2);
       expect((await bert.adminPruefungLaden(status)).stand, AdminPruefStand.anderer);
       // Liste mit einem fremden Schlüssel signiert
-      veroeffentlichen([('anna', schluessel(anna))], mit: k.neueKontoschluessel());
+      veroeffentlichen([('anna', schluessel(anna))], mit: k.neueKontoschluessel(), version: 3);
       expect((await anna.adminPruefungLaden(status)).stand, AdminPruefStand.signatur);
       // Gesperrt: kein eigener Schlüssel zur Hand
       veroeffentlichen([('anna', schluessel(anna))]);
