@@ -19,6 +19,7 @@ import 'anhang_dateien.dart';
 import 'anmeldung.dart';
 import 'api.dart';
 import 'app_schluessel.dart';
+import 'bindung.dart';
 import 'dienst_pin.dart';
 import 'geraeteschluessel.dart';
 import 'gesundheit.dart';
@@ -100,8 +101,12 @@ class TresorDienst extends ChangeNotifier {
     this.geteilt,
     this.dienstPin = DienstPin.vorgabe,
     AblageStandSpeicher? ablageStand,
+    BindungsPruefer? bindungsPruefer,
   }) : geraeteSchluessel = geraeteSchluessel ?? GeraeteSchluessel(),
        ablageStand = ablageStand ?? AblageStandImSpeicher(),
+       // Aussteller und Client fest in der App (nie vom Server); JWKS direkt von authentik.
+       bindungsPruefer = bindungsPruefer ??
+           BindungsPruefer(issuer: OidcEinstellungen.eingebaut.issuer, clientId: OidcEinstellungen.eingebaut.clientId, sodium: krypto.sodium),
        _worte = worte { // ignore: prefer_initializing_formals
     signale?.signale.listen(signalEmpfangen);
     signale?.addListener(notifyListeners);
@@ -109,6 +114,9 @@ class TresorDienst extends ChangeNotifier {
 
   /// Fest eingebauter Schlüssel des Tresor-Dienstes (N2); Tests setzen ihren eigenen.
   final DienstPin dienstPin;
+
+  /// Prüft die Bindung Konto → Person durch authentik (sechste Prüfung) – beim Bestätigen.
+  final BindungsPruefer bindungsPruefer;
 
   /// Höchste gesehene Ablage-Version und ihr Hash, im sicheren Speicher des Geräts (N3).
   final AblageStandSpeicher ablageStand;
@@ -230,6 +238,96 @@ class TresorDienst extends ChangeNotifier {
   /// Zurück von der frischen Anmeldung: Auftrag und ID-Token, bis entsperrt ist.
   ({String auftrag, String idToken})? _frisch;
   bool get bestaetigungWartet => _frisch != null;
+
+  // ───── Bindung Konto → Person durch authentik (sechste Prüfung) ─────
+
+  /// Auftrag der Anmeldung, die die Bindung holt.
+  static const bindungAuftrag = 'konto-bindung';
+
+  /// Fehlt beim Server die Bindung dieses Kontos? (false auch bei einem Server von vor 0.8.5.)
+  bool get bindungFehlt => _kontoDaten?['bindung'] == false;
+
+  /// Meldung zur Bindung (z. B. ging nicht); Einstellungen zeigen sie.
+  String? bindungMeldung;
+
+  /// Browser: ID-Token der Bindung, zurück von authentik, bis entsperrt ist.
+  String? _bindungOffen;
+
+  static bool _istBindung(String auftrag) {
+    try {
+      final j = jsonDecode(auftrag);
+      return j is Map && j['art'] == bindungAuftrag;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  /// Bindung holen: Anmeldung bei authentik mit nonce über Konto-ID und die eigenen (entsperrten)
+  /// Schlüssel. App: kehrt zurück und lädt sie gleich hoch. Browser: verlässt die Seite; nach dem
+  /// Neuladen und Entsperren lädt die App sie hoch. [still]: nur ohne Browser (Rosenweg-Station).
+  /// true = hochgeladen.
+  Future<bool> bindungHolen({bool still = false}) async {
+    final k = _konto;
+    final id = kontoId;
+    if (k == null || id == null) throw StateError('Zuerst entsperren.');
+    final nonce = bindungNonce(krypto.sodium, id, k.boxPublic, k.signPublic);
+    final auftrag = jsonEncode({'art': bindungAuftrag, 'konto': id});
+    if (still) {
+      if (anmeldung case final StillFaehig s when s.stillMoeglich) {
+        s.nurStill = true;
+        try {
+          await anmeldung.anmelden(nonce: nonce, auftrag: auftrag);
+        } on AnmeldeFehler {
+          return false;
+        } finally {
+          s.nurStill = false;
+        }
+      } else {
+        return false;
+      }
+    } else {
+      await _mitAnmeldung(() => anmeldung.anmelden(nonce: nonce, auftrag: auftrag));
+    }
+    if (!anmeldung.bleibtInApp) return false;
+    final f = anmeldung.frischeAnmeldungAbholen();
+    if (f == null) return false;
+    if (!_istBindung(f.auftrag)) {
+      _frisch ??= f;
+      return false;
+    }
+    return _bindungEinreichen(f.idToken);
+  }
+
+  /// Bindung hochladen – nur, wenn ihre nonce zu den eigenen, entsperrten Schlüsseln passt.
+  Future<bool> _bindungEinreichen(String idToken) async {
+    final k = _konto;
+    final id = kontoId;
+    if (k == null || id == null) return false;
+    if (jwtNutzlast(idToken)?['nonce'] != bindungNonce(krypto.sodium, id, k.boxPublic, k.signPublic)) {
+      bindungMeldung = 'Die Anmeldung bei authentik gehört nicht zu diesem Konto. Bitte nochmals verbinden.';
+      notifyListeners();
+      return false;
+    }
+    try {
+      await api.kontoBindung(idToken);
+    } catch (e) {
+      bindungMeldung = 'Verbinden mit authentik ging nicht: ${_text(e)}';
+      notifyListeners();
+      return false;
+    }
+    _kontoDaten = {...?_kontoDaten, 'bindung': true};
+    bindungMeldung = null;
+    notifyListeners();
+    return true;
+  }
+
+  /// Bestätigen (Admin): Bindung der Person selbst prüfen (Signatur von authentik, nonce = diese
+  /// Schlüssel). Liefert, was authentik über die Person sagt – nicht, was der Server sagt.
+  Future<BindungInfo> bindungPruefen(Bestaetigung b) =>
+      bindungsPruefer.pruefen(b.bindung, kontoId: b.kontoId, box: b.schluessel.box, sign: b.schluessel.sign);
+
+  static const ohneBindungText = 'Dieses Konto ist noch nicht mit authentik verbunden. Die Person muss die App '
+      'aktualisieren und sich neu anmelden (Einstellungen → «Mit authentik verbinden»); danach lässt es sich bestätigen.';
 
   // ───── Entsperren mit dem Rosenweg-Konto ─────
 
@@ -401,10 +499,16 @@ class TresorDienst extends ChangeNotifier {
     _kontoAnmeldung = null;
     final zurueck = _zuruecksetzenAus(_frisch);
     if (zurueck != null) _frisch = null;
+    // Zurück von der Anmeldung für die Bindung (Browser): bis entsperrt ist.
+    if (_frisch case final f? when _istBindung(f.auftrag)) {
+      _bindungOffen = f.idToken;
+      _frisch = null;
+    }
     if (_frisch case final f? when KontoAuftrag.aus(f.auftrag) != null) {
       final a = KontoAuftrag.aus(f.auftrag)!;
       _kontoAnmeldung = (auftrag: a, idToken: f.idToken);
       _frisch = a.bestaetigung;
+      _bindungOffen ??= a.bindung;
     }
     _huelle = await geraeteSchluessel.laden();
     if (appSchluessel case final s?) {
@@ -544,6 +648,16 @@ class TresorDienst extends ChangeNotifier {
     bekannte = BekannteSchluessel();
     _ablageVersion = 0;
     await _nachEntsperren();
+    // Sechste Prüfung: gleich die Bindung durch authentik holen (App: kurz zu authentik und zurück).
+    // Im Browser würde das die Seite verlassen – dort erst auf Knopfdruck (Einstellungen).
+    if (bindungFehlt && anmeldung.bleibtInApp) {
+      try {
+        await bindungHolen();
+      } catch (e) {
+        bindungMeldung = 'Verbinden mit authentik ging nicht: ${_text(e)}';
+        notifyListeners();
+      }
+    }
   }
 
   /// Code und alle Passkeys verloren: neu einrichten. Der alte persönliche
@@ -644,7 +758,7 @@ class TresorDienst extends ChangeNotifier {
   Future<void> mitKontoEntsperren() async {
     final g = diesesGeraet;
     if (g == null) throw StateError('Dieses Gerät ist nicht eingerichtet.');
-    final a = KontoAuftrag(geraetId: g, zufall: _zufallText(), bestaetigung: _frisch);
+    final a = KontoAuftrag(geraetId: g, zufall: _zufallText(), bestaetigung: _frisch, bindung: _bindungOffen);
     final nonce = entsperrenNonce(g, a.zufall);
     await _mitAnmeldung(() async {
       if (_frisch != null) {
@@ -1368,6 +1482,13 @@ class TresorDienst extends ChangeNotifier {
     _setze(AppPhase.offen);
     if (nurAutofill) return;
     if (_frisch != null) await _bestaetigungAbschliessen();
+    if (_bindungOffen case final t?) {
+      _bindungOffen = null;
+      await _bindungEinreichen(t);
+    } else if (bindungFehlt) {
+      // Still nachlegen, wenn es ohne Browser geht (Rosenweg-Station); sonst Hinweis in den Einstellungen.
+      unawaited(bindungHolen(still: true).catchError((_) => false));
+    }
     await _huelleSicherstellen();
     unawaited(freigabenLaden().catchError((_) {}));
     unawaited(gruppenPflegen());
@@ -2199,7 +2320,13 @@ class TresorDienst extends ChangeNotifier {
       throw KryptoFehler('Dieser Schlüssel ist nicht der in die App eingebaute Schlüssel des Tresor-Dienstes. '
           'Nicht bestätigen – ein neuer Tresor-Dienst braucht eine neue App-Version.');
     }
-    final auftrag = jsonEncode({'konto': b.kontoId, 'zweck': b.zweck, 'name': b.name, 'box': hex(o.box), 'sign': hex(o.sign)});
+    // Sechste Prüfung: Personen nur mit gültiger Bindung; signiert wird der sub aus ihr.
+    String? sub;
+    if (!b.dienst) {
+      if (b.bindung == null) throw StateError(ohneBindungText);
+      sub = (await bindungPruefen(b)).sub;
+    }
+    final auftrag = jsonEncode({'konto': b.kontoId, 'zweck': b.zweck, 'name': b.name, 'box': hex(o.box), 'sign': hex(o.sign), 'sub': ?sub});
     await _mitAnmeldung(() => anmeldung.frischAnmelden(nonce: bestaetigungNonce(b.kontoId, o.box, o.sign), auftrag: auftrag));
     // App: zurück von authentik, ohne Neuladen. Ist der Tresor noch offen, gleich
     // signieren; sonst nach dem Entsperren (wie im Browser).
@@ -2236,10 +2363,11 @@ class TresorDienst extends ChangeNotifier {
       if (b.dienst) {
         sig = krypto.schluesselBestaetigen(_konto!, kontoId!, b.schluessel, zweck: Krypto.zweckDienst);
       } else {
-        final sub = b.sub;
-        if (sub == null || sub.isEmpty) {
-          throw StateError('Der Server ist zu alt für diese App-Version (er nennt die authentik-Kennung der Person nicht). '
-              'Bitte zuerst den Server aktualisieren.');
+        // Sechste Prüfung: den sub aus der selbst geprüften Bindung (authentik), nie vom Server.
+        if (b.bindung == null) throw StateError(ohneBindungText);
+        final sub = (await bindungPruefen(b)).sub;
+        if (a['sub'] is String && a['sub'] != sub) {
+          throw KryptoFehler('Die authentik-Kennung hat sich seit dem Vergleich geändert. Bitte nochmals vergleichen.');
         }
         sig = krypto.kontoBestaetigen(_konto!, kontoId!, b.schluessel, sub);
       }
@@ -2253,6 +2381,7 @@ class TresorDienst extends ChangeNotifier {
       dienstMeldung = switch (e.fehler) {
         'frische_anmeldung' => 'Die Anmeldung war nicht frisch genug. Bitte nochmals bestätigen.',
         'selbst' => 'Den eigenen Schlüssel muss ein anderer Admin bestätigen.',
+        'ohne_bindung' => ohneBindungText,
         _ => 'Bestätigen ging nicht: ${_text(e)}',
       };
     } catch (e) {
@@ -2819,6 +2948,9 @@ class TresorDienst extends ChangeNotifier {
     AntwortFehler(status: 403, fehler: 'frische_anmeldung') =>
       'Die Anmeldung bei authentik ist zu alt oder passt nicht. Bitte nochmals von vorne beginnen.',
     AntwortFehler(status: 409, fehler: 'persoenlich') => 'Der persönliche Tresor lässt sich nicht umbenennen.',
+    AntwortFehler(status: 409, fehler: 'ohne_bindung') => ohneBindungText,
+    AntwortFehler(status: 403, fehler: 'bindung_ungueltig') => 'authentik hat die Verbindung nicht bestätigt (falsche Person oder Anmeldung). Bitte nochmals.',
+    BindungFehler() => e.toString(),
     AntwortFehler(status: final s) => 'Der Server hat die Anfrage abgelehnt ($s).',
     AppSchluesselAbgebrochen() => 'Abgebrochen.',
     PinFalsch(:final rest) => rest == 1 ? 'Falsche PIN. Noch ein Versuch.' : 'Falsche PIN. Noch $rest Versuche.',

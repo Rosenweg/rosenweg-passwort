@@ -41,6 +41,12 @@ class FakeServer {
   /// Bestätigungen durch Admins: kontoId → {zweck, vonKonto, signatur, bestaetigt, widerrufen, angefragt}
   final bestaetigungen = <String, Map<String, dynamic>>{};
 
+  /// Sechste Prüfung: Bindungen (ID-Token von authentik) je Konto, wie konto.bindung_token.
+  final bindungen = <String, String>{};
+
+  /// Server ab 0.8.5: meldet im Konto, ob eine Bindung vorliegt.
+  var bindungAn = false;
+
   /// Hinweise: kontoId → Liste {id, tresorId, art, details}
   final hinweise = <String, List<Map<String, dynamic>>>{};
   var _hinweisId = 0;
@@ -273,7 +279,10 @@ class FakeApi implements PasswortApi {
     s.konten[id] = {
       'id': id, 'name': 'Person $sub', 'boxPublic': d['boxPublic'], 'signPublic': d['signPublic'], 'signatur': d['signatur'],
       'wiederherstellung': d['wiederherstellung'],
+      // Sechste Prüfung: Liegt eine Bindung vor? (Ohne [bindungAn] wie ein älterer Server: nichts.)
+      if (s.bindungAn || d['bindung'] != null) 'bindung': d['bindung'] != null,
     };
+    if (d['bindung'] case final String b) s.bindungen[id] = b;
     s.kontoVonSub[sub] = id;
     final t = d['tresor'] as Map<String, Object?>;
     final z = t['zugang'] as Map<String, Object?>;
@@ -281,6 +290,12 @@ class FakeApi implements PasswortApi {
     s.mitglieder[t['id'] as String] = {
       id: {'rolle': 'verwalten', 'status': 'aktiv', 'quelle': 'besitzer', 'versiegelt': z['versiegelt'], 'signatur': z['signatur'], 'bindung': z['bindung'], 'von': id, 'version': 1},
     };
+  }
+
+  @override
+  Future<void> kontoBindung(String idToken) async {
+    s.bindungen[_ich] = idToken;
+    s.konten[_ich]!['bindung'] = true;
   }
 
   @override
@@ -687,6 +702,7 @@ class FakeApi implements PasswortApi {
             'sub': s.kontoVonSub.entries.where((e) => e.value == id).firstOrNull?.key,
             'bestaetigt': b['bestaetigt'], 'vonKonto': b['vonKonto'], 'widerrufen': b['widerrufen'],
             'selbst': id == s.kontoVonSub[sub], 'gruppen': <String>[],
+            'bindung': b['zweck'] == 'konto' ? s.bindungen[id] : null,
             'schluessel': {'boxPublic': s.konten[id]!['boxPublic'], 'signPublic': s.konten[id]!['signPublic'], 'signatur': s.konten[id]!['signatur']},
           },
       ],

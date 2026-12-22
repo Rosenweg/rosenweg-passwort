@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
 
 import '../dienste/admin_liste.dart';
+import '../dienste/bindung.dart';
 import '../dienste/gruppen.dart';
 import '../dienste/tresor_dienst.dart';
 import '../werkzeuge.dart';
@@ -114,9 +115,13 @@ class _DienstSeiteState extends State<DienstSeite> {
   }
 
   Future<void> _bestaetigen(Bestaetigung b) async {
+    // Sechste Prüfung: Wer die Person ist, sagt authentik (selbst geprüfte Bindung), nicht der Server.
+    final Future<BindungInfo>? pruefung = b.dienst || b.bindung == null ? null : d.bindungPruefen(b);
     final ok = await showDialog<bool>(
       context: context,
-      builder: (c) => AlertDialog(
+      builder: (c) => FutureBuilder<BindungInfo>(
+        future: pruefung,
+        builder: (c, bindung) => AlertDialog(
         title: Text(b.dienst
             ? 'Tresor-Dienst bestätigen'
             : b.grund == 'neues_mitglied'
@@ -143,9 +148,8 @@ class _DienstSeiteState extends State<DienstSeite> {
             const SizedBox(height: 4),
             PruefcodeAnzeige(d.fingerabdruckVon(b)),
             if (!b.dienst) ...[
-              const SizedBox(height: 4),
-              // Fünfte Prüfung: Die Bestätigung bindet auch diese Kennung (der Dienst ordnet das Konto danach zu).
-              Text('authentik-Kennung: ${b.sub ?? '(vom Server nicht genannt – Server zu alt)'}', style: Theme.of(c).textTheme.bodySmall),
+              const SizedBox(height: 12),
+              _personAusAuthentik(c, b, pruefung, bindung),
             ],
             if (b.dienst) ...[
               const SizedBox(height: 8),
@@ -162,8 +166,14 @@ class _DienstSeiteState extends State<DienstSeite> {
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
-          FilledButton(key: const Key('bestaetigen-weiter'), onPressed: () => Navigator.pop(c, true), child: const Text('Stimmt überein')),
+          FilledButton(
+            key: const Key('bestaetigen-weiter'),
+            // Personen nur mit gültiger Bindung durch authentik.
+            onPressed: b.dienst || bindung.hasData ? () => Navigator.pop(c, true) : null,
+            child: const Text('Stimmt überein'),
+          ),
         ],
+      ),
       ),
     );
     if (ok != true) return;
@@ -178,6 +188,42 @@ class _DienstSeiteState extends State<DienstSeite> {
     // App: zurück von authentik. Neu laden, sonst steht die eben bestätigte
     // Bestätigung weiter als «wartet» mit dem Knopf da.
     if (mounted && d.anmeldung.bleibtInApp) await _laden();
+  }
+
+  /// Wer die Person laut authentik ist (aus der geprüften Bindung), gross; sonst warum nicht bestätigbar.
+  Widget _personAusAuthentik(BuildContext c, Bestaetigung b, Future<BindungInfo>? pruefung, AsyncSnapshot<BindungInfo> s) {
+    final t = Theme.of(c).textTheme;
+    if (pruefung == null) return const Hinweis(TresorDienst.ohneBindungText, art: HinweisArt.fehler, key: Key('ohne-bindung'));
+    if (s.hasError) {
+      return Hinweis(
+        s.error is BindungFehler && (s.error! as BindungFehler).netz
+            ? '${s.error} Ohne diese Prüfung lässt sich nicht bestätigen.'
+            : '${s.error} Nicht bestätigen – die Technik informieren.',
+        art: HinweisArt.fehler,
+        key: const Key('bindung-fehler'),
+      );
+    }
+    if (!s.hasData) return const LinearProgressIndicator();
+    final p = s.data!;
+    return Card(
+      key: const Key('bindung-person'),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Laut authentik gehört dieses Konto:', style: t.labelLarge),
+          const SizedBox(height: 4),
+          Text(p.name ?? p.benutzername ?? p.sub, style: t.headlineSmall),
+          if (p.benutzername != null) Text('Benutzername: ${p.benutzername}', style: t.titleMedium),
+          if (p.email != null) Text('E-Mail: ${p.email}', style: t.titleMedium),
+          const SizedBox(height: 4),
+          Text('authentik-Kennung: ${p.sub}', style: t.bodySmall),
+          if (b.name != (p.name ?? '') && b.name.isNotEmpty)
+            Text('(Der Server nennt «${b.name}» – massgebend ist authentik.)', style: t.bodySmall),
+          const SizedBox(height: 4),
+          Text('Bestätige nur, wenn genau diese Person dir ihren Prüfcode gezeigt hat.', style: t.bodySmall),
+        ]),
+      ),
+    );
   }
 
   Future<void> _widerrufen(Bestaetigung b) async {
@@ -228,6 +274,7 @@ class _DienstSeiteState extends State<DienstSeite> {
         status,
         if (b.angefragt != null) Text('angefragt ${datumZeit(b.angefragt!)}'),
         if (b.gruppen.isNotEmpty && !b.dienst) Text('AD-Gruppen: ${b.gruppen.join(', ')}'),
+        if (!b.dienst && b.offen && b.bindung == null) const Text('nicht mit authentik verbunden (App zu alt)'),
         if (b.offen && b.selbst) const Text('Betrifft dich: ein anderer Admin muss bestätigen.'),
       ]),
       trailing: Wrap(spacing: 8, children: [

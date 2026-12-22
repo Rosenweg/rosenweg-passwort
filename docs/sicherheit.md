@@ -203,10 +203,10 @@ er ist darum so zu schützen wie die Datenbank-Sicherung *zusammen mit* dem Schl
 |---|---|---|
 | Liest den Passwort-Server oder die Datenbank | nichts Neues: auch die Tresore des Dienstes sind nur Umschläge | Kontoschlüssel des Dienstes liegt nur auf seinem LXC; die Kopie beim Server ist mit dem Wiederherstellungscode (Papier) verschlüsselt |
 | Server schiebt einen eigenen «Dienst» unter | würde neue Mitglieder mit einem Schlüssel versorgen, den er kennt | Seit 0.7.1 (N2) ist der Schlüssel des einen Tresor-Dienstes in die App eingebaut (Prüfcode `39069 24985 76392 83530 74797 40560`); Zugänge in verwalteten Tresoren gelten nur von ihm, Admins können in der App keinen anderen bestätigen. Vorher galt eine Kette Admin → Dienst, deren Admin-Schlüssel die App beim ersten Mal vom Server übernahm: Ein Server, der Admin und Dienst von Anfang an fälschte, kam durch (und sein Admin galt danach als «gesehen» auch für Gruppentresore) |
-| Server legt ein Konto für ein AD-Mitglied an (das noch keins hat) oder schiebt einem neuen Mitglied einen eigenen Schlüssel unter | der Dienst würde dem falschen Schlüssel Zugang geben | **Kein Zugang ohne Bestätigung (H2, behoben 12/2026):** Der Dienst gibt jedem Konto – auch dem ersten Mitglied eines neuen Tresors – erst Zugang, wenn ein Admin dessen Schlüssel bestätigt hat (Fingerabdruck mit der Person verglichen, frische Anmeldung, Signatur mit dem Kontoschlüssel des Admins). Die Signatur prüft der Dienst selbst (Kette Admin → Kontoschlüssel), nicht die Angabe des Servers; eine gefälschte oder auf ein anderes Konto umgehängte Bestätigung zählt nicht. Ausnahme: der Admin, der den Dienst selbst bestätigt hat (seine Signatur über die Dienstschlüssel zeigt, dass sein Schlüssel echt ist). Ein Konto, das der Dienst schon einer anderen Person (`sub`) zugeordnet hat, bekommt nie Zugang. Admins sehen offene Bestätigungen sofort (Signal, Hinweis in der App) |
+| Server legt ein Konto für ein AD-Mitglied an (das noch keins hat) oder schiebt einem neuen Mitglied einen eigenen Schlüssel unter | der Dienst würde dem falschen Schlüssel Zugang geben | **Kein Zugang ohne Bestätigung (H2, behoben 12/2026):** Der Dienst gibt jedem Konto – auch dem ersten Mitglied eines neuen Tresors – erst Zugang, wenn ein Admin dessen Schlüssel bestätigt hat (Fingerabdruck mit der Person verglichen, frische Anmeldung, Signatur mit dem Kontoschlüssel des Admins). Die Signatur prüft der Dienst selbst (Kette Admin → Kontoschlüssel), nicht die Angabe des Servers; eine gefälschte oder auf ein anderes Konto umgehängte Bestätigung zählt nicht. Ausnahme: der Admin, der den Dienst selbst bestätigt hat (seine Signatur über die Dienstschlüssel zeigt, dass sein Schlüssel echt ist). Ein Konto, das der Dienst schon einer anderen Person (`sub`) zugeordnet hat, bekommt nie Zugang. Admins sehen offene Bestätigungen sofort (Signal, Hinweis in der App). **Seit 0.8.5 (sechste Prüfung):** Wem ein neues Konto gehört, sagt nur noch authentik – über die Bindung (ID-Token mit nonce über Konto und Schlüssel), die Dienst und Admin-App selbst prüfen; ein Konto ohne Bindung bekommt nie Zugang |
 | Server tauscht den Schlüssel einer Person aus, die der Dienst schon kennt | der Dienst würde dem falschen Schlüssel Zugang geben | Der Dienst merkt sich je Person den Schlüssel, dem er Zugang gab; ein anderer braucht die Bestätigung eines Admins (frische Anmeldung, Fingerabdruck, Signatur). Beim Schlüsselwechsel versiegelt er nur an gemerkte Schlüssel (K1). Die Person sieht in der App «wartet auf Bestätigung durch einen Admin» |
-| Server tauscht den Schlüssel eines Admins aus oder liefert einen neuen Admin | würde eigene Bestätigungen ausstellen | Der Dienst verankert Admin-Schlüssel und überschreibt sie nie (seit Migration 009, N4; vorher überschrieb er sie mit dem, was der Server lieferte). Ein neuer oder geänderter Admin-Schlüssel gilt erst, wenn ein schon verankerter anderer Admin ihn bestätigt oder jemand am Dienst `admin-verankern` ausführt (Prüfcode vergleichen). Bestätigungen zählen nur für Schlüssel, um die der Dienst selbst gebeten hat (er merkt sich die Anfrage, nicht der Server). Die Apps brauchen seit N2 keine Admin-Schlüssel mehr |
-| authentik-Admin setzt das Passwort einer Person zurück, meldet sich als sie an und macht «Konto zurücksetzen» | neuer Schlüssel für eine bekannte Person | kein automatischer Zugang: der Dienst bittet um Bestätigung; diese kann nur ein Admin geben, der nicht die Person selbst ist, mit frischer Anmeldung und Fingerabdruck-Vergleich (persönlich/Telefon). Die Person selbst sieht den Hinweis, sobald sie die App öffnet |
+| Server tauscht den Schlüssel eines Admins aus oder liefert einen neuen Admin | würde eigene Bestätigungen ausstellen | Der Dienst verankert Admin-Schlüssel und überschreibt sie nie (seit Migration 009, N4; vorher überschrieb er sie mit dem, was der Server lieferte). Ein neuer Admin-Schlüssel gilt erst, wenn ein schon verankerter anderer Admin ihn bestätigt (Person laut Bindung durch authentik) oder jemand am Dienst `admin-verankern` ausführt (Prüfcode vergleichen); einen **geänderten** ersetzt seit der sechsten Prüfung nur `admin-verankern --ersetzen` am Dienst – bis dahin ALARM. Bestätigungen zählen nur für Schlüssel, um die der Dienst selbst gebeten hat (er merkt sich die Anfrage, nicht der Server). Die Apps brauchen seit N2 keine Admin-Schlüssel mehr |
+| authentik-Admin setzt das Passwort einer Person zurück, meldet sich als sie an und macht «Konto zurücksetzen» | neuer Schlüssel für eine bekannte Person | kein automatischer Zugang: der Dienst bittet um Bestätigung; diese kann nur ein Admin geben, der nicht die Person selbst ist, mit frischer Anmeldung und Fingerabdruck-Vergleich (persönlich/Telefon). Die Person selbst sieht den Hinweis, sobald sie die App öffnet. Seit der sechsten Prüfung ist jeder ersetzte Schlüssel einer Person zudem ein ALARM am Dienst, bis `ersatz-quittieren` lief |
 | Admin-Konto übernommen (authentik und Passkey/Code des Admins) | kann einen falschen Dienst oder falsche Schlüssel bestätigen | nur mit Kontoschlüssel des Admins **und** frischer authentik-Anmeldung; alles steht im Protokoll (`schluessel_bestaetigt`) und jeder Admin kann widerrufen |
 | Dienst-LXC übernommen oder Dienstschlüssel gestohlen | liest alle verwalteten Tresore | Widerruf in der App (Admin): die Apps nehmen danach nichts mehr vom Dienst an (ein böser Server kann den Widerruf verschweigen). Neu einrichten (`einrichten --ersetzen`) **und eine neue App-Version mit dem neuen Dienstschlüssel ausrollen** (N2); erst damit schalten Mitglieder ihn frei, und der Dienst wechselt alle Tresorschlüssel. Bis dahin bleiben verwaltete Tresore zu. Passwörter, die bis dahin gesehen werden konnten, ändern |
 | Server spielt dem Dienst eine leere oder ältere Ablage ein | Dienst «vergisst» verankerte Admins und freigegebene Schlüssel | Seit Migration 009 (N5) hält der Dienst Version und Hash seiner Ablage zusätzlich im Volume (`/daten/ablage-stand.json`). Leer, älter oder verändert → Alarm im Log, keine Zugänge mehr, Healthcheck rot, bis jemand am Dienst `ablage-annehmen` ausführt. **Grenze:** geht das Volume verloren, fehlt der Vergleich |
@@ -250,15 +250,29 @@ Freigabe steht im Tresorprotokoll (`automatisch_freigegeben`, für alle Mitglied
 - **Neuer Dienstschlüssel** (`einrichten --ersetzen`): braucht eine neue App-Version (N2).
   Der neue Dienst kennt die früheren Admins nicht als verankert; Mitglieder, die ein anderer Admin
   bestätigt hatte, muss der Admin des neuen Dienstes nochmals bestätigen.
-- **Zuordnung Konto ↔ Person:** Seit der fünften Prüfung (App 0.8.4) bindet die Bestätigung
-  Konto-ID, Schlüssel **und** den authentik-`sub` (`kontoschluessel-bestaetigt2`). Der Dienst
-  lässt ein Konto, das er einer Person zugeordnet hat, nie für eine andere gelten; führt der Server
-  es später unter einem anderen sub, gilt es als ausgetreten (vierte Prüfung, ALARM). Ordnet der
-  Server ein bestätigtes Konto *vor* der ersten Freigabe einer anderen Person zu, passt die
-  Signatur nicht mehr – keine Freigabe (bei einer Person mit Pin: ALARM). **Grenze:** Den sub, den
-  der Admin signiert, zeigt ihm der Server (die App zeigt ihn klein als «authentik-Kennung» an);
-  ein Server, der schon beim Bestätigen lügt, braucht einen Admin, der nicht hinsieht. Darum den
-  Fingerabdruck immer mit der Person selbst vergleichen.
+- **Zuordnung Konto ↔ Person (Grenze Erstzuordnung):** Bis 0.8.4 band die Bestätigung zwar den
+  `sub` (`kontoschluessel-bestaetigt2`), aber diesen sub zeigte dem Admin **der Server** – ein
+  Server, der beim Bestätigen log, bekam so das Konto einer Person (Mallory) einer anderen (Victor)
+  zugeordnet, obwohl der Admin den Prüfcode ehrlich mit Mallory verglich (sechste Prüfung, S1).
+  Seit 0.8.5 kommt der sub **nur noch von authentik**: Beim Anlegen oder Zurücksetzen holt die App
+  ein ID-Token, dessen nonce Konto-ID und Schlüssel nennt (Bindung, `docs/krypto.md`). Dienst und
+  Admin-App prüfen es selbst gegen die Schlüssel von authentik (fest eingebauter Aussteller); die
+  Admin-App zeigt Name, Benutzername und E-Mail **aus dem Token** gross an und signiert dessen
+  sub, der Dienst nimmt den sub nur aus Ablage oder Token. **Was bleibt:**
+  - Wer die authentik-Anmeldung einer Person hat (Passwort, Sitzung, authentik-Admin), kann für sie
+    ein Konto mit gültiger Bindung anlegen. Zugang gibt es trotzdem erst nach der Bestätigung durch
+    einen Admin, der den Prüfcode mit **genau der Person, die die App anzeigt,** vergleicht; bei
+    einer Person mit Pin ist der Ersatz zudem ein ALARM am Dienst (`ersatz-quittieren`).
+  - **Zuordnungen von vor 0.8.5** (gemerkte Konten, Pins, Admin-Anker) behält der Dienst, ohne sie
+    nachträglich gegen ein Token zu prüfen. Sie entstanden mit dem sub des Servers; ein Server, der
+    schon damals log, bleibt damit unentdeckt. Wer sicher sein will: `tresor-dienst.js admins` und
+    `gruppen` mit authentik abgleichen (Produktfrage: Bindung für alle Konten nachfordern).
+  - Die Web-Oberfläche liefert der Server aus (siehe «Web-Oberfläche»); ein böswilliger Server
+    könnte einem Admin im Browser eine falsche Anzeige unterschieben. Bestätigen mit der
+    installierten App (Android, Computer) ist darum sicherer.
+  - Rotiert authentik seinen Signierschlüssel und entfernt den alten, lassen sich ältere
+    Bindungen nicht mehr prüfen: schon zugeordnete Konten betrifft das nicht; ein noch nicht
+    zugeordnetes Konto muss die Bindung neu holen (Einstellungen → «Mit authentik verbinden»).
 - **Der Dienst kann lesen** (siehe oben) – das ist der Preis für «ohne Prüfcode».
 
 ## Geteilte Telefone (Etappe 3e)
@@ -519,6 +533,36 @@ nochmals aus den Namen). Keine Migration beim Server.
 
 **Healthcheck:** rot bei jedem ALARM-Zustand eines Laufs (Liste mit Bedeutung und Vorgehen:
 `betrieb/AUSROLLEN.md`, Abschnitt 9, «ALARM-Meldungen»).
+
+## Sechste Prüfung 12/2026 (App 0.8.5, Server mit Migration 012)
+
+Eine sechste Prüfung von `main` (852d4e3) fand zwei Verstösse gegen die Invariante: Den `sub`,
+den ein Admin bei der Bestätigung mitsignierte, lieferte der Server (S1/S1b), und die
+AD-Gruppe alter Tresore übernahm der Dienst aus einem Namen, den jedes Mitglied mit Schlüssel
+schreiben kann (S2). Dazu blieben einige Zustände still. Die Invariante (oben in
+`server/lib/tresordienst.js`) ist ergänzt:
+
+> Den sub eines Kontos nimmt der Dienst **ausschliesslich** aus seiner eigenen Ablage oder aus
+> einem von authentik signierten ID-Token, dessen nonce genau dieses Konto und diese Schlüssel
+> nennt (Bindung); die Schlüssel von authentik holt er selbst. Der sub des Servers ist nur ein
+> Hinweis. Ein verankerter Admin-Anker ändert sich nur am Dienst.
+
+Die PoCs sind als Regressionstests im Repo (`server/test/pruefung6.test.js`,
+`app/test/pruefung6_test.dart`); vor den Fixes gelangen sie, jetzt scheitern sie.
+
+| Fund | Schwere | Was ging | Stand | Was bleibt |
+|---|---|---|---|---|
+| S1 | hoch | Der Server ordnete Mallorys Konto Victors sub zu. Der Admin verglich ehrlich Mallorys Prüfcode und signierte (App) den sub, den ihm der Server nannte. Der Dienst übernahm Mallorys Schlüssel als Victors Pin und gab ihr Victors Tresore | **behoben**: Bindung durch authentik (`docs/krypto.md`). Die App holt beim Anlegen/Zurücksetzen ein ID-Token mit nonce über Konto und Schlüssel, der Server speichert es nur (Migration 012). Die Admin-App prüft es selbst (JWKS direkt von authentik), zeigt Name/Benutzername/E-Mail daraus und signiert dessen sub; ohne gültige Bindung nicht bestätigbar. Der Dienst prüft es ebenfalls selbst und nimmt den sub nur daraus; weicht der Server ab: ALARM `sub_abweichend`, nichts für das Konto | Grenze Erstzuordnung (Restrisiken oben): Zuordnungen von vor 0.8.5 bleiben ungeprüft; wer die authentik-Anmeldung einer Person hat, braucht trotzdem einen Admin |
+| S1b | hoch | Dasselbe mit dem sub eines Admins: die Bestätigung ersetzte dessen Admin-Anker durch Mallorys Schlüssel, Mallory konnte danach selbst bestätigen | **behoben**: wie S1, und einen verankerten Admin-Anker ersetzt nie mehr eine Bestätigung, nur `admin-verankern --ersetzen` am Dienst (sub auch dort nur aus Ablage oder Bindung). Abweichendes Konto/Schlüssel für einen verankerten Admin: ALARM, solange es besteht | Ein Admin, der sein Konto zurücksetzt, braucht jemanden am Dienst |
+| S2 | mittel | Alte Ablage ohne gemerkte Gruppe: Ein Mitglied mit Schlüssel schrieb (mit dem Server) den Tresornamen «r4»; der Dienst übernahm r4, warf die echten r3-Mitglieder hinaus und gab r4-Leuten mit Pin den Schlüssel | **behoben**: Übernahme nur, wenn Name und Server dieselbe Gruppe nennen **und** alle gemerkten Konten des Tresors laut authentik genau in dieser Gruppe sind; sonst `gruppe_unklar` (ALARM). Jede Übernahme ist zusätzlich ALARM `gruppe_uebernommen`, bis am Dienst `gruppe-bestaetigen` lief (zeigt die gemerkten Personen mit ihren authentik-Gruppen) | Zurückrollen auf ein Dienst-Image vor 0.8.4 verliert die gemerkten Gruppen – dann gilt der Übergang erneut (AUSROLLEN, Abschnitt 24) |
+| Still | niedrig | Abweichender Schlüssel eines verankerten Admins, `pin_ohne_sub` und «kein Admin verankert» meldete der Dienst nur einmal bzw. mit grünem Healthcheck; Anhänge, die der Server dauerhaft als «nicht gefunden» meldete, blieben unbemerkt offen | **behoben**: ALARM in jedem Lauf, solange der Zustand besteht; `ohneAnker` macht den Healthcheck rot; Anhänge mit 404 nach 5 Läufen nacheinander ALARM `anhaenge_404`. Ein ersetzter Pin (Konto zurückgesetzt) ist ALARM `pin_ersetzt` bis `ersatz-quittieren` | – |
+
+**Bestehende Konten ohne Bindung:** Der Dienst behält seine gemerkten Pins und Anker (auch das
+Konto des ersten Admins). Neue Zuordnungen gibt es nur mit Bindung: Konten ohne warten («warten auf
+neue App/Anmeldung» im Log, Admins sehen «nicht mit authentik verbunden»). Die App holt die
+Bindung nach dem Einrichten gleich (Android, Computer), an der Rosenweg-Station still beim
+Entsperren, sonst über Einstellungen → «Mit authentik verbinden» (im Browser verlässt das kurz die
+Seite, danach nochmals entsperren).
 
 ## Anhänge und Einmalcode beim Ausfüllen (Etappe 4b)
 

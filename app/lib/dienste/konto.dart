@@ -21,7 +21,7 @@ String zuruecksetzenNonce(String zufall) =>
 
 /// Auftrag, der die Anmeldung bei authentik überlebt (sessionStorage).
 class KontoAuftrag {
-  const KontoAuftrag({required this.geraetId, required this.zufall, this.bestaetigung});
+  const KontoAuftrag({required this.geraetId, required this.zufall, this.bestaetigung, this.bindung});
   static const art = 'konto-entsperren';
 
   final String geraetId;
@@ -30,11 +30,15 @@ class KontoAuftrag {
   /// Eine Bestätigung (Tresor-Dienst), die vor dieser Anmeldung noch offen war.
   final ({String auftrag, String idToken})? bestaetigung;
 
+  /// Eine Bindung durch authentik (sechste Prüfung), die noch hochzuladen ist.
+  final String? bindung;
+
   String toJson() => jsonEncode({
     'art': art,
     'geraet': geraetId,
     'zufall': zufall,
     if (bestaetigung case final b?) 'bestaetigung': {'auftrag': b.auftrag, 'idToken': b.idToken},
+    'bindung': ?bindung,
   });
 
   /// null, wenn der Auftrag etwas anderes ist (z. B. eine Bestätigung).
@@ -47,6 +51,7 @@ class KontoAuftrag {
         geraetId: j['geraet'] as String,
         zufall: j['zufall'] as String,
         bestaetigung: b == null ? null : (auftrag: b['auftrag'] as String, idToken: b['idToken'] as String),
+        bindung: j['bindung'] as String?,
       );
     } on Object {
       return null;

@@ -16,6 +16,10 @@ services:
       # Eigenes authentik-Token, nur lesend (Benutzer, Gruppen) – nicht das des Servers.
       AUTHENTIK_API_URL: ${AUTHENTIK_API_URL:?AUTHENTIK_API_URL fehlt}
       AUTHENTIK_API_TOKEN: ${AUTHENTIK_API_TOKEN:?AUTHENTIK_API_TOKEN fehlt}
+      # Bindung prüfen (0.8.5): JWKS über AUTHENTIK_API_URL, sonst diese URL; Aussteller/Client wie in der App.
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}
+      OIDC_ISSUER: ${OIDC_ISSUER:-https://authentik.rosenweg4303.ch/application/o/passwort/}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-passwort}
       ADMIN_GRUPPEN: ${ADMIN_GRUPPEN:-technik,präsident,praesident}
       DIENST_SEKUNDEN: ${DIENST_SEKUNDEN:-600}  # Rückfall; sonst läuft er bei Signalen
       DIENST_DATEN: /daten
