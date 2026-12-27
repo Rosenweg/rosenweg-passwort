@@ -43,7 +43,7 @@ class AnmeldenSeite extends StatelessWidget {
     if (dienst.fehler != null) ...[Hinweis(dienst.fehler!, art: HinweisArt.fehler), const SizedBox(height: 16)],
     // Geteiltes Rosenweg-Telefon: kein eigener Login, angemeldet wird in Rosenweg Gerät.
     if (dienst.geteiltesTelefon) ...[
-      const Text('Auf diesem geteilten Telefon meldest du dich in Rosenweg Gerät an (Karte, QR-Code oder '
+      const Text('Auf diesem geteilten Telefon melden Sie sich in Rosenweg Gerät an (Karte, QR-Code oder '
           'Rosenweg-Konto). Rosenweg Passwort übernimmt die Anmeldung von dort.', textAlign: TextAlign.center),
       const SizedBox(height: 16),
       FilledButton.icon(
@@ -61,7 +61,7 @@ class AnmeldenSeite extends StatelessWidget {
     ),
     if (dienst.anmeldungLaeuft && dienst.anmeldung.bleibtInApp && !dienst.geteiltesTelefon) ...[
       const SizedBox(height: 16),
-      const Text('Melde dich im Browser bei authentik an. Danach geht es hier weiter.', textAlign: TextAlign.center),
+      const Text('Melden Sie sich im Browser bei authentik an. Danach geht es hier weiter.', textAlign: TextAlign.center),
       TextButton(key: const Key('anmeldung-abbrechen'), onPressed: dienst.anmeldungAbbrechen, child: const Text('Abbrechen')),
     ],
   ]);

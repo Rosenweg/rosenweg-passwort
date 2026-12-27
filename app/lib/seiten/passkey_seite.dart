@@ -113,18 +113,18 @@ class _PasskeySeiteState extends State<PasskeySeite> {
     PasskeyPhase.laden || PasskeyPhase.fertig => const LadeAnzeige(text: 'Rosenweg Passwort …'),
     PasskeyPhase.abgemeldet => _hinweis(
         Icons.login,
-        'Öffne zuerst die App Rosenweg Passwort, melde dich an und entsperre deinen Tresor einmal. '
-            'Danach kannst du hier Passkeys verwenden.',
+        'Öffnen Sie zuerst die App Rosenweg Passwort, melden Sie sich an und entsperren Sie Ihren Tresor einmal. '
+            'Danach können Sie hier Passkeys verwenden.',
       ),
     PasskeyPhase.ohneGeraet => _hinweis(
         Icons.phonelink_lock,
         [
           if (a.meldung != null) a.meldung!,
           if (a.mitPin)
-            'Passkeys gehen auf diesem geteilten Telefon erst, wenn du hier deine PIN eingerichtet hast.'
+            'Passkeys gehen auf diesem geteilten Telefon erst, wenn Sie hier Ihre PIN eingerichtet haben.'
           else
-            'Passkeys gehen nur, wenn dieses Handy deinen Tresor mit der Bildschirmsperre entsperrt. '
-                'Öffne die App, entsperre und bejahe «Das ist mein persönliches Handy».',
+            'Passkeys gehen nur, wenn dieses Handy Ihren Tresor mit der Bildschirmsperre entsperrt. '
+                'Öffnen und entsperren Sie die App und bejahen Sie «Das ist mein persönliches Handy».',
         ].join('\n\n'),
       ),
     PasskeyPhase.entsperren => _entsperren(),
@@ -179,7 +179,7 @@ class _PasskeySeiteState extends State<PasskeySeite> {
         ),
       ],
     ] else ...[
-      Text(a.meldung ?? 'Bestätige mit Fingerabdruck, Gesicht oder der PIN deines Handys.', textAlign: TextAlign.center),
+      Text(a.meldung ?? 'Bestätigen Sie mit Fingerabdruck, Gesicht oder der PIN Ihres Handys.', textAlign: TextAlign.center),
       if (a.meldung != null) ...[
         const SizedBox(height: 24),
         Center(
@@ -205,7 +205,7 @@ class _PasskeySeiteState extends State<PasskeySeite> {
       if (t.isEmpty)
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: 16),
-          child: Text('In deinen Tresoren liegt kein Passkey für diese Seite. Melde dich anders an und lege danach in den '
+          child: Text('In Ihren Tresoren liegt kein Passkey für diese Seite. Melden Sie sich anders an und legen Sie danach in den '
               'Einstellungen der Seite einen Passkey an – Rosenweg Passwort bietet dann an, ihn zu speichern.'),
         ),
       // B-5: Passkeys aus Gruppen- und verwalteten Tresoren nie still; Konto und Tresor prüfen.
@@ -214,7 +214,7 @@ class _PasskeySeiteState extends State<PasskeySeite> {
           key: Key('passkey-gemeinsam'),
           padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
           child: Hinweis('Passkeys aus gemeinsamen Tresoren wählt Rosenweg Passwort nie von selbst: Andere Mitglieder '
-              'können dort Passkeys für diese Seite anlegen. Prüfe Konto und Tresor, bevor du wählst.', art: HinweisArt.warnung),
+              'können dort Passkeys für diese Seite anlegen. Prüfen Sie Konto und Tresor, bevor Sie wählen.', art: HinweisArt.warnung),
         ),
       for (final x in t)
         ListTile(
@@ -253,7 +253,7 @@ class _PasskeySeiteState extends State<PasskeySeite> {
       const SizedBox(height: 8),
       Text('Konto: ${an.benutzerName.isNotEmpty ? an.benutzerName : (an.anzeigeName.isNotEmpty ? an.anzeigeName : '(ohne Namen)')}'),
       const SizedBox(height: 8),
-      const Text('Der Passkey liegt verschlüsselt im gewählten Tresor und steht auf allen deinen Geräten zur Verfügung. '
+      const Text('Der Passkey liegt verschlüsselt im gewählten Tresor und steht auf allen Ihren Geräten zur Verfügung. '
           'Wer den Tresor öffnen kann, kann sich damit anmelden.'),
       const SizedBox(height: 16),
       if (a.eintraege.isNotEmpty) ...[

@@ -2,7 +2,7 @@
 Type=Application
 Version=1.0
 Name=Rosenweg Passwort
-Comment=Passwörter und Zugänge sicher aufbewahren. Nur du kannst sie lesen – auch der Server nicht.
+Comment=Passwörter und Zugänge sicher aufbewahren. Nur Sie können sie lesen – auch der Server nicht.
 Exec=rosenweg-passwort
 # Name im Symbol-Thema (hicolor), kein Pfad.
 Icon=rosenweg-passwort

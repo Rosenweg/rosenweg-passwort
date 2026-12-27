@@ -47,7 +47,7 @@ abstract class PushZustellung {
     'freigabe' when offen != null => (
       id: 4401,
       titel: offen > 0 ? 'Neues Gerät wartet auf Freigabe' : '',
-      text: 'Öffne Rosenweg Passwort, um es freizugeben oder abzulehnen.',
+      text: 'Öffnen Sie Rosenweg Passwort, um es freizugeben oder abzulehnen.',
     ),
     'bestaetigung' when offen != null => (
       id: 4402,

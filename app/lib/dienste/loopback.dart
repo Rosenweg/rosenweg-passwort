@@ -72,8 +72,8 @@ class LoopbackRueckweg implements Rueckweg {
       }
       final fehler = q.containsKey('error');
       r.response.write(fehler
-          ? _seite('Anmeldung abgebrochen', 'Du kannst dieses Fenster schliessen und es in Rosenweg Passwort nochmals versuchen.')
-          : _seite('Angemeldet', 'Du kannst dieses Fenster schliessen und zu Rosenweg Passwort zurückkehren.'));
+          ? _seite('Anmeldung abgebrochen', 'Sie können dieses Fenster schliessen und es in Rosenweg Passwort nochmals versuchen.')
+          : _seite('Angemeldet', 'Sie können dieses Fenster schliessen und zu Rosenweg Passwort zurückkehren.'));
       unawaited(r.response.close());
       fertig = true;
       _rueckkehr.add('$adresse?${r.uri.query}');

@@ -115,11 +115,11 @@ class DesktopUmgebung {
         huelle: KeineHuelle(geraetName),
         worte: GeraetWorte.computerKonto,
         hinweis: station
-            ? 'Dein Schlüsselbund an der Station ist gerade nicht bereit (z. B. nach einem Passwortwechsel, bis zur '
-                  'nächsten Anmeldung). Entsperre diesmal mit dem Wiederherstellungscode oder per Freigabe.'
+            ? 'Ihr Schlüsselbund an der Station ist gerade nicht bereit (z. B. nach einem Passwortwechsel, bis zur '
+                  'nächsten Anmeldung). Entsperren Sie diesmal mit dem Wiederherstellungscode oder per Freigabe.'
             : 'Auf diesem Computer gibt es keinen Schlüsselbund (Secret Service), in dem die App etwas ablegen kann. '
-                  'Entsperre mit dem Wiederherstellungscode oder per Freigabe. Mit einem Schlüsselbund (z. B. GNOME Keyring '
-                  'oder KeePassXC) entsperrst du danach mit deinem Rosenweg-Konto.',
+                  'Entsperren Sie mit dem Wiederherstellungscode oder per Freigabe. Mit einem Schlüsselbund (z. B. GNOME Keyring '
+                  'oder KeePassXC) entsperren Sie danach mit Ihrem Rosenweg-Konto.',
       );
     }
     final huelle = SchluesselbundHuelle(krypto: krypto, ablage: ablage, geraetName: geraetName);

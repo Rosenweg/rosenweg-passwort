@@ -147,7 +147,7 @@ class AutofillAblauf extends ChangeNotifier {
     try {
       anfrage = await bruecke.anfrage();
       if (anfrage == null) {
-        return _setze(AutofillPhase.fehler, m: 'Die Anfrage ist abgelaufen. Tippe nochmals auf «Rosenweg Passwort».');
+        return _setze(AutofillPhase.fehler, m: 'Die Anfrage ist abgelaufen. Tippen Sie nochmals auf «Rosenweg Passwort».');
       }
       await dienst.starten();
       switch (dienst.phase) {
@@ -212,7 +212,7 @@ class AutofillAblauf extends ChangeNotifier {
     if (a.modus == AutofillModus.einmalcode) treffer = [for (final t in treffer) if (Totp.versuchen(t.eintrag.totp) != null) t];
     if (a.modus != AutofillModus.speichern) return _setze(AutofillPhase.auswahl);
     tresore = dienst.schreibbareTresore;
-    if (tresore.isEmpty) return _setze(AutofillPhase.fehler, m: 'Du hast keinen Tresor, in den du schreiben darfst.');
+    if (tresore.isEmpty) return _setze(AutofillPhase.fehler, m: 'Sie haben keinen Tresor, in den Sie schreiben dürfen.');
     bestehend = bestehenderEintrag(treffer, a.benutzer);
     _setze(AutofillPhase.speichern);
   }

@@ -52,21 +52,21 @@ class _EinrichtenSeiteState extends State<EinrichtenSeite> {
   Widget build(BuildContext context) {
     final g = TresorDienst.bestaetigungsGruppen;
     return Karte(
-      titel: switch (_schritt) { 0 => 'Willkommen', 1 => 'Dein Wiederherstellungscode', _ => 'Code bestätigen' },
+      titel: switch (_schritt) { 0 => 'Willkommen', 1 => 'Ihr Wiederherstellungscode', _ => 'Code bestätigen' },
       kinder: [
         if (_schritt == 0) ...[
           if (d.zuruecksetzen) ...[
-            const Hinweis('Konto zurücksetzen: Du bekommst neue Schlüssel, einen neuen Code und einen neuen, leeren persönlichen Tresor. '
+            const Hinweis('Konto zurücksetzen: Sie bekommen neue Schlüssel, einen neuen Code und einen neuen, leeren persönlichen Tresor. '
                 'Gruppentresore warten danach auf Freischaltung.', art: HinweisArt.warnung),
             const SizedBox(height: 12),
             const Hinweis(TresorDienst.zuruecksetzenHinweisVerwaltet, key: Key('zuruecksetzen-verwaltet'), art: HinweisArt.warnung),
             const SizedBox(height: 12),
           ] else ...[
-            Text('Hallo ${d.nutzerName}. Dein persönlicher Tresor wird jetzt eingerichtet.'),
+            Text('Hallo ${d.nutzerName}. Ihr persönlicher Tresor wird jetzt eingerichtet.'),
             const SizedBox(height: 12),
           ],
-          const Text('Du brauchst kein neues Passwort. Du bekommst einen Wiederherstellungscode zum Ausdrucken. '
-              'Er ist nur nötig, wenn du keinen anderen Weg mehr hast, den Tresor zu öffnen.'),
+          const Text('Sie brauchen kein neues Passwort. Sie bekommen einen Wiederherstellungscode zum Ausdrucken. '
+              'Er ist nur nötig, wenn Sie keinen anderen Weg mehr haben, den Tresor zu öffnen.'),
           const SizedBox(height: 24),
           FilledButton(
             key: const Key('code-erstellen'),
@@ -81,7 +81,7 @@ class _EinrichtenSeiteState extends State<EinrichtenSeite> {
           if (d.zuruecksetzen) TextButton(onPressed: d.zuruecksetzenAbbrechen, child: const Text('Abbrechen')),
         ],
         if (_schritt == 1) ...[
-          const Text('Drucke diesen Code aus oder schreibe ihn ab und bewahre ihn sicher auf. '
+          const Text('Drucken Sie diesen Code aus oder schreiben Sie ihn ab und bewahren Sie ihn sicher auf. '
               'Niemand im Rosenweg kann ihn wiederherstellen.'),
           const SizedBox(height: 16),
           Container(
@@ -112,7 +112,7 @@ class _EinrichtenSeiteState extends State<EinrichtenSeite> {
           FilledButton(key: const Key('code-weiter'), onPressed: () => setState(() => _schritt = 2), child: const Text('Ich habe den Code aufbewahrt')),
         ],
         if (_schritt == 2) ...[
-          Text('Zur Sicherheit: Tippe die Gruppen ${g[0]} und ${g[1]} deines Codes ein.'),
+          Text('Zur Sicherheit: Tippen Sie die Gruppen ${g[0]} und ${g[1]} Ihres Codes ein.'),
           const SizedBox(height: 16),
           Row(children: [
             Expanded(child: TextField(key: const Key('gruppe-a'), controller: _a, decoration: InputDecoration(labelText: 'Gruppe ${g[0]}'), maxLength: 4)),
@@ -126,7 +126,7 @@ class _EinrichtenSeiteState extends State<EinrichtenSeite> {
                 ? null
                 : () {
                     if (!d.bestaetigungPasst(_a.text, _b.text)) {
-                      setState(() => _fehler = 'Das passt nicht zum Code. Schau nochmals auf dein Blatt.');
+                      setState(() => _fehler = 'Das passt nicht zum Code. Schauen Sie nochmals auf Ihr Blatt.');
                       return;
                     }
                     _arbeiten(d.einrichtungAbschliessen);

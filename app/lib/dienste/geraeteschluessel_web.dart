@@ -194,7 +194,7 @@ class _WebGeraeteSchluessel implements GeraeteSchluessel {
     } catch (_) {}
   }
 
-  // Antwort auf «Ist das dein persönliches Gerät?»: im selben Speicher, je Konto.
+  // Antwort auf «Ist das Ihr persönliches Gerät?»: im selben Speicher, je Konto.
   static String _persoenlichSchluessel(String kontoId) => 'persoenlich|$kontoId';
 
   @override

@@ -153,7 +153,7 @@ object PasswortZustellung {
     private fun meldung(c: Context, art: String, offen: Int?) {
         if (offen == null) return
         val (id, titel, text) = when (art) {
-            "freigabe" -> Triple(MELDUNG_FREIGABE, "Neues Gerät wartet auf Freigabe", "Öffne Rosenweg Passwort, um es freizugeben oder abzulehnen.")
+            "freigabe" -> Triple(MELDUNG_FREIGABE, "Neues Gerät wartet auf Freigabe", "Öffnen Sie Rosenweg Passwort, um es freizugeben oder abzulehnen.")
             "bestaetigung" -> Triple(MELDUNG_BESTAETIGUNG, "Schlüssel wartet auf Bestätigung", "Ein Admin muss einen Schlüssel in Rosenweg Passwort bestätigen.")
             else -> return
         }

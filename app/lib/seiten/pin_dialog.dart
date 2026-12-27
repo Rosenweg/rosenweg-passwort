@@ -65,10 +65,10 @@ class _PinDialogState extends State<_PinDialog> {
         title: Text(widget.ersetzen ? 'Neue PIN einrichten' : 'PIN einrichten'),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text(widget.ersetzen
-              ? 'Hast du deine PIN in Rosenweg Gerät geändert? Gib hier die neue ein. Zur Sicherheit meldest du dich '
-                  'danach einmal mit deinem Rosenweg-Konto an. Bis dahin gilt hier die alte PIN.'
-              : 'Gib deine persönliche PIN aus Rosenweg Gerät ein. Danach entsperrst du den Tresor auf diesem Telefon mit ihr. '
-                  'Nach 5 falschen Versuchen brauchst du dein Rosenweg-Konto.'),
+              ? 'Haben Sie Ihre PIN in Rosenweg Gerät geändert? Geben Sie hier die neue ein. Zur Sicherheit melden Sie sich '
+                  'danach einmal mit Ihrem Rosenweg-Konto an. Bis dahin gilt hier die alte PIN.'
+              : 'Geben Sie Ihre persönliche PIN aus Rosenweg Gerät ein. Danach entsperren Sie den Tresor auf diesem Telefon mit ihr. '
+                  'Nach 5 falschen Versuchen brauchen Sie Ihr Rosenweg-Konto.'),
           const SizedBox(height: 12),
           TextField(
             key: const Key('pin-neu'),

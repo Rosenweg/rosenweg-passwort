@@ -100,7 +100,7 @@ async function einrichten(ersetzen) {
     `  Prüfcode des Tresor-Dienstes: ${K.pruefcode(o.box, o.sign)}`,
     '',
     'Jetzt in Rosenweg Passwort als Admin (technik/Präsident): Menü → Tresor-Dienst → Bestätigen,',
-    'und dort den Prüfcode des Tresor-Dienstes mit diesem hier vergleichen (nicht deinen eigenen Prüfcode).',
+    'und dort den Prüfcode des Tresor-Dienstes mit diesem hier vergleichen (nicht Ihren eigenen Prüfcode).',
     '',
   ].join('\n'));
 }
@@ -189,7 +189,7 @@ async function admins() {
   const liste = await d.admins();
   if (!liste.length) console.log('Noch kein Admin verankert (beim ersten Lauf nach der Bestätigung: der bestätigende Admin).');
   for (const x of liste) console.log(`${x.sub}  Konto ${x.kontoId}  eigener Prüfcode des Admins ${x.pruefcode}  seit ${x.seit} (${x.quelle})`);
-  console.log('\nPrüfen geht einfacher in der App: Jeder Admin sieht auf der Seite «Tresor-Dienst» unter «Dein Admin-Schlüssel»');
+  console.log('\nPrüfen geht einfacher in der App: Jeder Admin sieht auf der Seite «Tresor-Dienst» unter «Ihr Admin-Schlüssel»');
   console.log('ein grünes Häkchen, wenn sein Schlüssel hier richtig hinterlegt ist. Von Hand: jeden Code oben mit dem eigenen');
   console.log('Prüfcode dieses Admins vergleichen (seine App: Einstellungen → Mein Prüfcode) – nicht mit dem Prüfcode des Tresor-Dienstes.');
 }
@@ -201,7 +201,7 @@ async function adminVerankern(wer, ersetzen) {
     console.log(`\n${a.ersetzt ? 'ERSETZEN – ' : ''}Admin ${a.name}${a.benutzername ? ` (${a.benutzername})` : ''}${a.email ? ` <${a.email}>` : ''}`);
     console.log(`  ${a.ausToken ? 'laut authentik (Bindung geprüft)' : 'laut Ablage des Dienstes'}: sub ${a.sub}, Konto ${a.kontoId}`);
     console.log(`  eigener Prüfcode des Admins laut Server: ${a.pruefcode}\n`);
-    console.log('Vergleiche ihn mit dem eigenen Prüfcode dieser Person: in ihrer App unter Einstellungen → «Mein Prüfcode»');
+    console.log('Vergleichen Sie ihn mit dem eigenen Prüfcode dieser Person: in ihrer App unter Einstellungen → «Mein Prüfcode»');
     console.log('(persönlich oder am Telefon). NICHT mit dem Prüfcode des Tresor-Dienstes (39069 …) vergleichen.');
     return (await frage('Stimmt er genau überein? (ja/nein) ')) === 'ja';
   }, { ersetzen });

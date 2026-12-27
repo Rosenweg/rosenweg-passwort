@@ -27,11 +27,11 @@ Future<Uint8List> codeBlatt({required String code, required String name, require
       ),
       pw.SizedBox(height: 28),
       pw.Text('Wozu?', style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
-      pw.Bullet(text: 'Mit diesem Code kommst du wieder an deine Passwörter, wenn alle deine Geräte und Passkeys weg sind.'),
-      pw.Bullet(text: 'Merken musst du ihn nicht. Bewahre dieses Blatt sicher auf, z. B. bei wichtigen Dokumenten.'),
-      pw.Bullet(text: 'Wer den Code und dein Rosenweg-Konto hat, kann deine Passwörter lesen. Gib ihn niemandem.'),
+      pw.Bullet(text: 'Mit diesem Code kommen Sie wieder an Ihre Passwörter, wenn alle Ihre Geräte und Passkeys weg sind.'),
+      pw.Bullet(text: 'Merken müssen Sie ihn nicht. Bewahren Sie dieses Blatt sicher auf, z. B. bei wichtigen Dokumenten.'),
+      pw.Bullet(text: 'Wer den Code und Ihr Rosenweg-Konto hat, kann Ihre Passwörter lesen. Geben Sie ihn niemandem.'),
       pw.Bullet(text: 'Niemand im Rosenweg kann den Code wiederherstellen – auch die Technik nicht.'),
-      pw.Bullet(text: 'Erstellst du einen neuen Code, gilt dieser hier nicht mehr.'),
+      pw.Bullet(text: 'Wenn Sie einen neuen Code erstellen, gilt dieser hier nicht mehr.'),
     ]),
   ));
   return doc.save();

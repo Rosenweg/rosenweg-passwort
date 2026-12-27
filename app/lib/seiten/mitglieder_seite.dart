@@ -65,8 +65,8 @@ class _MitgliederSeiteState extends State<MitgliederSeite> {
       context,
       selbst ? 'Austreten?' : '${m.name} entfernen?',
       selbst
-          ? 'Du verlierst sofort den Zugriff auf «${t?.anzeigeName}». Danach wechselt ein anderes Mitglied den Schlüssel.'
-          : '${m.name} verliert sofort den Zugriff. Danach wechselt die App den Tresorschlüssel und zeigt dir, '
+          ? 'Sie verlieren sofort den Zugriff auf «${t?.anzeigeName}». Danach wechselt ein anderes Mitglied den Schlüssel.'
+          : '${m.name} verliert sofort den Zugriff. Danach wechselt die App den Tresorschlüssel und zeigt Ihnen, '
                 'welche Passwörter die Person gesehen haben könnte.',
       ja: selbst ? 'Austreten' : 'Entfernen',
       gefaehrlich: true,
@@ -95,8 +95,8 @@ class _MitgliederSeiteState extends State<MitgliederSeite> {
             const Hinweis('Dieser Schlüssel passt nicht zu dem, den die App schon kennt!', art: HinweisArt.fehler)
           else
             Text(stand == SchluesselStand.geprueft
-                ? 'Du hast diesen Prüfcode schon verglichen.'
-                : 'Vergleiche ihn mit ${m.name} («Einstellungen», Abschnitt «Mein Prüfcode»).'),
+                ? 'Sie haben diesen Prüfcode schon verglichen.'
+                : 'Vergleichen Sie ihn mit ${m.name} («Einstellungen», Abschnitt «Mein Prüfcode»).'),
           const SizedBox(height: 12),
           PruefcodeAnzeige(d.pruefcodeVon(m)),
         ]),
@@ -170,7 +170,7 @@ class _MitgliederSeiteState extends State<MitgliederSeite> {
               onRefresh: _laden,
               child: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 96), children: [
                 Text(t.artText, style: Theme.of(context).textTheme.titleMedium),
-                Text('Deine Rolle: ${t.rolle.text} · Schlüsselversion ${t.schluesselVersion}', style: Theme.of(context).textTheme.bodySmall),
+                Text('Ihre Rolle: ${t.rolle.text} · Schlüsselversion ${t.schluesselVersion}', style: Theme.of(context).textTheme.bodySmall),
                 const SizedBox(height: 12),
                 if (warnung != null) ...[WarnKarte(titel: 'Zu wenige Verwalter', text: warnung), const SizedBox(height: 12)],
                 if (_entfernt.isNotEmpty) ...[
@@ -200,7 +200,7 @@ class _MitgliederSeiteState extends State<MitgliederSeite> {
                   const SizedBox(height: 12),
                 ] else if (t.adGruppe != null) ...[
                   const Hinweis('Mitglieder dieses Tresors kommen aus der AD-Gruppe. Hinzufügen und Entfernen geschieht in authentik; '
-                      'Rollen vergibst du hier.'),
+                      'Rollen vergeben Sie hier.'),
                   const SizedBox(height: 12),
                 ],
                 if (_fehler != null) Hinweis(_fehler!, art: HinweisArt.fehler),
@@ -245,7 +245,7 @@ class _MitgliederSeiteState extends State<MitgliederSeite> {
     }
     return ListTile(
       leading: CircleAvatar(child: Text(m.name.isEmpty ? '?' : m.name.characters.first.toUpperCase())),
-      title: Text(ich ? '${m.name} (du)' : m.name),
+      title: Text(ich ? '${m.name} (Sie)' : m.name),
       subtitle: Wrap(spacing: 6, runSpacing: 4, children: [
         StatusSchild(m.rolle.text, art: m.rolle == Rolle.verwalten ? StatusArt.info : StatusArt.grau),
         if (!m.aktiv) StatusSchild(t.verwaltet ? 'wartet auf den Tresor-Dienst' : 'wartet auf Freischaltung', art: StatusArt.warn),
