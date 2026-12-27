@@ -278,8 +278,8 @@ void main() {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
       await tester.pump();
       expect(find.byKey(const Key('admin-pruefung-gut')), findsOneWidget);
-      expect(find.text('Dein Admin-Schlüssel ist beim Tresor-Dienst richtig hinterlegt.'), findsOneWidget);
-      expect(find.text('Person anna (du)'), findsOneWidget);
+      expect(find.text('Ihr Admin-Schlüssel ist beim Tresor-Dienst richtig hinterlegt.'), findsOneWidget);
+      expect(find.text('Person anna (Sie)'), findsOneWidget);
       expect(find.byKey(const Key('dienst-pin-gut')), findsOneWidget);
       expect(find.textContaining('Code des Tresor-Dienstes – nur beim Einrichten'), findsOneWidget);
 

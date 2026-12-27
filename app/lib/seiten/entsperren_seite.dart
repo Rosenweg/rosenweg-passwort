@@ -145,13 +145,13 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
     final code = f.code;
     return [
       if (code == null) ...[
-        Text('Öffne Rosenweg Passwort auf einem Gerät, auf dem dein Tresor offen ist. Dort erscheint '
+        Text('Öffnen Sie Rosenweg Passwort auf einem Gerät, auf dem Ihr Tresor offen ist. Dort erscheint '
             '«Neues Gerät möchte entsperrt werden». Die Anfrage gilt bis ${f.ablauf.hour.toString().padLeft(2, '0')}:'
             '${f.ablauf.minute.toString().padLeft(2, '0')} Uhr.'),
         const SizedBox(height: 24),
         const Center(child: CircularProgressIndicator()),
       ] else ...[
-        const Text('Vergleiche diesen Prüfcode mit dem Code auf dem anderen Gerät. Stimmt er überein, bestätige ihn dort.'),
+        const Text('Vergleichen Sie diesen Prüfcode mit dem Code auf dem anderen Gerät. Stimmt er überein, bestätigen Sie ihn dort.'),
         const SizedBox(height: 16),
         Semantics(
           label: 'Prüfcode ${code.split('').join(' ')}',
@@ -171,7 +171,7 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
 
   /// F1: Freigabe erhalten – erst den eigenen Prüfcode mit dem anderen Gerät vergleichen.
   List<Widget> _freigabeVergleich(String code) => [
-    const Text('Die Freigabe ist angekommen. Vergleiche jetzt noch deinen Prüfcode: Das andere Gerät zeigt nach dem '
+    const Text('Die Freigabe ist angekommen. Vergleichen Sie jetzt noch Ihren Prüfcode: Das andere Gerät zeigt nach dem '
         'Freigeben denselben Code (sonst dort unter «Einstellungen» → «Mein Prüfcode»).'),
     const SizedBox(height: 16),
     Semantics(
@@ -182,7 +182,7 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
       ),
     ),
     const SizedBox(height: 16),
-    const Hinweis('Stimmen die Codes nicht überein, nicht bestätigen: Dann wäre das nicht dein Konto. Bis du bestätigst, '
+    const Hinweis('Stimmen die Codes nicht überein, nicht bestätigen: Dann wäre das nicht Ihr Konto. Bis Sie bestätigen, '
         'speichert dieses Gerät nichts.', art: HinweisArt.warnung),
     if (_fehler != null) ...[const SizedBox(height: 16), Hinweis(_fehler!, art: HinweisArt.fehler)],
     const SizedBox(height: 24),
@@ -221,7 +221,7 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
       if (d.kontoMeldung != null) ...[Hinweis(d.kontoMeldung!, art: HinweisArt.warnung), const SizedBox(height: 16)],
       if (d.freigabeMeldung != null) ...[Hinweis(d.freigabeMeldung!, art: HinweisArt.warnung), const SizedBox(height: 16)],
       if (pin && !code && d.pinGesperrt) ...[
-        const Hinweis('Zu viele falsche PINs. Melde dich einmal mit deinem Rosenweg-Konto an, dann gilt deine PIN wieder.',
+        const Hinweis('Zu viele falsche PINs. Melden Sie sich einmal mit Ihrem Rosenweg-Konto an, dann gilt Ihre PIN wieder.',
             art: HinweisArt.warnung),
         const SizedBox(height: 16),
         FilledButton.icon(
@@ -244,7 +244,7 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
           autocorrect: false,
           enableSuggestions: false,
           maxLength: 12,
-          decoration: const InputDecoration(labelText: 'PIN', helperText: 'Deine persönliche PIN aus Rosenweg Gerät', counterText: ''),
+          decoration: const InputDecoration(labelText: 'PIN', helperText: 'Ihre persönliche PIN aus Rosenweg Gerät', counterText: ''),
           onSubmitted: (_) => _los(() => d.mitPinEntsperren(_pin.text.trim())),
         ),
         const SizedBox(height: 16),
@@ -308,19 +308,19 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
         if (geteilt && !pin)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
-            child: Text('Zum ersten Mal auf diesem Telefon? Gib deinen Wiederherstellungscode ein oder lass es von einem '
-                'Gerät freigeben, auf dem dein Tresor offen ist. ${d.pinVorhanden ? 'Danach entsperrst du hier mit deiner PIN aus Rosenweg Gerät.' : 'Lege in Rosenweg Gerät eine PIN fest; dann entsperrst du hier danach mit ihr.'}'),
+            child: Text('Zum ersten Mal auf diesem Telefon? Geben Sie Ihren Wiederherstellungscode ein oder lassen Sie es von einem '
+                'Gerät freigeben, auf dem Ihr Tresor offen ist. ${d.pinVorhanden ? 'Danach entsperren Sie hier mit Ihrer PIN aus Rosenweg Gerät.' : 'Legen Sie in Rosenweg Gerät eine PIN fest; dann entsperren Sie hier danach mit ihr.'}'),
           )
         else if (!passkey && !konto && !app && !pin)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
-            child: Text('Neues Gerät? Gib deinen Wiederherstellungscode ein oder lass es von einem Gerät freigeben, '
-                'auf dem dein Tresor offen ist. ${d.geraetHinweis != null ? '' : d.appSchluessel != null ? (d.appSperreVorhanden
-                    ? 'Danach entsperrst du hier ${w.mitSperre}.'
+            child: Text('Neues Gerät? Geben Sie Ihren Wiederherstellungscode ein oder lassen Sie es von einem Gerät freigeben, '
+                'auf dem Ihr Tresor offen ist. ${d.geraetHinweis != null ? '' : d.appSchluessel != null ? (d.appSperreVorhanden
+                    ? 'Danach entsperren Sie hier ${w.mitSperre}.'
                     : w.computer
-                        ? 'Mit ${w.sperre} entsperrst du danach ohne Code.'
-                        : 'Mit einer Bildschirmsperre am Handy entsperrst du danach mit Fingerabdruck oder PIN.')
-                    : 'Danach entsperrst du hier mit deinem Rosenweg-Konto.'}'),
+                        ? 'Mit ${w.sperre} entsperren Sie danach ohne Code.'
+                        : 'Mit einer Bildschirmsperre am Handy entsperren Sie danach mit Fingerabdruck oder PIN.')
+                    : 'Danach entsperren Sie hier mit Ihrem Rosenweg-Konto.'}'),
           ),
         TextField(
           key: const Key('code-eingabe'),
@@ -376,12 +376,12 @@ class _EntsperrenSeiteState extends State<EntsperrenSeite> {
         builder: (c, setState) => AlertDialog(
           title: const Text('Konto zurücksetzen?'),
           content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const Text('Nur wenn du den Wiederherstellungscode UND alle Passkeys verloren hast.'),
+            const Text('Nur wenn Sie den Wiederherstellungscode UND alle Passkeys verloren haben.'),
             const SizedBox(height: 12),
-            const Text('Zuerst meldest du dich bei authentik nochmals an.'),
+            const Text('Zuerst melden Sie sich bei authentik nochmals an.'),
             const SizedBox(height: 12),
-            const Hinweis('Dein persönlicher Tresor lässt sich danach nicht mehr öffnen – niemand kann ihn wiederherstellen. '
-                'Gruppentresore bekommst du zurück, sobald ein anderes Mitglied dich neu freischaltet.', art: HinweisArt.warnung),
+            const Hinweis('Ihr persönlicher Tresor lässt sich danach nicht mehr öffnen – niemand kann ihn wiederherstellen. '
+                'Gruppentresore bekommen Sie zurück, sobald ein anderes Mitglied Sie neu freischaltet.', art: HinweisArt.warnung),
             const SizedBox(height: 12),
             const Hinweis(TresorDienst.zuruecksetzenHinweisVerwaltet),
             const SizedBox(height: 12),

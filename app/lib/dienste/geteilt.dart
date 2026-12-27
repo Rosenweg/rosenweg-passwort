@@ -153,7 +153,7 @@ abstract class GeteiltesTelefon {
 
 class GeraeteSchluesselFehlt implements Exception {
   @override
-  String toString() => 'Auf diesem Telefon fehlt der Schlüssel für deine PIN.';
+  String toString() => 'Auf diesem Telefon fehlt der Schlüssel für Ihre PIN.';
 }
 
 /// Anmeldung am geteilten Telefon: das Token kommt von Rosenweg Gerät. Für die

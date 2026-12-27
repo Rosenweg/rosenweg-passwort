@@ -156,7 +156,7 @@ async function main() {
     await knopf('Fertig').click();
     await sichtbar(text('Noch keine Einträge'), 30000);
     // Nach dem ersten Entsperren: persönliches Gerät? → Konto-Hülle für diesen Browser
-    await sichtbar(text('Ist das dein persönliches Gerät?'), 30000);
+    await sichtbar(text('Ist das Ihr persönliches Gerät?'), 30000);
     await bild('tresor-leer');
     await knopf('Ja, einrichten').click();
     await sichtbar(text('Dieses Gerät ist eingerichtet'), 30000);
@@ -309,7 +309,7 @@ async function main() {
     });
     const codeOffen = await codeLesen(seite);
     await sn.bringToFront();
-    await textIn(sn)('Vergleiche diesen Prüfcode').first().waitFor({ timeout: 30000 });
+    await textIn(sn)('Vergleichen Sie diesen Prüfcode').first().waitFor({ timeout: 30000 });
     const codeNeu = await codeLesen(sn);
     assert.ok(codeOffen && codeOffen.length === 6, `Prüfcode auf dem offenen Gerät: ${codeOffen}`);
     assert.equal(codeNeu, codeOffen, 'gleicher Prüfcode auf beiden Geräten');
@@ -318,7 +318,7 @@ async function main() {
     await knopf('Stimmt überein – freigeben').click();
     await sn.bringToFront();
     await textIn(sn)('WLAN Haus').first().waitFor({ timeout: 30000 });
-    await textIn(sn)('Ist das dein persönliches Gerät?').first().waitFor({ timeout: 30000 });
+    await textIn(sn)('Ist das Ihr persönliches Gerät?').first().waitFor({ timeout: 30000 });
     await sn.getByRole('button', { name: 'Ja, einrichten' }).click();
     await textIn(sn)('Dieses Gerät ist eingerichtet').first().waitFor({ timeout: 30000 });
     await sn.screenshot({ path: path.join(BILDER, 'freigabe-neues-geraet.png') });
@@ -359,7 +359,7 @@ async function main() {
     await knopfB('Fertig').click();
     await sichtbar(textB('Noch keine Einträge'), 30000);
     // Bruno ist an einem geteilten Gerät: «Nein» → keine Konto-Hülle, keine Frage mehr
-    await sichtbar(textB('Ist das dein persönliches Gerät?'), 30000);
+    await sichtbar(textB('Ist das Ihr persönliches Gerät?'), 30000);
     await knopfB('Nein').click();
     await sichtbar(textB('legt die App nichts ab'), 30000);
     {

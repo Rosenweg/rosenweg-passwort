@@ -430,7 +430,7 @@ class TresorDienst extends ChangeNotifier {
   String? kontoMeldung;
 
   /// Nach dem ersten Entsperren in diesem Browser: die Oberfläche fragt
-  /// «Ist das dein persönliches Gerät?» (siehe [persoenlichSetzen]).
+  /// «Ist das Ihr persönliches Gerät?» (siehe [persoenlichSetzen]).
   bool geraetFrage = false;
 
   /// Antwort dieser Person für diesen Browser (null = noch nicht gefragt).
@@ -678,8 +678,8 @@ class TresorDienst extends ChangeNotifier {
     if (appSchluessel == null || h == null || h.kontoId != kontoId) return true;
     if (geraete.any((g) => g['id'] == h.geraetId && g['art'] == 'app')) return true;
     await _appHuelleVergessen();
-    kontoMeldung = '${worte.dieses} wurde aus deiner Geräteliste entfernt. Entsperre mit dem Wiederherstellungscode '
-        'oder lass ${worte.es} von einem anderen Gerät freigeben; danach richtet die App ${worte.es} neu ein.';
+    kontoMeldung = '${worte.dieses} wurde aus Ihrer Geräteliste entfernt. Entsperren Sie mit dem Wiederherstellungscode '
+        'oder lassen Sie ${worte.es} von einem anderen Gerät freigeben; danach richtet die App ${worte.es} neu ein.';
     return false;
   }
 
@@ -757,8 +757,8 @@ class TresorDienst extends ChangeNotifier {
   /// Tresor-Dienst dem alten Schlüssel erst weg, wenn ein Admin den neuen bestätigt hat. Wer
   /// zurücksetzt, weil Code oder Gerät in fremde Hände geraten sein könnten, muss also einen
   /// Admin anstossen – sonst bleiben diese Tresore für den alten Schlüssel offen.
-  static const zuruecksetzenHinweisVerwaltet = 'Verwaltete Tresore (AD-Tresore des Tresor-Dienstes) bleiben für deinen '
-      'alten Schlüssel offen, bis ein Admin deinen neuen Schlüssel bestätigt hat. Melde dich deshalb gleich bei einem Admin '
+  static const zuruecksetzenHinweisVerwaltet = 'Verwaltete Tresore (AD-Tresore des Tresor-Dienstes) bleiben für Ihren '
+      'alten Schlüssel offen, bis ein Admin Ihren neuen Schlüssel bestätigt hat. Melden Sie sich deshalb gleich bei einem Admin '
       '(technik) – besonders, wenn Code, Passkey oder ein Gerät in fremde Hände geraten sein könnten.';
 
   /// Code und alle Passkeys verloren: neu einrichten. Der alte persönliche
@@ -823,7 +823,7 @@ class TresorDienst extends ChangeNotifier {
     if (ids.isEmpty) throw PasskeyFehler('Noch kein Passkey eingerichtet.');
     final (credId, prf) = await passkeys.prfHolen(credentialIds: ids, prfSalz: krypto.passkeyPrfSalz);
     final g = passkeyGeraete.firstWhere((g) => g['credentialId'] == b64(credId),
-        orElse: () => throw PasskeyFehler('Dieser Passkey gehört nicht zu deinem Konto.'));
+        orElse: () => throw PasskeyFehler('Dieser Passkey gehört nicht zu Ihrem Konto.'));
     final schl = krypto.passkeySchluessel(prf);
     try {
       final k = krypto.vonGeraet(ausB64(g['umschlag'] as String), schl, kontoId!, g['id'] as String);
@@ -847,7 +847,7 @@ class TresorDienst extends ChangeNotifier {
     final signGleich = krypto.sodium.memcmp(o.sign, k.signPublic);
     if (!boxGleich || !signGleich) {
       k.vernichten();
-      throw KryptoFehler('Die Schlüssel des Servers passen nicht zu deinem Konto.');
+      throw KryptoFehler('Die Schlüssel des Servers passen nicht zu Ihrem Konto.');
     }
   }
 
@@ -881,8 +881,8 @@ class TresorDienst extends ChangeNotifier {
     final g = diesesGeraet;
     if (g == null || g != auftrag.geraetId) {
       await _huelleVergessen();
-      kontoMeldung = 'Dieses Gerät ist nicht mehr eingerichtet (entfernt). Entsperre mit dem Wiederherstellungscode '
-          'oder lass es von einem anderen Gerät freigeben.';
+      kontoMeldung = 'Dieses Gerät ist nicht mehr eingerichtet (entfernt). Entsperren Sie mit dem Wiederherstellungscode '
+          'oder lassen Sie es von einem anderen Gerät freigeben.';
       return notifyListeners();
     }
     try {
@@ -904,8 +904,8 @@ class TresorDienst extends ChangeNotifier {
     } on AntwortFehler catch (e) {
       if (e.status == 404) {
         await _huelleVergessen();
-        kontoMeldung = 'Dieses Gerät ist nicht mehr eingerichtet (entfernt). Entsperre mit dem Wiederherstellungscode '
-            'oder lass es von einem anderen Gerät freigeben.';
+        kontoMeldung = 'Dieses Gerät ist nicht mehr eingerichtet (entfernt). Entsperren Sie mit dem Wiederherstellungscode '
+            'oder lassen Sie es von einem anderen Gerät freigeben.';
       } else if (e.fehler == 'frische_anmeldung') {
         kontoMeldung = 'Die Anmeldung bei authentik war nicht frisch genug. Bitte nochmals mit dem Rosenweg-Konto entsperren.';
       } else {
@@ -913,7 +913,7 @@ class TresorDienst extends ChangeNotifier {
       }
       notifyListeners();
     } on GeraeteSchluesselFehler catch (e) {
-      kontoMeldung = '${e.meldung} Entsperre mit dem Wiederherstellungscode; danach richtet die App dieses Gerät neu ein.';
+      kontoMeldung = '${e.meldung} Entsperren Sie mit dem Wiederherstellungscode; danach richtet die App dieses Gerät neu ein.';
       await _huelleVergessen();
       notifyListeners();
     } on KryptoFehler catch (e) {
@@ -947,7 +947,7 @@ class TresorDienst extends ChangeNotifier {
         // Android hat den Schlüssel gelöscht (Bildschirmsperre geändert): Gerät neu einrichten.
         await _appHuelleVergessen();
         unawaited(api.geraetEntfernen(g).catchError((_) {}));
-        kontoMeldung = '${e.meldung} Entsperre mit dem Wiederherstellungscode oder lass ${worte.diesesAkk} '
+        kontoMeldung = '${e.meldung} Entsperren Sie mit dem Wiederherstellungscode oder lassen Sie ${worte.diesesAkk} '
             'von einem anderen Gerät freigeben; danach richtet die App ${worte.es} neu ein.';
         notifyListeners();
         return;
@@ -973,7 +973,7 @@ class TresorDienst extends ChangeNotifier {
   }
 
   /// Nach jedem Entsperren: Hat dieser Browser noch keine (gültige)
-  /// Konto-Hülle, je nach Antwort auf «Ist das dein persönliches Gerät?»
+  /// Konto-Hülle, je nach Antwort auf «Ist das Ihr persönliches Gerät?»
   /// eine anlegen (ja), nichts tun (nein) oder fragen (noch keine Antwort).
   Future<void> _huelleSicherstellen() async {
     if (geteilt case final t?) {
@@ -1081,7 +1081,7 @@ class TresorDienst extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Antwort auf «Ist das dein persönliches Gerät?» (oder der Schalter in
+  /// Antwort auf «Ist das Ihr persönliches Gerät?» (oder der Schalter in
   /// den Einstellungen): ja = Konto-Hülle anlegen, nein = keine Hülle und eine
   /// vorhandene entfernen. Gilt für diesen Browser und diese Person.
   Future<void> persoenlichSetzen(bool persoenlich) async {
@@ -1108,8 +1108,8 @@ class TresorDienst extends ChangeNotifier {
     geraete = await api.geraete();
     final g = _geteiltGeraet;
     if (g == null) {
-      kontoMeldung = 'Deine PIN ist auf diesem Telefon nicht mehr eingerichtet (entfernt). Entsperre mit dem '
-          'Wiederherstellungscode oder lass das Telefon von einem anderen Gerät freigeben.';
+      kontoMeldung = 'Ihre PIN ist auf diesem Telefon nicht mehr eingerichtet (entfernt). Entsperren Sie mit dem '
+          'Wiederherstellungscode oder lassen Sie das Telefon von einem anderen Gerät freigeben.';
       return notifyListeners();
     }
     final id = g['id'] as String;
@@ -1117,8 +1117,8 @@ class TresorDienst extends ChangeNotifier {
       // Keystore-Schlüssel weg (z. B. App-Daten gelöscht): Gerät ist wertlos.
       unawaited(api.geraetEntfernen(id).catchError((_) {}));
       geraete = [for (final x in geraete) if (x['id'] != id) x];
-      kontoMeldung = 'Auf diesem Telefon fehlt der Schlüssel für deine PIN. Entsperre mit dem Wiederherstellungscode '
-          'oder lass das Telefon von einem anderen Gerät freigeben; danach richtest du die PIN neu ein.';
+      kontoMeldung = 'Auf diesem Telefon fehlt der Schlüssel für Ihre PIN. Entsperren Sie mit dem Wiederherstellungscode '
+          'oder lassen Sie das Telefon von einem anderen Gerät freigeben; danach richten Sie die PIN neu ein.';
       return notifyListeners();
     }
     final p = g['pin'] as Map<String, dynamic>;
@@ -1146,7 +1146,7 @@ class TresorDienst extends ChangeNotifier {
       try {
         k = _gk.oeffnen(innen, schl, kontoId!, id);
       } on KryptoFehler {
-        throw KryptoFehler('Die Hülle deiner PIN lässt sich nicht öffnen.');
+        throw KryptoFehler('Die Hülle Ihrer PIN lässt sich nicht öffnen.');
       } finally {
         schl.dispose();
         innen.fillRange(0, innen.length, 0);
@@ -1156,8 +1156,8 @@ class TresorDienst extends ChangeNotifier {
       _pinSitzungMerken(id, ps.nachweis, r['sitzung'] as String?);
     } on GeraeteSchluesselFehlt {
       unawaited(api.geraetEntfernen(id).catchError((_) {}));
-      kontoMeldung = 'Auf diesem Telefon fehlt der Schlüssel für deine PIN. Entsperre mit dem Wiederherstellungscode '
-          'oder lass das Telefon von einem anderen Gerät freigeben; danach richtest du die PIN neu ein.';
+      kontoMeldung = 'Auf diesem Telefon fehlt der Schlüssel für Ihre PIN. Entsperren Sie mit dem Wiederherstellungscode '
+          'oder lassen Sie das Telefon von einem anderen Gerät freigeben; danach richten Sie die PIN neu ein.';
       geraete = await api.geraete();
       return notifyListeners();
     } finally {
@@ -1226,7 +1226,7 @@ class TresorDienst extends ChangeNotifier {
       rethrow;
     }
     geraete = await api.geraete();
-    kontoMeldung = 'Deine PIN ist wieder freigegeben.';
+    kontoMeldung = 'Ihre PIN ist wieder freigegeben.';
     notifyListeners();
   }
 
@@ -1380,7 +1380,7 @@ class TresorDienst extends ChangeNotifier {
       _pruefeEigeneSchluessel(k);
     } on KryptoFehler {
       unawaited(api.freigabeLoeschen(f.id).catchError((_) {}));
-      _freigabeBeenden('Die Freigabe passt nicht zu deinem Konto. Bitte nochmals versuchen.');
+      _freigabeBeenden('Die Freigabe passt nicht zu Ihrem Konto. Bitte nochmals versuchen.');
       return false;
     }
     unawaited(api.freigabeLoeschen(f.id).catchError((_) {}));
@@ -1419,7 +1419,7 @@ class TresorDienst extends ChangeNotifier {
     _freigabeKonto?.vernichten();
     _freigabeKonto = null;
     freigabeMeldung = 'Die Prüfcodes stimmten nicht überein. Dieses Gerät hat nichts übernommen. '
-        'Bitte die Technik informieren – jemand könnte versucht haben, dir ein fremdes Konto unterzuschieben.';
+        'Bitte die Technik informieren – jemand könnte versucht haben, Ihnen ein fremdes Konto unterzuschieben.';
     notifyListeners();
   }
 
@@ -1749,14 +1749,14 @@ class TresorDienst extends ChangeNotifier {
     }
     persoenlichWarnung = widerspruch.isEmpty
         ? null
-        : 'Der Server meldet ${widerspruch.length == 1 ? 'einen Tresor' : '${widerspruch.length} Tresore'} als deinen persönlichen, '
-            'die App kennt aber einen anderen als deinen persönlichen Tresor. Sie behandelt '
+        : 'Der Server meldet ${widerspruch.length == 1 ? 'einen Tresor' : '${widerspruch.length} Tresore'} als Ihren persönlichen, '
+            'die App kennt aber einen anderen als Ihren persönlichen Tresor. Sie behandelt '
             '${widerspruch.length == 1 ? 'ihn' : 'sie'} wie einen Gruppentresor. Bitte den Betrieb informieren.';
     if (pId != null && !liste.any((t) => t.id == pId)) {
-      persoenlichWarnung = 'Der Server liefert deinen persönlichen Tresor nicht mehr. Bitte den Betrieb informieren.';
+      persoenlichWarnung = 'Der Server liefert Ihren persönlichen Tresor nicht mehr. Bitte den Betrieb informieren.';
     } else if (pId == null && liste.any((t) => t.art == 'persoenlich')) {
-      persoenlichWarnung = 'Die App kann nicht sicher sagen, welcher Tresor dein persönlicher ist (der Server meldet mehrere '
-          'oder einen, den du nicht selbst angelegt hast). Alle werden wie Gruppentresore behandelt. Bitte den Betrieb informieren.';
+      persoenlichWarnung = 'Die App kann nicht sicher sagen, welcher Tresor Ihr persönlicher ist (der Server meldet mehrere '
+          'oder einen, den Sie nicht selbst angelegt haben). Alle werden wie Gruppentresore behandelt. Bitte den Betrieb informieren.';
     }
     for (final t in liste.where((t) => t.aktiv)) {
       final z = t.zugang!;
@@ -1764,7 +1764,7 @@ class TresorDienst extends ChangeNotifier {
       try {
         if (ablageAlarm != null && !t.persoenlich) {
           _schluessel.remove(t.id)?.vernichten();
-          throw KryptoFehler('Dieser Tresor bleibt zu, weil die Liste deiner geprüften Schlüssel beim Server nicht stimmt.');
+          throw KryptoFehler('Dieser Tresor bleibt zu, weil die Liste Ihrer geprüften Schlüssel beim Server nicht stimmt.');
         }
         var schl = _schluessel[t.id];
         final marke = bekannte.marke(t.id);
@@ -1774,7 +1774,7 @@ class TresorDienst extends ChangeNotifier {
         }
         if (schl == null || schl.version != version) {
           final von = z['vonKonto'] as String;
-          if (t.persoenlich && von != kontoId) throw KryptoFehler('Der persönliche Tresor wurde nicht von dir freigegeben.');
+          if (t.persoenlich && von != kontoId) throw KryptoFehler('Der persönliche Tresor wurde nicht von Ihnen freigegeben.');
           if (marke != null && marke.version == version && marke.von != von) {
             throw KryptoFehler('Der Zugang zu diesem Tresor kommt plötzlich von jemand anderem (gleiche Schlüsselversion). '
                 'Der Tresor bleibt zu.');
@@ -1809,15 +1809,15 @@ class TresorDienst extends ChangeNotifier {
         t.problem = w.neueVersion
             ? 'Eine neue Schlüsselversion dieses Tresors kommt von $wer. Die App kann nicht nachweisen, dass diese Person '
                 'zum Tresor gehört (ihr bisheriger Zugang ist nicht von jemandem ausgestellt, dem die App hier vertraut). '
-                'Frag sie persönlich oder am Telefon, ob sie den Schlüssel gewechselt hat, und vergleiche den Prüfcode.'
-            : 'Diesen Tresor hat dir $wer freigegeben, dessen Schlüssel '
-                'die App noch nicht kennt. Vergleiche den Prüfcode mit dieser Person, dann öffnet er sich.';
+                'Fragen Sie sie persönlich oder am Telefon, ob sie den Schlüssel gewechselt hat, und vergleichen Sie den Prüfcode.'
+            : 'Diesen Tresor hat Ihnen $wer freigegeben, dessen Schlüssel '
+                'die App noch nicht kennt. Vergleichen Sie den Prüfcode mit dieser Person, dann öffnet er sich.';
       } on KryptoFehler catch (f) {
         // Nachprüfung (T1): Auch ein Fehler beim persönlichen Tresor bricht das Laden nie ab
         // – nur dieser Tresor bleibt zu, mit Warnung.
         t.problem = f.meldung;
         if (t.persoenlich) {
-          persoenlichWarnung = 'Dein persönlicher Tresor lässt sich nicht öffnen: ${f.meldung} Bitte den Betrieb informieren.';
+          persoenlichWarnung = 'Ihr persönlicher Tresor lässt sich nicht öffnen: ${f.meldung} Bitte den Betrieb informieren.';
         }
       }
     }
@@ -1937,8 +1937,8 @@ class TresorDienst extends ChangeNotifier {
     }
     if (j['art'] == 'dienst') throw KryptoFehler('Der Tresor-Dienst stellt nur in verwalteten Tresoren Zugänge aus. Der Tresor bleibt zu.');
     if (bekannte.entferntSeit(t.id, o) != null) {
-      throw KryptoFehler('Der Zugang zu diesem Tresor kommt von ${name.isEmpty ? 'einem Konto' : name}, das du selbst aus dem Tresor '
-          'entfernt hast. Der Tresor bleibt zu – bitte den Betrieb informieren.');
+      throw KryptoFehler('Der Zugang zu diesem Tresor kommt von ${name.isEmpty ? 'einem Konto' : name}, das Sie selbst aus dem Tresor '
+          'entfernt haben. Der Tresor bleibt zu – bitte den Betrieb informieren.');
     }
     if (marke != null && marke.von == id && marke.sign == hex(o.sign)) return o;
     final a = _angenommen[t.id];
@@ -2036,7 +2036,7 @@ class TresorDienst extends ChangeNotifier {
           : version == lokal.version && AblageStand.hashVon(roh) != lokal.hash
           ? 'wurde verändert (gleiche Version, anderer Inhalt)'
           : null;
-      if (grund != null) return _ablageSperren('Die Liste deiner geprüften Schlüssel beim Server $grund. ');
+      if (grund != null) return _ablageSperren('Die Liste Ihrer geprüften Schlüssel beim Server $grund. ');
     }
     if (roh == null) {
       // Bewusst angenommen: den leeren Stand merken, sonst gäbe es beim nächsten Mal wieder Alarm.
@@ -2047,7 +2047,7 @@ class TresorDienst extends ChangeNotifier {
       bekannte = BekannteSchluessel.ausJson(krypto.ablageEntschluesseln(_konto!, kontoId!, version, roh));
     } on Exception {
       if (!annehmen) {
-        return _ablageSperren('Die Liste deiner geprüften Schlüssel beim Server lässt sich nicht lesen. ');
+        return _ablageSperren('Die Liste Ihrer geprüften Schlüssel beim Server lässt sich nicht lesen. ');
       }
       bekannte = BekannteSchluessel();
     }
@@ -2056,9 +2056,9 @@ class TresorDienst extends ChangeNotifier {
 
   void _ablageSperren(String warum) {
     bekannte = BekannteSchluessel();
-    ablageAlarm = '${warum}Das kann ein Angriff sein (der Server will vergessen machen, welche Schlüssel du geprüft hast). '
-        'Gruppentresore bleiben deshalb zu. Melde das einem Admin. Nur wenn ihr sicher wisst, warum das passiert ist, '
-        'kannst du den Stand des Servers annehmen; danach fragt die App bei allen wieder nach dem Prüfcode.';
+    ablageAlarm = '${warum}Das kann ein Angriff sein (der Server will vergessen machen, welche Schlüssel Sie geprüft haben). '
+        'Gruppentresore bleiben deshalb zu. Melden Sie das einem Admin. Nur wenn Sie gemeinsam sicher wissen, warum das passiert ist, '
+        'können Sie den Stand des Servers annehmen; danach fragt die App bei allen wieder nach dem Prüfcode.';
   }
 
   /// Stand merken; nie zurück, ausser beim bewussten Annehmen ([erzwingen]). Ohne
@@ -2202,7 +2202,7 @@ class TresorDienst extends ChangeNotifier {
         if (e == Freischaltung.automatisch) {
           auto.add(m);
         } else if (!_spaeter.contains('${t.id}|${m.kontoId}')) {
-          final einName = ein == null ? null : (ein.von == kontoId ? 'dir' : alle.where((x) => x.kontoId == ein.von).firstOrNull?.name ?? '');
+          final einName = ein == null ? null : (ein.von == kontoId ? 'Ihnen' : alle.where((x) => x.kontoId == ein.von).firstOrNull?.name ?? '');
           offen.add(Wartend(tresor: t, mitglied: m, entscheid: e, pruefcode: krypto.pruefcodeVon(m.schluessel), eingeladen: einName));
         }
       }
@@ -3003,7 +3003,7 @@ class TresorDienst extends ChangeNotifier {
           notifyListeners();
           return k;
         case (413, 'quote'):
-          throw StateError('Im Tresor ist kein Platz mehr für Anhänge (${groesseText(anhangQuote)} je Tresor). Lösche zuerst andere Anhänge.');
+          throw StateError('Im Tresor ist kein Platz mehr für Anhänge (${groesseText(anhangQuote)} je Tresor). Löschen Sie zuerst andere Anhänge.');
         case (413, _) || (400, _):
           throw StateError('«$name» ist zu gross (höchstens ${groesseText(anhangMax)}).');
         case (409, 'zu_viele'):
@@ -3043,7 +3043,7 @@ class TresorDienst extends ChangeNotifier {
     } on AntwortFehler catch (f) {
       switch ((f.status, f.fehler)) {
         case (409, 'zu_viele'):
-          throw StateError('Ein Eintrag hat höchstens $anhaengeJeEintrag Anhänge. Lösche zuerst einen anderen.');
+          throw StateError('Ein Eintrag hat höchstens $anhaengeJeEintrag Anhänge. Löschen Sie zuerst einen anderen.');
         case (409, 'geloescht'):
           throw StateError('Der Eintrag liegt im Papierkorb. Hol zuerst den Eintrag zurück.');
         case (404, _):
@@ -3410,7 +3410,7 @@ class TresorDienst extends ChangeNotifier {
   /// Login aus einer anderen App in [tresorId] speichern: neu ([alt] == null) oder
   /// [alt] ändern (mit Verlauf und Konflikt-Kopie wie in der App).
   Future<Gespeichert> inTresorSpeichern(String tresorId, EintragZustand? alt, Eintrag neu) async {
-    if (!schreibbareTresore.any((t) => t.id == tresorId)) throw StateError('In diesen Tresor darfst du nicht schreiben.');
+    if (!schreibbareTresore.any((t) => t.id == tresorId)) throw StateError('In diesen Tresor dürfen Sie nicht schreiben.');
     if (tresorId != this.tresorId) {
       await tresorWaehlen(tresorId);
     } else {
@@ -3436,7 +3436,7 @@ class TresorDienst extends ChangeNotifier {
     AntwortFehler(status: final s) => 'Der Server hat die Anfrage abgelehnt ($s).',
     AppSchluesselAbgebrochen() => 'Abgebrochen.',
     PinFalsch(:final rest) => rest == 1 ? 'Falsche PIN. Noch ein Versuch.' : 'Falsche PIN. Noch $rest Versuche.',
-    PinGesperrt() => 'Zu viele falsche PINs. Gib die PIN mit deinem Rosenweg-Konto wieder frei.',
+    PinGesperrt() => 'Zu viele falsche PINs. Geben Sie die PIN mit Ihrem Rosenweg-Konto wieder frei.',
     GeraetFehler(:final meldung) => meldung,
     GeraeteSchluesselFehler(:final meldung) => meldung,
     AnmeldeFehler(:final meldung) => meldung,

@@ -61,8 +61,8 @@ class PasskeysAbschnitt extends StatelessWidget {
     final ok = await frage(
       context,
       'Passkey entfernen?',
-      'Der Passkey für ${p.rpId} (${p.konto}) wird beim Speichern aus dem Eintrag entfernt. Danach kannst du dich '
-          'damit nicht mehr anmelden – entferne ihn auch in den Einstellungen der Seite. Die letzten Fassungen des '
+      'Der Passkey für ${p.rpId} (${p.konto}) wird beim Speichern aus dem Eintrag entfernt. Danach können Sie sich '
+          'damit nicht mehr anmelden – entfernen Sie ihn auch in den Einstellungen der Seite. Die letzten Fassungen des '
           'Eintrags behält der Server noch eine Weile (verschlüsselt).',
       ja: 'Entfernen',
       gefaehrlich: true,
@@ -120,7 +120,7 @@ class _PasskeyEinstellungState extends State<PasskeyEinstellung> {
         key: Key('passkey-nicht-unterstuetzt'),
         leading: Icon(Icons.block),
         title: Text('Passkeys gehen ab Android 14.'),
-        subtitle: Text('Gespeicherte Passkeys siehst du trotzdem beim Eintrag.'),
+        subtitle: Text('Gespeicherte Passkeys sehen Sie trotzdem beim Eintrag.'),
       );
     }
     return Column(children: [
@@ -144,7 +144,7 @@ class _PasskeyEinstellungState extends State<PasskeyEinstellung> {
           symbol: Icons.settings_suggest_outlined,
           onTap: () async {
             if (!await widget.kanal.passkeyEinrichten() && context.mounted) {
-              zeigeMeldung(context, 'Die Einstellung liess sich nicht öffnen. Suche in den Einstellungen des Handys nach «Passkeys».',
+              zeigeMeldung(context, 'Die Einstellung liess sich nicht öffnen. Suchen Sie in den Einstellungen des Handys nach «Passkeys».',
                   fehler: true);
             }
           },

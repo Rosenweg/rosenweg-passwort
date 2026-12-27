@@ -55,7 +55,7 @@ Future<void> sperrEinstellungenLaden() async {
 Future<void> passkeyEinrichten(BuildContext context, TresorDienst d) async {
   try {
     await d.passkeyEinrichten('Passkey im Browser');
-    if (context.mounted) zeigeMeldung(context, 'Passkey eingerichtet. Ab jetzt entsperrst du damit.');
+    if (context.mounted) zeigeMeldung(context, 'Passkey eingerichtet. Ab jetzt entsperren Sie damit.');
   } on PasskeyFehler catch (e) {
     if (context.mounted) zeigeMeldung(context, e.meldung, fehler: true);
   } catch (e) {
@@ -72,9 +72,9 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
         EinstellungsAbschnitt(
           titel: 'Geräte und Passkeys',
           symbol: Icons.devices,
-          erklaerung: 'Damit öffnest du deinen Tresor. Geräte mit «Rosenweg-Konto» entsperren nach einer frischen '
+          erklaerung: 'Damit öffnen Sie Ihren Tresor. Geräte mit «Rosenweg-Konto» entsperren nach einer frischen '
               'Anmeldung bei authentik, Handys und Computer mit «App» mit der Abfrage des Systems (Bildschirmsperre, '
-              'Touch ID, Windows Hello). Entferne Geräte, die du nicht mehr hast: Sie lassen sich danach nicht mehr entsperren.',
+              'Touch ID, Windows Hello). Entfernen Sie Geräte, die Sie nicht mehr haben: Diese lassen sich danach nicht mehr entsperren.',
           zeilen: [
             // Sechste Prüfung: Konto mit authentik verbinden (Bindung), sonst gibt der Tresor-Dienst keinen Zugang.
             if (d.bindungFehlt || d.bindungMeldung != null)
@@ -84,15 +84,15 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
                 title: Text(d.bindungFehlt ? 'Mit authentik verbinden' : 'Verbindung mit authentik'),
                 subtitle: Text([
                   if (d.bindungFehlt)
-                    'Dein Konto ist noch nicht mit deiner authentik-Anmeldung verbunden. Ohne diese Verbindung gibt dir '
-                        'der Tresor-Dienst keinen Zugang zu neuen AD-Tresoren, und ein Admin kann deinen Schlüssel nicht bestätigen.'
-                        '${d.anmeldung.bleibtInApp ? '' : ' Die Seite wechselt kurz zu authentik; danach entsperrst du nochmals.'}',
+                    'Ihr Konto ist noch nicht mit Ihrer authentik-Anmeldung verbunden. Ohne diese Verbindung gibt Ihnen '
+                        'der Tresor-Dienst keinen Zugang zu neuen AD-Tresoren, und ein Admin kann Ihren Schlüssel nicht bestätigen.'
+                        '${d.anmeldung.bleibtInApp ? '' : ' Die Seite wechselt kurz zu authentik; danach entsperren Sie nochmals.'}',
                   ?d.bindungMeldung,
                 ].join(' ')),
                 onTap: d.bindungFehlt
                     ? () async {
                         try {
-                          if (await d.bindungHolen() && context.mounted) zeigeMeldung(context, 'Dein Konto ist mit authentik verbunden.');
+                          if (await d.bindungHolen() && context.mounted) zeigeMeldung(context, 'Ihr Konto ist mit authentik verbunden.');
                         } catch (e) {
                           if (context.mounted) zeigeMeldung(context, TresorDienst.fehlerText(e), fehler: true);
                         }
@@ -130,7 +130,7 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
                     final text = switch (g['art']) {
                       'konto' => 'Auf diesem Gerät lässt sich der Tresor danach nicht mehr mit dem Rosenweg-Konto entsperren '
                           '(der Server löscht seine Hälfte des Schlüssels).',
-                      'geteilt' => 'Auf diesem geteilten Telefon lässt sich der Tresor danach nicht mehr mit deiner PIN '
+                      'geteilt' => 'Auf diesem geteilten Telefon lässt sich der Tresor danach nicht mehr mit Ihrer PIN '
                           'entsperren (der Server löscht seine Hälfte des Schlüssels).',
                       'app' => 'Dieses Gerät lässt sich danach nicht mehr mit seiner Gerätesperre entsperren (der Server '
                           'löscht den Umschlag, den nur der Schlüssel des Geräts öffnet).',
@@ -154,7 +154,7 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
                 symbol: Icons.pin_outlined,
                 onTap: () async {
                   if (await pinEinrichtenDialog(context, d, ersetzen: d.pinEntsperrenMoeglich) && context.mounted) {
-                    zeigeMeldung(context, 'Deine PIN gilt jetzt auf diesem Telefon.');
+                    zeigeMeldung(context, 'Ihre PIN gilt jetzt auf diesem Telefon.');
                   }
                 },
               ),
@@ -163,7 +163,7 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
                 key: Key('pin-fehlt'),
                 leading: Icon(Icons.pin_outlined),
                 title: Text('PIN in Rosenweg Gerät festlegen'),
-                subtitle: Text('Mit einer persönlichen PIN in Rosenweg Gerät entsperrst du den Tresor auf geteilten Telefonen '
+                subtitle: Text('Mit einer persönlichen PIN in Rosenweg Gerät entsperren Sie den Tresor auf geteilten Telefonen '
                     'mit ihr statt mit dem Wiederherstellungscode.'),
               ),
             if (d.appSchluessel != null && !d.appSperreVorhanden)
@@ -172,10 +172,10 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
                 leading: const Icon(Icons.lock_open),
                 title: Text(d.worte.computer ? '${d.worte.sperre} ist hier nicht eingerichtet' : 'Dieses Handy hat keine Bildschirmsperre'),
                 subtitle: Text(d.worte.computer
-                    ? 'Richte in den Einstellungen des Systems ${d.worte.sperre} ein. Dann entsperrst du hier '
+                    ? 'Richten Sie in den Einstellungen des Systems ${d.worte.sperre} ein. Dann entsperren Sie hier '
                         '${d.worte.mitSperre} statt mit dem Wiederherstellungscode.'
-                    : 'Richte in den Einstellungen des Handys eine PIN, ein Muster oder einen Fingerabdruck ein. '
-                        'Dann entsperrst du hier mit der Bildschirmsperre statt mit dem Wiederherstellungscode.'),
+                    : 'Richten Sie in den Einstellungen des Handys eine PIN, ein Muster oder einen Fingerabdruck ein. '
+                        'Dann entsperren Sie hier mit der Bildschirmsperre statt mit dem Wiederherstellungscode.'),
               ),
             if (d.geraetHinweis != null)
               ListTile(
@@ -190,9 +190,9 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
                 secondary: const Icon(Icons.person_outline),
                 title: Text('Das ist mein ${d.worte.persoenlich}'),
                 subtitle: Text(d.appSchluessel != null && !d.worte.computer
-                    ? 'Dann entsperrst du hier mit der Bildschirmsperre (Fingerabdruck, Gesicht oder PIN). Auf geteilten '
+                    ? 'Dann entsperren Sie hier mit der Bildschirmsperre (Fingerabdruck, Gesicht oder PIN). Auf geteilten '
                         'Handys ausschalten: Die App legt dann hier nichts ab.'
-                    : 'Dann entsperrst du ${d.worte.hier} ${d.worte.mitSperre}. Auf geteilten '
+                    : 'Dann entsperren Sie ${d.worte.hier} ${d.worte.mitSperre}. Auf geteilten '
                         'oder fremden Geräten ausschalten: Die App legt dann hier nichts ab.'),
                 value: d.diesesGeraet != null || d.persoenlichesGeraet == true,
                 onChanged: (an) async {
@@ -206,7 +206,7 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
                   }
                 },
               ),
-            if (d.geraete.isEmpty) const ListTile(title: Text('Noch keine. Ohne Gerät oder Passkey brauchst du zum Entsperren den Wiederherstellungscode.')),
+            if (d.geraete.isEmpty) const ListTile(title: Text('Noch keine. Ohne Gerät oder Passkey brauchen Sie zum Entsperren den Wiederherstellungscode.')),
             if (d.passkeys.verfuegbar)
               EinstellungsLink(titel: 'Passkey hinzufügen', symbol: Icons.add, onTap: () => passkeyEinrichten(context, d)),
           ],
@@ -214,8 +214,8 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
         EinstellungsAbschnitt(
           titel: 'Mein Prüfcode',
           symbol: Icons.verified_user_outlined,
-          erklaerung: 'Dein eigener Prüfcode (nicht der des Tresor-Dienstes). Wer dich für einen Gruppentresor '
-              'freischaltet oder deinen Schlüssel bestätigt, vergleicht diesen Code mit dir – persönlich oder am Telefon. '
+          erklaerung: 'Ihr eigener Prüfcode (nicht der des Tresor-Dienstes). Wer Sie für einen Gruppentresor '
+              'freischaltet oder Ihren Schlüssel bestätigt, vergleicht diesen Code mit Ihnen – persönlich oder am Telefon. '
               'So kann niemand einen falschen Schlüssel unterschieben.',
           zeilen: [
             Padding(padding: const EdgeInsets.all(16), child: PruefcodeAnzeige(d.meinPruefcode)),
@@ -224,7 +224,7 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
         EinstellungsAbschnitt(
           titel: 'Wiederherstellungscode',
           symbol: Icons.receipt_long_outlined,
-          erklaerung: 'Erstellst du einen neuen Code, gilt der alte nicht mehr.',
+          erklaerung: 'Wenn Sie einen neuen Code erstellen, gilt der alte nicht mehr.',
           zeilen: [
             EinstellungsLink(titel: 'Neuen Code erstellen', symbol: Icons.autorenew, onTap: () => _neuerCode(context, d)),
           ],
@@ -235,8 +235,8 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
             symbol: Icons.password,
             erklaerung: 'Rosenweg Passwort schlägt in Apps und Browsern (Chrome, Firefox, Samsung Internet …) passende '
                 'Logins vor und bietet nach dem Anmelden an, neue zu speichern. Vorgeschlagen wird nur, was zur Adresse '
-                'bzw. App passt. Entsperrt wird ${d.geteiltesTelefon ? 'mit deiner PIN; vorgeschlagen wird nur aus deinen Tresoren, '
-                    'solange du in Rosenweg Gerät angemeldet bist' : 'mit der Bildschirmsperre'}. In Chrome zusätzlich: Einstellungen → '
+                'bzw. App passt. Entsperrt wird ${d.geteiltesTelefon ? 'mit Ihrer PIN; vorgeschlagen wird nur aus Ihren Tresoren, '
+                    'solange Sie in Rosenweg Gerät angemeldet sind' : 'mit der Bildschirmsperre'}. In Chrome zusätzlich: Einstellungen → '
                 'Autofill-Dienste → «Autofill mit einem anderen Dienst».',
             zeilen: [AutofillEinstellung(kanal: k, appEntsperren: d.diesesGeraet != null)],
           ),
@@ -246,7 +246,7 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
             symbol: Icons.key,
             erklaerung: 'Ab Android 14 kann Rosenweg Passwort Passkeys speichern und damit anmelden – in Chrome, Firefox & Co. '
                 'und in Apps, die die Webseite als ihre bestätigt. Der Passkey liegt verschlüsselt im Tresor wie ein Passwort '
-                'und ist auf allen deinen Geräten da. Entsperrt wird wie beim Ausfüllen.',
+                'und ist auf allen Ihren Geräten da. Entsperrt wird wie beim Ausfüllen.',
             zeilen: [PasskeyEinstellung(kanal: k, appEntsperren: d.diesesGeraet != null)],
           ),
         if (schnellsucheKuerzel case final k?)
@@ -263,9 +263,9 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
           EinstellungsAbschnitt(
             titel: 'Mail bei offenen Bestätigungen',
             symbol: Icons.mark_email_unread_outlined,
-            erklaerung: 'Als Admin bekommst du eine kurze Mail, wenn eine Bestätigung wartet (Tresor-Dienst, neues '
+            erklaerung: 'Als Admin bekommen Sie eine kurze Mail, wenn eine Bestätigung wartet (Tresor-Dienst, neues '
                 'Mitglied, geänderter Schlüssel), danach höchstens drei Erinnerungen. Die Mail nennt nur die Art und den '
-                'Namen der Person – den Prüfcode siehst du nur hier in der App.',
+                'Namen der Person – den Prüfcode sehen Sie nur hier in der App.',
             zeilen: [
               SwitchListTile(
                 key: const Key('mail-hinweis'),
@@ -313,7 +313,7 @@ Future<void> zeigePasswortEinstellungen(BuildContext context, TresorDienst d) =>
                 onChanged: (v) => sperrMinuten.value = v,
               ),
             ),
-            EinstellungsLink(titel: 'Protokoll', untertitel: 'Was mit deinem Konto passiert ist (ohne Inhalte)', symbol: Icons.history,
+            EinstellungsLink(titel: 'Protokoll', untertitel: 'Was mit Ihrem Konto passiert ist (ohne Inhalte)', symbol: Icons.history,
                 onTap: () => _protokoll(context, d)),
           ],
         ),
@@ -331,9 +331,9 @@ Future<void> _neuerCode(BuildContext context, TresorDienst d) async {
       context: context,
       barrierDismissible: false,
       builder: (c) => AlertDialog(
-        title: const Text('Dein neuer Code'),
+        title: const Text('Ihr neuer Code'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Text('Drucke ihn aus oder schreibe ihn ab. Der alte Code gilt nicht mehr.'),
+          const Text('Drucken Sie ihn aus oder schreiben Sie ihn ab. Der alte Code gilt nicht mehr.'),
           const SizedBox(height: 12),
           Semantics(
             label: 'Neuer Wiederherstellungscode: $code',
@@ -479,7 +479,7 @@ class _AutofillEinstellungState extends State<AutofillEinstellung> {
           symbol: Icons.settings_suggest_outlined,
           onTap: () async {
             if (!await widget.kanal.autofillEinrichten() && context.mounted) {
-              zeigeMeldung(context, 'Die Einstellung liess sich nicht öffnen. Suche in den Einstellungen des Handys nach «Autofill».',
+              zeigeMeldung(context, 'Die Einstellung liess sich nicht öffnen. Suchen Sie in den Einstellungen des Handys nach «Autofill».',
                   fehler: true);
             }
           },

@@ -45,7 +45,7 @@ Future<void> wartendeFreischalten(BuildContext context, TresorDienst d) async {
       context: context,
       builder: (c) => AlertDialog(
         title: Text(entfernt
-            ? 'Von dir entfernt'
+            ? 'Von Ihnen entfernt'
             : gesperrt
             ? 'Schlüssel stimmt nicht'
             : '${w.mitglied.name} freischalten?'),
@@ -54,7 +54,7 @@ Future<void> wartendeFreischalten(BuildContext context, TresorDienst d) async {
             Text('${w.mitglied.name} wartet auf Zugriff zum Tresor «${w.tresor.anzeigeName}».'),
             const SizedBox(height: 12),
             if (entfernt)
-              const Hinweis('Du hast diese Person (oder diesen Schlüssel) selbst aus dem Tresor entfernt. Der Server meldet sie '
+              const Hinweis('Sie haben diese Person (oder diesen Schlüssel) selbst aus dem Tresor entfernt. Der Server meldet sie '
                   'trotzdem wieder als wartend – das kann ein Angriff sein. Nicht freischalten. Soll sie wirklich wieder hinein: '
                   'in der Mitgliederliste entfernen und neu hinzufügen (das stellt eine neue Einladung aus).', art: HinweisArt.fehler)
             else if (gesperrt)
@@ -62,24 +62,24 @@ Future<void> wartendeFreischalten(BuildContext context, TresorDienst d) async {
                   'Das darf nicht vorkommen – bitte Technik melden. Nicht freischalten.', art: HinweisArt.fehler)
             else ...[
               if (w.eingeladen == null) ...[
-                const Hinweis('Niemand, dem die App in diesem Tresor vertraut, hat diese Person eingeladen. Frag bei den '
-                    'Verwaltern nach, ob sie wirklich in diesen Tresor gehört, bevor du freischaltest.', art: HinweisArt.warnung),
+                const Hinweis('Niemand, dem die App in diesem Tresor vertraut, hat diese Person eingeladen. Fragen Sie bei den '
+                    'Verwaltern nach, ob sie wirklich in diesen Tresor gehört, bevor Sie freischalten.', art: HinweisArt.warnung),
                 const SizedBox(height: 12),
               ] else ...[
                 Text('Eingeladen von ${w.eingeladen!.isEmpty ? 'einem Verwalter' : w.eingeladen}.'),
                 const SizedBox(height: 12),
               ],
               if (warnung) ...[
-                const Hinweis('Achtung: Diese Person hat einen neuen Schlüssel (Konto zurückgesetzt). Frage sie persönlich '
-                    'oder am Telefon, ob das stimmt, bevor du freischaltest.', art: HinweisArt.warnung),
+                const Hinweis('Achtung: Diese Person hat einen neuen Schlüssel (Konto zurückgesetzt). Fragen Sie sie persönlich '
+                    'oder am Telefon, ob das stimmt, bevor Sie freischalten.', art: HinweisArt.warnung),
                 const SizedBox(height: 12),
               ],
-              Text('Vergleiche diesen Prüfcode mit ${w.mitglied.name} (persönlich oder am Telefon). '
+              Text('Vergleichen Sie diesen Prüfcode mit ${w.mitglied.name} (persönlich oder am Telefon). '
                   'Die Person findet ihn in Rosenweg Passwort unter «Einstellungen», Abschnitt «Mein Prüfcode».'),
               const SizedBox(height: 12),
               PruefcodeAnzeige(w.pruefcode),
               const SizedBox(height: 12),
-              const Text('Stimmt er nicht überein, schalte nicht frei – sonst könnte jemand anderes mitlesen.'),
+              const Text('Stimmt er nicht überein, schalten Sie nicht frei – sonst könnte jemand anderes mitlesen.'),
             ],
           ]),
         ),
@@ -178,7 +178,7 @@ Future<void> tresorAnlegenDialog(BuildContext context, TresorDienst d) async {
               decoration: const InputDecoration(labelText: 'Name des Tresors', hintText: 'z. B. Vorstand, Feriendienst'),
             ),
             const SizedBox(height: 12),
-            const Text('Du pflegst die Mitglieder selbst in der App. Niemand sonst – auch kein Dienst – kann diesen Tresor lesen. '
+            const Text('Sie pflegen die Mitglieder selbst in der App. Niemand sonst – auch kein Dienst – kann diesen Tresor lesen. '
                 'Für eine AD-Gruppe: «Verwalteten AD-Tresor anlegen».'),
             if (fehler != null) ...[const SizedBox(height: 12), Hinweis(fehler!, art: HinweisArt.fehler)],
           ]),
@@ -266,7 +266,7 @@ Future<bool> verwaltetAnlegenDialog(BuildContext context, TresorDienst d) async 
                 ),
               ],
               const SizedBox(height: 8),
-              const Text('Du wirst dadurch nicht Mitglied (ausser du bist in der Gruppe).'),
+              const Text('Sie werden dadurch nicht Mitglied (ausser Sie sind in der Gruppe).'),
               if (fehler != null) ...[const SizedBox(height: 12), Hinweis(fehler!, art: HinweisArt.fehler)],
             ]),
           ),
@@ -316,7 +316,7 @@ Future<bool> adGruppeLoesenDialog(BuildContext context, TresorDienst d, TresorIn
       content: SizedBox(
         width: 420,
         child: Text('Der Tresor ist mit der AD-Gruppe «${t.adGruppe}» verknüpft. Neue AD-Tresore verwaltet der '
-            'Tresor-Dienst; diese Verknüpfung lässt sich nur noch lösen. Danach pflegt ihr die Mitglieder selbst – '
+            'Tresor-Dienst; diese Verknüpfung lässt sich nur noch lösen. Danach pflegen Sie die Mitglieder selbst – '
             'wer jetzt drin ist, bleibt drin.'),
       ),
       actions: [

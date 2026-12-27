@@ -23,7 +23,7 @@ class GeraetWorte {
   /// «persönliches Handy», «persönlicher Computer», «persönliches Gerät».
   final String persoenlich;
 
-  /// Wo verschlüsselt wird: «auf deinem Handy», «auf deinem Computer», «in deinem Browser».
+  /// Wo verschlüsselt wird: «auf Ihrem Handy», «auf Ihrem Computer», «in Ihrem Browser».
   final String ort;
 
   /// «auf diesem Handy», «auf diesem Computer», «in diesem Browser».
@@ -56,12 +56,12 @@ class GeraetWorte {
   static const browser = GeraetWorte(
     dieses: 'Dieses Gerät',
     persoenlich: 'persönliches Gerät',
-    ort: 'in deinem Browser',
+    ort: 'in Ihrem Browser',
     hier: 'in diesem Browser',
     sperre: 'Rosenweg-Konto',
-    mitSperre: 'mit deinem Rosenweg-Konto',
+    mitSperre: 'mit Ihrem Rosenweg-Konto',
     knopf: 'Mit Rosenweg-Konto entsperren',
-    hinweis: 'Du meldest dich dazu nochmals bei authentik an, z. B. mit deinem Passkey.',
+    hinweis: 'Sie melden sich dazu nochmals bei authentik an, z. B. mit Ihrem Passkey.',
     computer: true,
   );
 
@@ -69,24 +69,24 @@ class GeraetWorte {
   static const handy = GeraetWorte(
     dieses: 'Dieses Handy',
     persoenlich: 'persönliches Handy',
-    ort: 'auf deinem Handy',
+    ort: 'auf Ihrem Handy',
     hier: 'auf diesem Handy',
     sperre: 'Bildschirmsperre',
     mitSperre: 'mit der Bildschirmsperre',
     knopf: 'Mit Bildschirmsperre entsperren',
-    hinweis: 'Mit Fingerabdruck, Gesicht oder der PIN deines Handys.',
+    hinweis: 'Mit Fingerabdruck, Gesicht oder der PIN Ihres Handys.',
   );
 
   /// macOS: Schlüsselbund, entsperrt mit Touch ID oder dem Passwort des Macs.
   static const mac = GeraetWorte(
     dieses: 'Dieser Computer',
     persoenlich: 'persönlicher Computer',
-    ort: 'auf deinem Computer',
+    ort: 'auf Ihrem Computer',
     hier: 'auf diesem Computer',
     sperre: 'Touch ID oder Mac-Passwort',
-    mitSperre: 'mit Touch ID oder dem Passwort deines Macs',
+    mitSperre: 'mit Touch ID oder dem Passwort Ihres Macs',
     knopf: 'Mit Touch ID entsperren',
-    hinweis: 'Mit Touch ID oder dem Passwort, mit dem du dich am Mac anmeldest.',
+    hinweis: 'Mit Touch ID oder dem Passwort, mit dem Sie sich am Mac anmelden.',
     computer: true,
   );
 
@@ -94,7 +94,7 @@ class GeraetWorte {
   static const windows = GeraetWorte(
     dieses: 'Dieser Computer',
     persoenlich: 'persönlicher Computer',
-    ort: 'auf deinem Computer',
+    ort: 'auf Ihrem Computer',
     hier: 'auf diesem Computer',
     sperre: 'Windows Hello',
     mitSperre: 'mit Windows Hello',
@@ -108,12 +108,12 @@ class GeraetWorte {
   static const computerKonto = GeraetWorte(
     dieses: 'Dieser Computer',
     persoenlich: 'persönlicher Computer',
-    ort: 'auf deinem Computer',
+    ort: 'auf Ihrem Computer',
     hier: 'auf diesem Computer',
     sperre: 'Rosenweg-Konto',
-    mitSperre: 'mit deinem Rosenweg-Konto',
+    mitSperre: 'mit Ihrem Rosenweg-Konto',
     knopf: 'Mit Rosenweg-Konto entsperren',
-    hinweis: 'Du meldest dich dazu im Browser nochmals bei authentik an, z. B. mit deinem Passkey.',
+    hinweis: 'Sie melden sich dazu im Browser nochmals bei authentik an, z. B. mit Ihrem Passkey.',
     computer: true,
   );
 
@@ -125,10 +125,10 @@ class GeraetWorte {
     ort: 'auf dem Computer',
     hier: 'an den Rosenweg-Stationen',
     sperre: 'Rosenweg-Konto',
-    mitSperre: 'mit deinem Rosenweg-Konto',
+    mitSperre: 'mit Ihrem Rosenweg-Konto',
     knopf: 'Mit Rosenweg-Konto entsperren',
-    hinweis: 'Beim Öffnen der App entsperrt deine Anmeldung an der Station. Nach dem automatischen Sperren '
-        'meldest du dich im Browser nochmals bei authentik an.',
+    hinweis: 'Beim Öffnen der App entsperrt Ihre Anmeldung an der Station. Nach dem automatischen Sperren '
+        'melden Sie sich im Browser nochmals bei authentik an.',
     computer: true,
   );
 }

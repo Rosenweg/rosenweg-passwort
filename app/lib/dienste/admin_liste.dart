@@ -82,10 +82,10 @@ class AdminPruefung {
 
   /// Text für die Seite Tresor-Dienst.
   String get text => switch (stand) {
-    AdminPruefStand.gut => 'Dein Admin-Schlüssel ist beim Tresor-Dienst richtig hinterlegt.',
-    AdminPruefStand.anderer => 'Beim Tresor-Dienst ist für dich ein anderer Schlüssel hinterlegt – bitte der Technik melden.',
+    AdminPruefStand.gut => 'Ihr Admin-Schlüssel ist beim Tresor-Dienst richtig hinterlegt.',
+    AdminPruefStand.anderer => 'Beim Tresor-Dienst ist für Sie ein anderer Schlüssel hinterlegt – bitte der Technik melden.',
     AdminPruefStand.nichtVerankert =>
-      'Dein Admin-Schlüssel ist beim Tresor-Dienst nicht hinterlegt. Ein anderer Admin muss ihn bestätigen '
+      'Ihr Admin-Schlüssel ist beim Tresor-Dienst nicht hinterlegt. Ein anderer Admin muss ihn bestätigen '
           '(oder die Technik am Dienst mit «admin-verankern») – bitte melden.',
     AdminPruefStand.keineListe =>
       'Der Tresor-Dienst hat noch keine Liste der Admin-Schlüssel veröffentlicht (älterer Dienst oder noch kein Lauf) – bitte melden.',
@@ -93,7 +93,7 @@ class AdminPruefung {
       'Die Liste der Admin-Schlüssel ist nicht vom Tresor-Dienst signiert – sie wurde verändert. Bitte der Technik melden.',
     AdminPruefStand.dienst =>
       'Beim Server ist kein oder ein anderer als der in die App eingebaute Tresor-Dienst – bitte der Technik melden.',
-    AdminPruefStand.gesperrt => 'Zum Prüfen deines Admin-Schlüssels den Tresor entsperren.',
+    AdminPruefStand.gesperrt => 'Zum Prüfen Ihres Admin-Schlüssels den Tresor entsperren.',
     AdminPruefStand.veraltet =>
       'Veraltete Liste: Der Server zeigt eine ältere Liste der Admin-Schlüssel (Version ${version ?? '?'}), '
           'als dieses Gerät schon gesehen hat${hoechste == null ? '' : ' (Version $hoechste)'}. Bitte der Technik melden.',

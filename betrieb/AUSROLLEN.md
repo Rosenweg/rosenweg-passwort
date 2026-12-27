@@ -401,7 +401,7 @@ authentik-Anwendung. **Ausgerollt am 20.12.2026** (Dump `sicherung/vor-004-2026-
    curl -fsS https://passwort.rosenweg4303.ch/api/v1/konfiguration   # "konto":{"frischSekunden":600,"freigabeSekunden":600}
    pct exec 152 -- sh -c 'cd /opt/rosenweg-passwort && docker compose exec -T db psql -U passwort passwort -c "SELECT max(nummer) FROM schema_version"'   # 4
    ```
-5. **Im Browser:** mit Code oder PRF-Passkey entsperren → Frage «Ist das dein
+5. **Im Browser:** mit Code oder PRF-Passkey entsperren → Frage «Ist das Ihr
    persönliches Gerät?» → *Ja, einrichten*; Einstellungen → *Geräte und
    Passkeys* zeigt «(dieses Gerät)» und den Schalter «Das ist mein persönliches
    Gerät». In einem zweiten Profil *Nein* wählen → keine Hülle, beim nächsten
@@ -463,11 +463,11 @@ Etappe 1).
 6. **PBX-API / Stationen:** nichts nötig (keine Telefonie, keine Station).
 
 Prüfen auf einem Handy mit Bildschirmsperre: APK installieren → anmelden →
-mit dem Wiederherstellungscode entsperren → «Ist das dein persönliches Handy?»
+mit dem Wiederherstellungscode entsperren → «Ist das Ihr persönliches Handy?»
 *Ja* → Fingerabdruck/PIN → App wegwischen, neu öffnen → fragt sofort nach der
 Bildschirmsperre → offen. Im Browser *Einstellungen → Geräte und Passkeys* das
 Handy entfernen → in der App sperren und wieder öffnen → «Dieses Handy wurde
-aus deiner Geräteliste entfernt». Bildschirmfoto bei offenem Tresor: schwarz.
+aus Ihrer Geräteliste entfernt». Bildschirmfoto bei offenem Tresor: schwarz.
 
 ## 12. Autofill (Etappe 3b, App 0.2.0)
 
@@ -542,7 +542,7 @@ sich nichts (Gerätearten `app` und `konto` gibt es schon).
    übernehmen: nur `127.0.0.1` (nicht `localhost`), nur `http`, nur der Pfad
    `/anmeldung`. Gleiches Muster wie der Client `rosenweg-apps` aus
    rosenweg-basis (dort mit `localhost`). Prüfen: Desktop-App →
-   *Anmelden* → Browser öffnet authentik → «Angemeldet – du kannst dieses
+   *Anmelden* → Browser öffnet authentik → «Angemeldet – Sie können dieses
    Fenster schliessen» → App angemeldet.
 2. **Org-Secrets** wie Abschnitt 11, dazu optional `MACOS_ZERTIFIKAT_P12`,
    `MACOS_ZERTIFIKAT_PASSWORT`, `NOTAR_KEY_P8`, `NOTAR_KEY_ID`,
@@ -597,7 +597,7 @@ sich nichts (Gerätearten `app` und `konto` gibt es schon).
 Prüfen je System:
 
 1. Installieren → *Anmelden* (Browser, zurück in die App) → mit dem
-   Wiederherstellungscode entsperren → «Ist das dein persönlicher Computer?»
+   Wiederherstellungscode entsperren → «Ist das Ihr persönlicher Computer?»
    *Ja* → macOS Touch ID/Mac-Passwort, Windows Hello; Linux nichts.
 2. App schliessen, neu öffnen → macOS/Windows: fragt sofort Touch ID bzw.
    Windows Hello → offen. Linux: *Mit Rosenweg-Konto entsperren* bzw. beim
@@ -605,7 +605,7 @@ Prüfen je System:
 3. Im Web *Einstellungen → Geräte und Passkeys*: der Computer steht als
    «App auf <Rechner> (Mac/Windows/Linux)», Art «App (Gerätesperre)» bzw.
    «Rosenweg-Konto». Entfernen → in der App sperren und öffnen → «… wurde aus
-   deiner Geräteliste entfernt».
+   Ihrer Geräteliste entfernt».
 4. Schnellsuche: in einem anderen Programm Strg+Umschalt+Leertaste
    (macOS ⌘⇧Leertaste) → App vorne mit Suchfeld → Eintrag suchen → Enter →
    App weg, Passwort in der Zwischenablage → nach 30 s leer. Unter Wayland
@@ -734,7 +734,7 @@ Prüfen auf einem geteilten Telefon (Person mit PIN in Rosenweg Gerät):
 
 1. In Rosenweg Gerät anmelden → Rosenweg Passwort öffnen → kein Login, «Tresor
    gesperrt, angemeldet als … (über Rosenweg Gerät)».
-2. Mit dem Wiederherstellungscode (oder Freigabe) entsperren → «Mit deiner PIN
+2. Mit dem Wiederherstellungscode (oder Freigabe) entsperren → «Mit Ihrer PIN
    entsperren?» → *PIN einrichten*, PIN zweimal.
 3. Sperren → mit der PIN entsperren. Fünfmal falsch → «Zu viele falsche PINs»
    → *Mit Rosenweg-Konto freigeben* (authentik im Custom Tab) → PIN geht wieder.
@@ -881,7 +881,7 @@ Was mit **älteren Apps** passiert, solange der Server neu ist:
   `… tresor-dienst.js admins` und das grüne Häkchen in den Admin-Apps.
 - Admin-Schlüssel werden verankert und nie mehr überschrieben (N4). Gleich nach dem Ausrollen
   prüfen (ab Server/Dienst/App 0.7.2, Abschnitt 19): **Jeder Admin öffnet in der App die Seite
-  «Tresor-Dienst» und achtet auf das grüne Häkchen** unter «Dein Admin-Schlüssel» («Dein
+  «Tresor-Dienst» und achtet auf das grüne Häkchen** unter «Ihr Admin-Schlüssel» («Ihr
   Admin-Schlüssel ist beim Tresor-Dienst richtig hinterlegt»). Die App prüft das selbst; es
   muss kein Code abgelesen werden. Rot («anderer Schlüssel», «nicht hinterlegt», «nicht
   signiert»): Dienst anhalten und melden (die Anker aus der alten Ablage stammen evtl. vom
@@ -932,9 +932,9 @@ verankert ist (`docs/krypto.md`, «Admin-Liste»). Ersetzt das Ablesen von Prüf
    spätestens nach `DIENST_SEKUNDEN`) steht im Log «Admin-Liste veröffentlicht (Version 1, n
    Admins)». Danach nur noch, wenn sich die Anker ändern. Ein älterer Server (ohne Route) gibt
    einmal «Admin-Liste nicht veröffentlicht» im Log; sonst läuft der Dienst normal weiter.
-3. **App 0.7.2** verteilen. Dann **jeder Admin**: Menü → Tresor-Dienst, Abschnitt «Dein
+3. **App 0.7.2** verteilen. Dann **jeder Admin**: Menü → Tresor-Dienst, Abschnitt «Ihr
    Admin-Schlüssel»:
-   - grün «Dein Admin-Schlüssel ist beim Tresor-Dienst richtig hinterlegt» → fertig.
+   - grün «Ihr Admin-Schlüssel ist beim Tresor-Dienst richtig hinterlegt» → fertig.
    - rot «anderer Schlüssel hinterlegt» → Dienst anhalten (`docker compose stop tresor-dienst`)
      und melden: der Anker stammt evtl. vom Server. Richtigstellen am Dienst mit
      `admin-verankern <sub> --ersetzen` nach Vergleich mit dem eigenen Prüfcode dieses Admins.
@@ -1419,7 +1419,7 @@ Reihenfolge: **.env → Dump → Server (Migrationen 014, 015) → Tresor-Dienst
      dem Hinweis «niemand hat eingeladen» – das ist erwartet. Alte AD-Tresore (Etappe 2): neu
      eingetragene AD-Mitglieder ebenso.
    - Wer ein Mitglied entfernt hat, sieht es nicht mehr als «freischalten?», falls der Server es
-     wieder als wartend meldet («Von dir entfernt»). Soll es zurück: entfernen und neu hinzufügen.
+     wieder als wartend meldet («Von Ihnen entfernt»). Soll es zurück: entfernen und neu hinzufügen.
    - Wechselt ein **anderer** Verwalter den Tresorschlüssel, öffnet sich der Tresor bei den
      anderen ohne Rückfrage, sobald dieser Wechsel mit dem neuen Server gemacht wurde (Zugang zur
      Vorversion gespeichert). Ein Wechsel, der vor dem Update lief und noch nicht gesehen wurde,
@@ -1470,7 +1470,7 @@ Reihenfolge: **Server → App 0.9.1** (kein Dump nötig, keine Migration).
    - Wer den Prüfcode des Erstellers verglichen hat, nimmt ihn (und die von ihm
      Freigeschalteten) beim Wechsel mit, auch wenn der eigene Zugang von jemand anderem kam.
    - **Persönlicher Tresor:** beim ersten Entsperren mit 0.9.1 merkt sich die App, welcher Tresor
-     der persönliche ist. Warnung «Der Server meldet … als deinen persönlichen» → Betrieb
+     der persönliche ist. Warnung «Der Server meldet … als Ihren persönlichen» → Betrieb
      informieren (der Tresor wird wie ein Gruppentresor behandelt).
    - Apps vor 0.9.1: siehe Schritt 1.
 

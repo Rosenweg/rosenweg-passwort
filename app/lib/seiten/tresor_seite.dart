@@ -59,7 +59,7 @@ class _TresorSeiteState extends State<TresorSeite> {
       builder: (c) => AlertDialog(
         title: const Text('Stand des Servers annehmen?'),
         content: const Text('Nur annehmen, wenn ein Admin weiss, warum die Liste beim Server leer oder älter ist '
-            '(z. B. Server aus einer Sicherung zurückgeholt). Danach musst du die Prüfcodes der anderen nochmals vergleichen.'),
+            '(z. B. Server aus einer Sicherung zurückgeholt). Danach müssen Sie die Prüfcodes der anderen nochmals vergleichen.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
           FilledButton(key: const Key('ablage-annehmen-ja'), onPressed: () => Navigator.pop(c, true), child: const Text('Annehmen')),
@@ -102,9 +102,9 @@ class _TresorSeiteState extends State<TresorSeite> {
           width: 440,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (t.problem != null) ...[Text(t.problem!), const SizedBox(height: 12)],
-            Text('${a.name} hat dir Zugang zu diesem Tresor gegeben. '
-                'Vergleiche den Prüfcode mit ${a.name} – persönlich oder am Telefon, nicht per Mail. '
-                'In der App von ${a.name} steht er unter Einstellungen, «Mein Prüfcode». Frag dabei auch, ob '
+            Text('${a.name} hat Ihnen Zugang zu diesem Tresor gegeben. '
+                'Vergleichen Sie den Prüfcode mit ${a.name} – persönlich oder am Telefon, nicht per Mail. '
+                'In der App von ${a.name} steht er unter Einstellungen, «Mein Prüfcode». Fragen Sie dabei auch, ob '
                 '${a.name} wirklich zu diesem Tresor gehört.'),
             const SizedBox(height: 12),
             PruefcodeAnzeige(d.pruefcodeVonSchluessel(a.schluessel)),
@@ -146,7 +146,7 @@ class _TresorSeiteState extends State<TresorSeite> {
               Text('${t.artText}. ${t.wartetText}'),
             ] else ...[
               const Text('Dieser Tresor wartet auf Freischaltung. Sobald ein Mitglied mit Zugriff Rosenweg Passwort öffnet, '
-                  'wird er für dich freigeschaltet. Das Mitglied vergleicht dabei deinen Prüfcode:'),
+                  'wird er für Sie freigeschaltet. Das Mitglied vergleicht dabei Ihren Prüfcode:'),
               const SizedBox(height: 12),
               PruefcodeAnzeige(d.meinPruefcode),
             ],
@@ -173,9 +173,9 @@ class _TresorSeiteState extends State<TresorSeite> {
           context,
           ja
               ? (d.diesesGeraet != null
-                  ? '${d.worte.dieses} ist eingerichtet: Ab jetzt entsperrst du hier ${d.worte.mitSperre}.'
-                  : 'Dieses Gerät liess sich nicht einrichten. Versuch es später in den Einstellungen nochmals.')
-              : 'Gut, auf diesem Gerät legt die App nichts ab. Ändern kannst du das in den Einstellungen.');
+                  ? '${d.worte.dieses} ist eingerichtet: Ab jetzt entsperren Sie hier ${d.worte.mitSperre}.'
+                  : 'Dieses Gerät liess sich nicht einrichten. Versuchen Sie es später in den Einstellungen nochmals.')
+              : 'Gut, auf diesem Gerät legt die App nichts ab. Ändern können Sie das in den Einstellungen.');
     } catch (e) {
       if (mounted) zeigeMeldung(context, TresorDienst.fehlerText(e), fehler: true);
     }
@@ -212,7 +212,7 @@ class _TresorSeiteState extends State<TresorSeite> {
                 : t.problem != null
                 ? const Text('lässt sich nicht öffnen')
                 : t.aktiv
-                ? Text(t.persoenlich ? 'nur du' : '${t.artText} · ${t.rolle.text}')
+                ? Text(t.persoenlich ? 'nur Sie' : '${t.artText} · ${t.rolle.text}')
                 : Text(t.verwaltet
                     ? (t.wartetAuf == 'admin' ? 'wartet auf Bestätigung durch einen Admin' : 'wartet auf den Tresor-Dienst')
                     : 'wartet auf Freischaltung'),
@@ -277,7 +277,7 @@ class _TresorSeiteState extends State<TresorSeite> {
           art: HinweisArt.info,
           symbol: Icons.devices_other,
           titel: 'Neues Gerät möchte entsperrt werden',
-          text: '«${f.name}» bittet um Freigabe. Vergleiche den Prüfcode, bevor du freigibst.',
+          text: '«${f.name}» bittet um Freigabe. Vergleichen Sie den Prüfcode, bevor Sie freigeben.',
           aktion: FilledButton(
             key: const Key('freigabe-pruefen'),
             onPressed: () async {
@@ -293,15 +293,15 @@ class _TresorSeiteState extends State<TresorSeite> {
           art: HinweisArt.warnung,
           symbol: Icons.link,
           titel: 'Bitte einmal mit authentik verbinden',
-          text: 'Dein Konto ist noch nicht mit deiner authentik-Anmeldung verbunden. Ohne diese Verbindung bekommst du '
+          text: 'Ihr Konto ist noch nicht mit Ihrer authentik-Anmeldung verbunden. Ohne diese Verbindung bekommen Sie '
               'keinen Zugang zu neuen AD-Tresoren, und nach einem Zurücksetzen muss die Technik von Hand nachhelfen.'
-              '${d.anmeldung.bleibtInApp ? '' : ' Die Seite wechselt kurz zu authentik; danach entsperrst du nochmals.'}'
+              '${d.anmeldung.bleibtInApp ? '' : ' Die Seite wechselt kurz zu authentik; danach entsperren Sie nochmals.'}'
               '${d.bindungMeldung != null ? ' ${d.bindungMeldung}' : ''}',
           aktion: FilledButton(
             key: const Key('bindung-hinweis'),
             onPressed: () async {
               try {
-                if (await d.bindungHolen() && mounted) zeigeMeldung(context, 'Dein Konto ist mit authentik verbunden.');
+                if (await d.bindungHolen() && mounted) zeigeMeldung(context, 'Ihr Konto ist mit authentik verbunden.');
               } catch (e) {
                 if (mounted) zeigeMeldung(context, TresorDienst.fehlerText(e), fehler: true);
               }
@@ -314,8 +314,8 @@ class _TresorSeiteState extends State<TresorSeite> {
         abstand(WarnKarte(
           art: HinweisArt.info,
           symbol: Icons.pin_outlined,
-          titel: 'Mit deiner PIN entsperren?',
-          text: 'Auf diesem geteilten Telefon entsperrst du künftig mit deiner persönlichen PIN aus Rosenweg Gerät – '
+          titel: 'Mit Ihrer PIN entsperren?',
+          text: 'Auf diesem geteilten Telefon entsperren Sie künftig mit Ihrer persönlichen PIN aus Rosenweg Gerät – '
               'ohne Wiederherstellungscode. Die PIN gilt nur zusammen mit diesem Telefon.',
           aktion: Wrap(spacing: 8, children: [
             TextButton(
@@ -336,7 +336,7 @@ class _TresorSeiteState extends State<TresorSeite> {
           art: HinweisArt.info,
           symbol: Icons.pin_outlined,
           titel: 'PIN in Rosenweg Gerät festlegen',
-          text: 'Ohne persönliche PIN in Rosenweg Gerät entsperrst du hier immer mit dem Wiederherstellungscode oder der '
+          text: 'Ohne persönliche PIN in Rosenweg Gerät entsperren Sie hier immer mit dem Wiederherstellungscode oder der '
               'Freigabe von einem anderen Gerät. Mit PIN geht es schneller: In Rosenweg Gerät eine PIN festlegen, dann '
               'hier wieder entsperren.',
           aktion: TextButton(key: const Key('pin-hinweis-ok'), onPressed: d.pinSpaeter, child: const Text('OK')),
@@ -345,15 +345,15 @@ class _TresorSeiteState extends State<TresorSeite> {
         abstand(WarnKarte(
           art: HinweisArt.info,
           symbol: d.worte.computer ? Icons.computer : Icons.smartphone,
-          titel: 'Ist das dein ${d.worte.persoenlich}?',
+          titel: 'Ist das Ihr ${d.worte.persoenlich}?',
           text: d.appSchluessel != null && !d.worte.computer
-              ? 'Auf deinem eigenen Handy entsperrst du künftig mit der Bildschirmsperre (Fingerabdruck, Gesicht oder PIN). '
-                  'Auf einem geteilten Handy, dessen PIN andere kennen, wähle «Nein»: Dann legt die App hier nichts ab.'
+              ? 'Auf Ihrem eigenen Handy entsperren Sie künftig mit der Bildschirmsperre (Fingerabdruck, Gesicht oder PIN). '
+                  'Auf einem geteilten Handy, dessen PIN andere kennen, wählen Sie «Nein»: Dann legt die App hier nichts ab.'
               : d.appSchluessel != null
-              ? 'Auf deinem eigenen Computer entsperrst du künftig ${d.worte.mitSperre}. Auf einem geteilten Computer '
-                  '(Familie, Büro), an dem andere mit deinem Benutzerkonto arbeiten, wähle «Nein»: Dann legt die App hier nichts ab.'
-              : 'Auf deinem eigenen ${d.worte.persoenlich.split(' ').last} entsperrst du künftig einfach mit deinem Rosenweg-Konto (frische Anmeldung '
-                  'bei authentik). Auf einem geteilten oder fremden Gerät wähle «Nein»: Dann legt die App hier nichts ab.',
+              ? 'Auf Ihrem eigenen Computer entsperren Sie künftig ${d.worte.mitSperre}. Auf einem geteilten Computer '
+                  '(Familie, Büro), an dem andere mit Ihrem Benutzerkonto arbeiten, wählen Sie «Nein»: Dann legt die App hier nichts ab.'
+              : 'Auf Ihrem eigenen ${d.worte.persoenlich.split(' ').last} entsperren Sie künftig einfach mit Ihrem Rosenweg-Konto (frische Anmeldung '
+                  'bei authentik). Auf einem geteilten oder fremden Gerät wählen Sie «Nein»: Dann legt die App hier nichts ab.',
           aktion: Wrap(spacing: 8, children: [
             TextButton(
               key: const Key('geraet-persoenlich-nein'),
@@ -394,10 +394,10 @@ class _TresorSeiteState extends State<TresorSeite> {
         )),
       if (wartenAufAdmin.isNotEmpty)
         abstand(Hinweis(
-          'Ein Admin muss deinen Schlüssel bestätigen, bevor du Zugang zu '
-          '${wartenAufAdmin.map((t) => '«${t.adGruppe}»').join(', ')} bekommst (neu in der Gruppe oder Konto zurückgesetzt). '
-          'Vergleicht dazu deinen Prüfcode (Einstellungen, «Mein Prüfcode»). Hast du dein Konto nicht selbst zurückgesetzt, '
-          'melde dich sofort bei der Technik.',
+          'Ein Admin muss Ihren Schlüssel bestätigen, bevor Sie Zugang zu '
+          '${wartenAufAdmin.map((t) => '«${t.adGruppe}»').join(', ')} bekommen (neu in der Gruppe oder Konto zurückgesetzt). '
+          'Vergleichen Sie dazu gemeinsam Ihren Prüfcode (Einstellungen, «Mein Prüfcode»). Haben Sie Ihr Konto nicht selbst zurückgesetzt, '
+          'melden Sie sich sofort bei der Technik.',
           art: HinweisArt.warnung,
         )),
       if (d.wartende.isNotEmpty)
@@ -572,7 +572,7 @@ class _TresorSeiteState extends State<TresorSeite> {
                   child: ListTile(
                     leading: const Icon(Icons.fingerprint),
                     title: const Text('Passkey einrichten'),
-                    subtitle: const Text('Dann entsperrst du den Tresor mit Fingerabdruck, Gesicht oder Geräte-PIN – ohne Code.'),
+                    subtitle: const Text('Dann entsperren Sie den Tresor mit Fingerabdruck, Gesicht oder Geräte-PIN – ohne Code.'),
                     trailing: FilledButton(key: const Key('passkey-einrichten'), onPressed: () => passkeyEinrichten(context, d), child: const Text('Einrichten')),
                   ),
                 ),
@@ -595,7 +595,7 @@ class _TresorSeiteState extends State<TresorSeite> {
                   ? Center(child: Padding(
                       padding: const EdgeInsets.all(24),
                       child: Text(_suche.text.isNotEmpty ? 'Nichts gefunden.' : _papierkorb ? 'Der Papierkorb ist leer.'
-                          : schreiben ? 'Noch keine Einträge. Lege mit «Neuer Eintrag» den ersten an.' : 'Noch keine Einträge.',
+                          : schreiben ? 'Noch keine Einträge. Legen Sie mit «Neuer Eintrag» den ersten an.' : 'Noch keine Einträge.',
                           textAlign: TextAlign.center),
                     ))
                   : ListView.separated(

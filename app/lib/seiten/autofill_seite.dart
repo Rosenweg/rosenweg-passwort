@@ -116,19 +116,19 @@ class _AutofillSeiteState extends State<AutofillSeite> {
     AutofillPhase.laden || AutofillPhase.fertig => const LadeAnzeige(text: 'Rosenweg Passwort …'),
     AutofillPhase.abgemeldet => _hinweis(
         Icons.login,
-        'Öffne zuerst die App Rosenweg Passwort, melde dich an und entsperre deinen Tresor einmal. '
-            'Danach kannst du hier ausfüllen.',
+        'Öffnen Sie zuerst die App Rosenweg Passwort, melden Sie sich an und entsperren Sie Ihren Tresor einmal. '
+            'Danach können Sie hier ausfüllen.',
       ),
     AutofillPhase.ohneGeraet => _hinweis(
         Icons.phonelink_lock,
         [
           if (a.meldung != null) a.meldung!,
           if (a.mitPin)
-            'Ausfüllen geht auf diesem geteilten Telefon erst, wenn du hier deine PIN eingerichtet hast. '
-                'Öffne die App, entsperre und richte die PIN aus Rosenweg Gerät ein.'
+            'Ausfüllen geht auf diesem geteilten Telefon erst, wenn Sie hier Ihre PIN eingerichtet haben. '
+                'Öffnen und entsperren Sie die App und richten Sie die PIN aus Rosenweg Gerät ein.'
           else
-            'Ausfüllen geht nur, wenn dieses Handy deinen Tresor mit der Bildschirmsperre entsperrt. '
-                'Öffne die App, entsperre und bejahe «Das ist mein persönliches Handy».',
+            'Ausfüllen geht nur, wenn dieses Handy Ihren Tresor mit der Bildschirmsperre entsperrt. '
+                'Öffnen und entsperren Sie die App und bejahen Sie «Das ist mein persönliches Handy».',
         ].join('\n\n'),
       ),
     AutofillPhase.entsperren => _entsperren(),
@@ -188,7 +188,7 @@ class _AutofillSeiteState extends State<AutofillSeite> {
     const SizedBox(height: 16),
     Text('Für $_wo', textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleMedium),
     const SizedBox(height: 8),
-    Text(a.meldung ?? 'Bestätige mit Fingerabdruck, Gesicht oder der PIN deines Handys.', textAlign: TextAlign.center),
+    Text(a.meldung ?? 'Bestätigen Sie mit Fingerabdruck, Gesicht oder der PIN Ihres Handys.', textAlign: TextAlign.center),
     if (a.meldung != null) ...[
       const SizedBox(height: 24),
       Center(
@@ -218,13 +218,13 @@ class _AutofillSeiteState extends State<AutofillSeite> {
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: 16),
           child: Text('Vorgeschlagen werden nur Einträge mit Einmalcodes (TOTP), die zur Adresse bzw. App passen. '
-              'Richte die Einmalcodes in der App Rosenweg Passwort beim Eintrag ein.'),
+              'Richten Sie die Einmalcodes in der App Rosenweg Passwort beim Eintrag ein.'),
         )
       else if (t.isEmpty)
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: 16),
-          child: Text('Vorgeschlagen wird nur, was zur Adresse bzw. App passt (Schutz vor Phishing). Trage die Adresse '
-              'oder die App in der App Rosenweg Passwort beim Eintrag ein, oder speichere den Login nach dem Anmelden.'),
+          child: Text('Vorgeschlagen wird nur, was zur Adresse bzw. App passt (Schutz vor Phishing). Tragen Sie die Adresse '
+              'oder die App in der App Rosenweg Passwort beim Eintrag ein, oder speichern Sie den Login nach dem Anmelden.'),
         ),
       for (final x in t)
         ListTile(
@@ -234,7 +234,7 @@ class _AutofillSeiteState extends State<AutofillSeite> {
           subtitle: Text([
             eintragText(x.eintrag),
             x.quelle.tresorName,
-            if (x.zuordnung.warnung) '${x.zuordnung.text} – prüfe, ob das wirklich die richtige App ist.',
+            if (x.zuordnung.warnung) '${x.zuordnung.text} – prüfen Sie, ob das wirklich die richtige App ist.',
           ].join(' · ')),
           onTap: _arbeitet ? null : () => _waehlen(x),
         ),
@@ -247,8 +247,8 @@ class _AutofillSeiteState extends State<AutofillSeite> {
         context,
         'Wirklich ausfüllen?',
         '«${x.eintrag.titel}» ist dieser App nur über den Paketnamen (${a.anfrage!.herkunft.paket}) zugeordnet. '
-            'Eine nachgebaute App mit gleichem Namen liesse sich nicht unterscheiden. Ausfüllen, wenn du die App '
-            'aus einem vertrauenswürdigen App-Store hast.',
+            'Eine nachgebaute App mit gleichem Namen liesse sich nicht unterscheiden. Ausfüllen, wenn Sie die App '
+            'aus einem vertrauenswürdigen App-Store haben.',
         ja: 'Ausfüllen',
       );
       if (!ok) return;

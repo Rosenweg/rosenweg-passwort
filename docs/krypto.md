@@ -189,7 +189,7 @@ weg. Abgelehnte Versuche (nicht frisch, falsche Person …) verbrauchen die nonc
   `max_age=0` zu authentik (an der Rosenweg-Station zuerst still mit Kerberos, siehe oben). Wartet noch eine Bestätigung (Tresor-Dienst) von eben, reicht
   `max_age`; deren Auftrag und ID-Token reisen dann im Auftrag dieser Anmeldung mit.
 - **Anlegen:** nach einem erfolgreichen Entsperren (Wiederherstellungscode, PRF-Passkey, Freigabe),
-  wenn der Browser noch keine gültige Hülle hat. Beim ersten Mal fragt die App «Ist das dein
+  wenn der Browser noch keine gültige Hülle hat. Beim ersten Mal fragt die App «Ist das Ihr
   persönliches Gerät?». «Ja» legt die Hülle an, «Nein» legt nichts an. Die Antwort merkt sich die
   App im selben IndexedDB-Speicher (`persoenlich|<kontoId>` = `ja`/`nein`), also je Browser und
   Person; danach fragt sie nicht mehr. Ohne Antwort fragt sie beim nächsten Entsperren wieder.
@@ -738,7 +738,7 @@ Testvektor: `server/test/admin-liste-vektor.json` (Node: `server/test/admin-list
 Dart: `app/test/admin_liste_test.dart`). Code: `server/lib/pruefen.js` `adminListeText`,
 `app/lib/dienste/admin_liste.dart`.
 
-Die App eines Admins (Seite «Tresor-Dienst», Abschnitt «Dein Admin-Schlüssel») holt die Liste
+Die App eines Admins (Seite «Tresor-Dienst», Abschnitt «Ihr Admin-Schlüssel») holt die Liste
 (`GET /dienst/admin-liste`, nur Admins und der Dienst) und prüft:
 
 1. Der Dienst beim Server (`/dienst/status`) hat eine gültige Selbstsignatur und passt zum

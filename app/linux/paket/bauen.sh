@@ -197,7 +197,7 @@ Section: utils
 Priority: optional
 Homepage: https://github.com/Rosenweg/rosenweg-passwort
 Description: Rosenweg Passwort
- Passwörter und Zugänge sicher aufbewahren. Nur du kannst sie lesen – auch der Server nicht.
+ Passwörter und Zugänge sicher aufbewahren. Nur Sie können sie lesen – auch der Server nicht.
  Mit dem Rosenweg-Konto anmelden (an den Stationen still mit der
  Domänenanmeldung). Auf den Stationen aktualisiert os-stationen das Paket,
  auf anderen Debian-Rechnern die App selbst (Quelle: /apps).

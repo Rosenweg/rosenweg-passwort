@@ -123,12 +123,12 @@ class _FreigabeDialogState extends State<_FreigabeDialog> {
     content: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 420),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('«${widget.anfrage.name}» möchte deinen Tresor öffnen (angefragt ${datumZeit(widget.anfrage.erstellt)}).'),
+        Text('«${widget.anfrage.name}» möchte Ihren Tresor öffnen (angefragt ${datumZeit(widget.anfrage.erstellt)}).'),
         const SizedBox(height: 12),
         if (_fehler != null)
           Hinweis(_fehler!, art: HinweisArt.fehler)
         else if (_freigegeben) ...[
-          const Text('Freigegeben. Das neue Gerät zeigt jetzt den Prüfcode deines Kontos. Vergleiche ihn mit diesem:'),
+          const Text('Freigegeben. Das neue Gerät zeigt jetzt den Prüfcode Ihres Kontos. Vergleichen Sie ihn mit diesem:'),
           const SizedBox(height: 12),
           Semantics(
             label: 'Prüfcode: ${d.meinPruefcode}',
@@ -139,7 +139,7 @@ class _FreigabeDialogState extends State<_FreigabeDialog> {
           ),
           const SizedBox(height: 12),
           const Hinweis('Stimmt er auf dem neuen Gerät nicht überein, dort «Stimmt nicht überein» wählen und die Technik '
-              'informieren. Das neue Gerät speichert nichts, bevor du ihn dort bestätigt hast.', art: HinweisArt.warnung),
+              'informieren. Das neue Gerät speichert nichts, bevor Sie ihn dort bestätigt haben.', art: HinweisArt.warnung),
         ] else if (_code == null) ...[
           const Text('Warte auf das neue Gerät …'),
           const SizedBox(height: 16),
@@ -155,8 +155,8 @@ class _FreigabeDialogState extends State<_FreigabeDialog> {
             ),
           ),
           const SizedBox(height: 12),
-          const Hinweis('Gib nur frei, wenn du das neue Gerät selbst vor dir hast und die Codes gleich sind. '
-              'Das Gerät kann danach alle deine Tresore öffnen.', art: HinweisArt.warnung),
+          const Hinweis('Geben Sie nur frei, wenn Sie das neue Gerät selbst vor sich haben und die Codes gleich sind. '
+              'Das Gerät kann danach alle Ihre Tresore öffnen.', art: HinweisArt.warnung),
         ],
       ]),
     ),

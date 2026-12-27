@@ -161,8 +161,8 @@ class SchnellsucheKuerzel extends ChangeNotifier {
       hinweis = null;
     } else if (wayland) {
       stand = KuerzelStand.nichtMoeglich;
-      hinweis = 'Unter Wayland kann eine App kein Tastenkürzel für das ganze System belegen. Öffne Rosenweg Passwort '
-          'und drücke dort Strg+K für die Schnellsuche.';
+      hinweis = 'Unter Wayland kann eine App kein Tastenkürzel für das ganze System belegen. Öffnen Sie Rosenweg Passwort '
+          'und drücken Sie dort Strg+K für die Schnellsuche.';
     } else if (s == null) {
       stand = KuerzelStand.nichtMoeglich;
       hinweis = 'Auf diesem System gibt es kein Tastenkürzel für das ganze System. In der App öffnet Strg+K die Schnellsuche.';

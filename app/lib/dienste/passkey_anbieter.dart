@@ -292,7 +292,7 @@ class PasskeyAblauf extends ChangeNotifier {
       }
     }
     tresore = dienst.schreibbareTresore;
-    if (tresore.isEmpty) return _setze(PasskeyPhase.fehler, m: 'Du hast keinen Tresor, in den du schreiben darfst.');
+    if (tresore.isEmpty) return _setze(PasskeyPhase.fehler, m: 'Sie haben keinen Tresor, in den Sie schreiben dürfen.');
     final schreibbar = {for (final t in tresore) t.id};
     eintraege = [for (final q in eintraegeFuerPasskey(a.rpId, alle, benutzer: a.benutzerName)) if (schreibbar.contains(q.tresorId)) q];
     _setze(PasskeyPhase.erstellen);

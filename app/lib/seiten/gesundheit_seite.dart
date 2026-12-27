@@ -114,7 +114,7 @@ class _GesundheitSeiteState extends State<GesundheitSeite> {
       ),
       if (b.doppelt.isNotEmpty) ...[
         _kopf('Doppelt verwendet', b.doppeltEintraege, Icons.content_copy,
-            'Wird eines davon bekannt, sind die anderen auch offen. Gib jedem Zugang ein eigenes Passwort.'),
+            'Wird eines davon bekannt, sind die anderen auch offen. Geben Sie jedem Zugang ein eigenes Passwort.'),
         for (final g in b.doppelt) ...[
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),

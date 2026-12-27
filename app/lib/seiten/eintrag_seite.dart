@@ -65,7 +65,7 @@ class _EintragSeiteState extends State<EintragSeite> {
         await showDialog<void>(context: context, builder: (c) => AlertDialog(
           title: const Text('Gleichzeitig geändert'),
           content: const Text('Jemand hat diesen Eintrag in der Zwischenzeit geändert. Damit nichts verloren geht, '
-              'ist deine Fassung als «Konflikt-Kopie» gespeichert. Vergleiche beide und lösche die überzählige.'),
+              'ist Ihre Fassung als «Konflikt-Kopie» gespeichert. Vergleichen Sie beide und löschen Sie die überzählige.'),
           actions: [FilledButton(onPressed: () => Navigator.pop(c), child: const Text('Verstanden'))],
         ));
       } else {
@@ -80,7 +80,7 @@ class _EintragSeiteState extends State<EintragSeite> {
   }
 
   Future<void> _loeschen() async {
-    if (!await frage(context, 'In den Papierkorb?', '«${_e.titel}» kommt in den Papierkorb. Du kannst ihn dort wiederherstellen.',
+    if (!await frage(context, 'In den Papierkorb?', '«${_e.titel}» kommt in den Papierkorb. Sie können ihn dort wiederherstellen.',
         ja: 'In den Papierkorb', gefaehrlich: true)) {
       return;
     }
@@ -253,7 +253,7 @@ class _EintragSeiteState extends State<EintragSeite> {
             PasskeysAbschnitt(eintrag: _e, nurLesen: widget.nurLesen, geaendert: () => setState(() {})),
             const SizedBox(height: 20),
             if (widget.nurLesen)
-              const Hinweis('Du hast in diesem Tresor die Rolle «Lesen» und kannst nichts ändern.')
+              const Hinweis('Sie haben in diesem Tresor die Rolle «Lesen» und können nichts ändern.')
             else Align(
               alignment: Alignment.centerRight,
               child: FilledButton.icon(
@@ -269,7 +269,7 @@ class _EintragSeiteState extends State<EintragSeite> {
               Text('Geändert ${datumZeit(z.geaendert)} · Version ${z.version}', style: Theme.of(context).textTheme.bodySmall),
             ] else if (!widget.nurLesen) ...[
               const SizedBox(height: 16),
-              Text('Dateien anhängen kannst du nach dem ersten Speichern.', style: Theme.of(context).textTheme.bodySmall),
+              Text('Dateien anhängen können Sie nach dem ersten Speichern.', style: Theme.of(context).textTheme.bodySmall),
             ],
             if (_e.verlauf.isNotEmpty) ...[
               const SizedBox(height: 20),

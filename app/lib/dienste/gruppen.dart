@@ -129,7 +129,7 @@ class TresorInfo {
   String get artText => persoenlich
       ? 'Persönlicher Tresor'
       : switch (art) {
-    'persoenlich' => 'Vom Server als persönlich gemeldet – nicht dein persönlicher Tresor',
+    'persoenlich' => 'Vom Server als persönlich gemeldet – nicht Ihr persönlicher Tresor',
     'ad' => 'AD-Gruppe ${adGruppe ?? ''}'.trim(),
     'verwaltet' => 'Verwaltet durch Rosenweg (AD-Gruppe ${adGruppe ?? ''})',
     _ => 'Eigene Gruppe',
@@ -141,8 +141,8 @@ class TresorInfo {
 
   /// Text für einen wartenden Tresor.
   String get wartetText => switch (wartetAuf) {
-    'admin' => 'Ein Admin muss deinen Schlüssel bestätigen (neues Mitglied oder Konto zurückgesetzt), bevor du '
-        'Zugang bekommst. Zeig ihm dazu deinen eigenen Prüfcode (Einstellungen → «Mein Prüfcode»).',
+    'admin' => 'Ein Admin muss Ihren Schlüssel bestätigen (neues Mitglied oder Konto zurückgesetzt), bevor Sie '
+        'Zugang bekommen. Zeigen Sie ihm dazu Ihren eigenen Prüfcode (Einstellungen → «Mein Prüfcode»).',
     'dienst' => 'Wartet auf den Tresor-Dienst (meist innert einer Minute).',
     _ => 'Wartet auf Freischaltung durch ein Mitglied.',
   };

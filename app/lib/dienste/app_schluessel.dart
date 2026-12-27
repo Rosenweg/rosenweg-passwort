@@ -50,7 +50,7 @@ abstract class AppSchluessel {
   /// Hülle und Keystore-Schlüssel löschen.
   Future<void> vergessen();
 
-  /// Antwort auf «Ist das dein persönliches Gerät?» (null = noch nicht gefragt).
+  /// Antwort auf «Ist das Ihr persönliches Gerät?» (null = noch nicht gefragt).
   Future<bool?> persoenlich(String kontoId);
   Future<void> persoenlichSetzen(String kontoId, bool wert);
 }
@@ -99,7 +99,7 @@ class KeystoreSchluessel implements AppSchluessel {
         geraetId: geraetId,
         geheimnis: geheimnis,
         titel: 'Dieses Handy einrichten',
-        text: 'Bestätige mit Fingerabdruck, Gesicht oder der PIN deines Handys.',
+        text: 'Bestätigen Sie mit Fingerabdruck, Gesicht oder der PIN Ihres Handys.',
       );
     } on PlatformException catch (e) {
       throw _fehler(e);
