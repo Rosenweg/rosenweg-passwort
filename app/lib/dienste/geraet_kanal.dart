@@ -33,6 +33,11 @@ class GeraetKanal implements KanalFuerTelefon {
 
   final MethodChannel _kanal;
 
+  /// Flutter gibt Bytes aus dem Kanal schreibgeschützt weiter. Wer sie nach Gebrauch mit
+  /// Nullen überschreibt (Geheimnisse), braucht eine eigene Kopie; sonst bricht das
+  /// Entsperren mit «Cannot modify an unmodifiable list» ab.
+  static Uint8List _beschreibbar(Uint8List bytes) => Uint8List.fromList(bytes);
+
   /// z. B. «Google Pixel 8».
   @override
   final String name;
@@ -57,7 +62,7 @@ class GeraetKanal implements KanalFuerTelefon {
       _kanal.invokeMethod<void>('einschliessen', {'kontoId': kontoId, 'geraetId': geraetId, 'geheimnis': geheimnis, 'titel': titel, 'text': text});
 
   Future<Uint8List> aufschliessen({required String geraetId, required String titel, required String text}) async =>
-      (await _kanal.invokeMethod<Uint8List>('aufschliessen', {'geraetId': geraetId, 'titel': titel, 'text': text}))!;
+      _beschreibbar((await _kanal.invokeMethod<Uint8List>('aufschliessen', {'geraetId': geraetId, 'titel': titel, 'text': text}))!);
 
   Future<void> vergessen() => _kanal.invokeMethod<void>('vergessen');
 
@@ -120,8 +125,10 @@ class GeraetKanal implements KanalFuerTelefon {
 
   /// null = Keystore-Schlüssel fehlt.
   @override
-  Future<Uint8List?> geteiltAuspacken({required String geraetId, required Uint8List aussen, required Uint8List aad}) =>
-      _kanal.invokeMethod<Uint8List>('geteiltAuspacken', {'geraetId': geraetId, 'aussen': aussen, 'aad': aad});
+  Future<Uint8List?> geteiltAuspacken({required String geraetId, required Uint8List aussen, required Uint8List aad}) async {
+    final innen = await _kanal.invokeMethod<Uint8List>('geteiltAuspacken', {'geraetId': geraetId, 'aussen': aussen, 'aad': aad});
+    return innen == null ? null : _beschreibbar(innen);
+  }
 
   @override
   Future<bool> geteiltVorhanden(String geraetId) async => await _kanal.invokeMethod<bool>('geteiltVorhanden', {'geraetId': geraetId}) ?? false;
