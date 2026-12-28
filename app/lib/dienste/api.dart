@@ -27,7 +27,7 @@ class ServerWeg implements Exception {
 /// Version dieser App (wie in pubspec.yaml, ohne Build-Nummer). Geht als Header
 /// `x-rosenweg-app` mit; der Server nimmt Schreibaktionen in Gruppentresoren erst ab
 /// einer Mindestversion an (neunte Prüfung, nur eine Bremse gegen alte Apps).
-const appVersion = '0.9.2';
+const appVersion = '0.9.3';
 
 class PasswortApi {
   PasswortApi(this.basis, {required this.token, http.Client? client}) : _http = client ?? http.Client();
